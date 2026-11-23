@@ -1,7 +1,7 @@
 # FlashInfer
 
-> **所属章节**: [[Flash系融合算子]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#46. Flash 系融合算子|Flash系融合算子]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: FlashInfer / flash-infer / 变长 attention 库 / block-sparse KV attention / Ragged attention
 > **难度**: 高（需懂 [[FlashAttention]] + [[KV cache]] + 推理场景）
 
@@ -28,7 +28,7 @@ FlashInfer 用 **ragged tensor**（变长，不 padding）+ per-request 的 leng
 
 vLLM 的 [[PagedAttention]] 把 KV 切成固定 block（如 16 token），用 block table 映射逻辑→物理（非连续）。attention kernel 要按 block table 索引 KV block 进 smem，不能假设 KV 连续。训练版 Flash 假设连续，不直接适用。
 
-FlashInfer 支持 paged KV（输入 block table + 指针数组），与 [[block manager]] 的分配协同。
+FlashInfer 支持 paged KV（输入 block table + 指针数组），与 [[KV block manager|block manager]] 的分配协同。
 
 ### 2.3 前缀复用（prefix cache）
 
@@ -186,7 +186,7 @@ o = sp.run(q, paged_kv_cache, suffix_kv)
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[FlashAttention]]（算法基础）、[[GPU内存层级]]（smem tiling）、[[KV cache]]（paged/变长 KV 的语义）、[[多头注意力]]/[[自注意力]]。
-- **下游（应用）**: [[PagedAttention]]（attention kernel 实现）、[[block manager]]（KV block 分配协同）、[[Radix Tree prefix cache]]（hierarchical KV）、[[continuous batching的调度实现]]（变长 batch）、[[model runner]]（调 FlashInfer）、vLLM/SGLang decode 路径。
+- **下游（应用）**: [[PagedAttention]]（attention kernel 实现）、[[KV block manager|block manager]]（KV block 分配协同）、[[Radix Tree prefix cache]]（hierarchical KV）、[[continuous batching的调度实现]]（变长 batch）、[[model runner]]（调 FlashInfer）、vLLM/SGLang decode 路径。
 - **对比 / 易混**:
   - **FlashInfer vs [[FlashAttention]]-3**：见 3.8，推理工程库 vs 训练极致。
   - **FlashInfer vs [[PagedAttention]]**：PagedAttention 是 KV 分页管理 + block table；FlashInfer 是支持这种分页的 attention kernel 库。常并用。
@@ -226,7 +226,7 @@ decode 的 KV 每 step 加一 block（append-only），block table 几乎不变�
 
 ### 8.3 与 [[推理 CUDA Graph]] 的协同
 
-decode 的 attention kernel 也在 CUDA Graph 里 replay（shape 固定 batch × 1）。FlashInfer 的 plan 元数据要随 batch_size 切 graph bucket。与 [[block manager]] 的 KV 分配、graph 池管理协同，是 vLLM/SGLang decode 的工程复杂点。
+decode 的 attention kernel 也在 CUDA Graph 里 replay（shape 固定 batch × 1）。FlashInfer 的 plan 元数据要随 batch_size 切 graph bucket。与 [[KV block manager|block manager]] 的 KV 分配、graph 池管理协同，是 vLLM/SGLang decode 的工程复杂点。
 
 ### 8.4 长上下文的 sliding + global sparse
 
@@ -237,4 +237,4 @@ Llama 3/Mistral 长上下文常 sliding window + sparse global block（如每 $k
 FlashInfer 的变长/paged/sparse 接口整理自 FlashInfer 项目文档与 examples，与 [[PagedAttention]]/[[Radix Tree prefix cache]] 的协同见 vLLM/SGLang 源码注释。
 
 ---
-相关: [[Flash系融合算子]] | [[FlashAttention]] | [[GPU内存层级]] | [[Roofline模型]] | [[KV cache]] | [[PagedAttention]] | [[block manager]] | [[Radix Tree prefix cache]] | [[continuous batching的调度实现]] | [[model runner]] | [[Triton kernel开发]] | [[推理 CUDA Graph]]
+相关: [[整体目录#46. Flash 系融合算子|Flash系融合算子]] | [[FlashAttention]] | [[GPU内存层级]] | [[Roofline模型]] | [[KV cache]] | [[PagedAttention]] | [[KV block manager|block manager]] | [[Radix Tree prefix cache]] | [[continuous batching的调度实现]] | [[model runner]] | [[Triton kernel开发]] | [[推理 CUDA Graph]]

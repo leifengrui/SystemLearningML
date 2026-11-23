@@ -1,7 +1,7 @@
 # Megatron Core目录与执行链路
 
-> **所属章节**: [[Megatron Core总览]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#57. Megatron Core 总览|Megatron Core总览]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: Megatron Core / Megatron-LM 源码 / megatron.core 目录 / 执行链路 / 训练步通信时序 / forward→backward→all-reduce
 > **难度**: 中高（需懂 [[Megatron-LM]] 框架概述 + [[Tensor Parallel]] + [[Pipeline Parallel]] + [[AllGather]]/[[all-reduce]]/[[reduce-scatter]]）
 
@@ -233,7 +233,7 @@ ps.initialize_model_parallel(tensor_model_parallel_size=8,
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[Megatron-LM]]（框架概述）、[[Tensor Parallel]]/[[Pipeline Parallel]]/[[Distributed Data Parallel|DDP]]（并行范式概念）、[[AllGather]]/[[all-reduce]]/[[reduce-scatter]]/[[all-to-all]]（通信原语）、[[NCCL通信拓扑]]、[[overlap strategy]]、[[compute vs communication bottleneck]]、[[alpha-beta性能模型]]。
+- **上游（依赖）**: [[Megatron-LM]]（框架概述）、[[Tensor Parallel]]/[[Pipeline Parallel]]/[[Distributed Data Parallel|DDP]]（并行范式概念）、[[AllGather]]/[[all-reduce]]/[[reduce-scatter]]/[[专家并行|all-to-all]]（通信原语）、[[NCCL通信拓扑]]、[[overlap strategy]]、[[compute vs communication bottleneck]]、[[alpha-beta性能模型]]。
 - **下游（应用）**: [[ColumnParallelLinear]]/[[RowParallelLinear]]（TP 算子源码）、[[Sequence Parallel]]（SP 源码）、[[1F1B调度]]/[[Interleaved schedule]]（PP 调度源码）、[[Megatron distributed optimizer]]/[[gradient bucket与通信重叠]]（优化器源码）、[[MoE token dispatcher]]/[[grouped GEMM]]（MoE 源码）、[[EP TP DP CP组合规则]]（组合）、[[Megatron distributed checkpoint]]/[[HF与Megatron checkpoint转换]]（checkpoint）、[[DeepSpeed ZeRO vs FSDP vs Megatron]]（对比）。
 - **对比 / 易混**:
   - **Megatron Core 源码 vs [[Megatron-LM]] 概述**：概述讲"是什么/为什么"（TP/PP/DP 概念），源码讲"怎么实现"（目录+时序）。概述是入口，源码是深入。
@@ -284,4 +284,4 @@ Megatron-LM（NVIDIA）→ Megatron Core（模块化重写）→ 社区分支（
 Megatron Core 目录与执行链路整理自 `megatron/core/` 源码（GitHub `Megatron-LM/megatron/core/`）、Megatron-LM 论文（Megatron-LM v1-v5）、NVIDIA dev blog。目录结构据 2024-2025 版本。时序据 `forward_backward_step` 与 `schedules.py`。与 DeviceMesh/DTensor 的对照见 [[DeviceMesh]]/[[DTensor]]。
 
 ---
-相关: [[Megatron Core总览]] | [[Megatron-LM]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[Distributed Data Parallel]] | [[AllGather]] | [[all-reduce]] | [[reduce-scatter]] | [[all-to-all]] | [[NCCL通信拓扑]] | [[overlap strategy]] | [[compute vs communication bottleneck]] | [[alpha-beta性能模型]] | [[ColumnParallelLinear]] | [[RowParallelLinear]] | [[Sequence Parallel]] | [[1F1B调度]] | [[Interleaved schedule]] | [[Megatron distributed optimizer]] | [[gradient bucket与通信重叠]] | [[MoE token dispatcher]] | [[grouped GEMM]] | [[EP TP DP CP组合规则]] | [[Megatron distributed checkpoint]] | [[HF与Megatron checkpoint转换]] | [[DeepSpeed ZeRO vs FSDP vs Megatron]] | [[DeviceMesh]] | [[DTensor]] | [[FSDP2]] | [[torch.compile]] | [[Inductor]] | [[fused kernel融合算子]] | [[Autograd Engine]] | [[Fully Sharded Data Parallel]]
+相关: [[整体目录#57. Megatron Core 总览|Megatron Core总览]] | [[Megatron-LM]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[Distributed Data Parallel]] | [[AllGather]] | [[all-reduce]] | [[reduce-scatter]] | [[专家并行|all-to-all]] | [[NCCL通信拓扑]] | [[overlap strategy]] | [[compute vs communication bottleneck]] | [[alpha-beta性能模型]] | [[ColumnParallelLinear]] | [[RowParallelLinear]] | [[Sequence Parallel]] | [[1F1B调度]] | [[Interleaved schedule]] | [[Megatron distributed optimizer]] | [[gradient bucket与通信重叠]] | [[MoE token dispatcher]] | [[grouped GEMM]] | [[EP TP DP CP组合规则]] | [[Megatron distributed checkpoint]] | [[HF与Megatron checkpoint转换]] | [[DeepSpeed ZeRO vs FSDP vs Megatron]] | [[DeviceMesh]] | [[DTensor]] | [[FSDP2]] | [[torch.compile]] | [[Inductor]] | [[fused kernel融合算子]] | [[Autograd Engine]] | [[Fully Sharded Data Parallel]]

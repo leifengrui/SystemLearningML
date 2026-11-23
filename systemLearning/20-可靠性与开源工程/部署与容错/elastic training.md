@@ -1,7 +1,7 @@
 # elastic training
 
-> **所属章节**: [[部署与容错]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#107. 部署与容错|部署与容错]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: elastic training / 弹性训练 / torchrun elastic / torchelastic / rendezvous / 动态成员训练 / 节点动态加入退出 / `torch.distributed.run` --elastic / `torch.distributed.elastic`
 > **难度**: 中高（需懂 [[torch.distributed]]、[[Distributed Data Parallel|DDP]]、[[rank与world size]]、[[async distributed checkpoint]]、rendezvous 协议、c10d/etcd backend）
 
@@ -98,15 +98,7 @@ rendezvous 是 elastic 的核心——worker 加入/退出时**所有成员重�
 
 ### 3.3 quorum（法定人数）= min_nodes
 
-rendezvous 要"凑齐 min_nodes 才起训"——这是 **quorum**（法定人数）机制：
-
-- $N$ 个 worker 报名，$N \ge \text{min}$ → 开始 rendezvous，world_size=$N$（若 $N \le \text{max}$）。
-- $N < \text{min}$ → 等待（pending），不开始。
-- 训练中某 worker 退出，剩 $N'$ 个：
-  - $N' \ge \text{min}$ → re-rendezvous，新 world_size=$N'$，继续训。
-  - $N' < \text{min}$ → **暂停训练**（standby），等新 worker 加入凑齐 min 再 re-rendezvous。
-
-min 是"训练的法定人数"——低于 min 训练暂停但不退出（等凑齐）。这是"软容错"——单 worker 退出不杀 job，只暂停。详见 §4.1。
+rendezvous 要"凑齐 min_nodes 才起训"——这是 **quorum**（法定人数）机制：$N \ge \text{min}$ 才开始（world_size=$N$，若 $N \le \text{max}$）；$N < \text{min}$ 则 pending 等待。训练中某 worker 退出后剩 $N'$ 个：$N' \ge \text{min}$ 则 re-rendezvous 缩容续训；$N' < \text{min}$ 则**暂停训练**（standby），等凑齐再 re-rendezvous（形式化见 §4.1）。min 是"训练的法定人数"——低于 min 训练暂停但不退出，是"软容错"。
 
 ### 3.4 standby（待命）
 
@@ -352,7 +344,7 @@ spec:
 - **下游（应用）**: [[故障检测与恢复]]（worker 崩溃的"自愈"——torchrun elastic 是恢复手段之一）、云原生弹性大模型训练（spot + elastic + ckpt）、[[RL worker故障恢复]]（RL 框架的 rollout worker 故障用类似 rendezvous 重连）、[[async distributed checkpoint]]（弹性恢复的 ckpt 后端，减 RPO/RTO）。
 - **对比 / 易混**:
   - **elastic vs 固定训练**：见 §3.6 表。前者 world 可变，后者常量。弹性容错强但有 re-rendezvous 代价。
-  - **elastic vs fault-tolerant DDP（FT-DDP）**：FT-DDP 是 PyTorch 实验性的"热修补"——成员变更不全员 re-rendezvous，只重组受影响的 communicator，停顿更短。elastic 是"冷重组"全员 re-rendezvous。FT-DDP 更先进但成熟度低，待核实生产可用。
+  - **elastic vs fault-tolerant DDP（FT-DDP）**：FT-DDP 做"热修补"（不停顿全员 re-rendezvous），停顿更短但成熟度低；见 §8.3。
   - **rdzv_backend: c10d vs etcd**：c10d 无外部依赖（推荐），etcd 需部署 etcd 集群（旧）。功能等价，运维成本不同。
   - **elastic training vs [[async distributed checkpoint]]**：前者是"成员动态 + 续训"机制，后者是"ckpt 不阻塞训练"技术。正交（弹性训练用异步 ckpt 减 RTO）。前者管成员，后者管 ckpt IO。
 
@@ -363,7 +355,7 @@ spec:
 > 不。弹性训练是"成员可变 + 续训"，不是"加卡提速"。加卡后吞吐提升是"同成本下用更多 spot 卡跑更多步"，但单步不算更快（DDP allreduce 通信开销随 world 增）。弹性是省钱/容错，不是加速单步。
 
 > [!warning] 误区 2：成员变更后只有新 rank 恢复 ckpt
-> 错。全员都 re-rendezvous + reload。因为 allreduce communicator 重建，旧 optimizer state 不对应新 world，最稳是全员 reload（除非用 sharded optimizer state，每 rank 只 reload 自己 shard）。这是"冷重组"非"热修补"。
+> 错。全员都 re-rendezvous + reload（原因见 §3.5——communicator 重建后旧 optimizer state 不对应新 world；sharded optimizer state 可只 reload 自己 shard）。
 
 > [!warning] 误区 3：re-rendezvous 没开销
 > 有。秒到分钟级停顿（NCCL init + ckpt load + sampler reset）。频繁成员变更会让吞吐抖动。设计 spot 策略要平衡"省钱"与"抖动"——太激进抢 spot 会频繁 re-rendezvous 反损。
@@ -411,4 +403,4 @@ PyTorch 实验性的 FT-DDP（`torch.distributed.elastic` 的进阶）做"热修
 elastic 概念整理自 PyTorch 官方文档 `torch.distributed.elastic`、`torchrun` 文档、`torch.distributed.launcher` API、PyTorch elastic design doc（rendezvous 协议、agent 模型、min/max nodes 语义）、Kubeflow Training-Operator 的 `PyTorchJob` elastic 示例、社区 spot + elastic 实践文章。FT-DDP 与 Ray Train 集成的最新状态待核实。关联见 [[故障检测与恢复]]、[[Docker与Kubernetes]]、[[async distributed checkpoint]]、[[rank与world size]]、[[Distributed Data Parallel]]、[[NCCL hang与timeout]]、[[Ray与分布式调度]]、[[RL worker故障恢复]]。
 
 ---
-相关: [[部署与容错]] | [[Docker与Kubernetes]] | [[故障检测与恢复]] | [[async distributed checkpoint]] | [[rank与world size]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[NCCL hang与timeout]] | [[Ray与分布式调度]] | [[RL worker故障恢复]] | [[Python multiprocessing与GIL]]
+相关: [[整体目录#107. 部署与容错|部署与容错]] | [[Docker与Kubernetes]] | [[故障检测与恢复]] | [[async distributed checkpoint]] | [[rank与world size]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[NCCL hang与timeout]] | [[Ray与分布式调度]] | [[RL worker故障恢复]] | [[Python multiprocessing与GIL]]

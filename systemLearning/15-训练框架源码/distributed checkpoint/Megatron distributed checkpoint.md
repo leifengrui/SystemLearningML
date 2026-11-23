@@ -1,7 +1,7 @@
 # Megatron distributed checkpoint
 
-> **所属章节**: [[distributed checkpoint]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#64. distributed checkpoint|distributed checkpoint]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: Megatron distributed checkpoint / Megatron 分布式 ckpt / mp_rank tp_rank pp_rank 格式 / Megatron saver/loader / 框架原生 ckpt
 > **难度**: 中高（需懂 [[EP TP DP CP组合规则]] + [[state_dict分片]] + [[distributed checkpoint|ch14 DCP]] + [[checkpoint转换]]）
 

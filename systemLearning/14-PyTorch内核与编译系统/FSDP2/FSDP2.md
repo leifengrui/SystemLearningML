@@ -1,14 +1,14 @@
 # FSDP2
 
-> **所属章节**: [[FSDP2]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#55. FSDP2|FSDP2]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: FSDP2 / FSDP v2 / per-parameter sharding / DTensor-based FSDP / fully sharded data parallel v2 / per-param FSDP
 > **难度**: 高（需懂 [[DTensor]] + [[Fully Sharded Data Parallel|FSDP1]] + [[ZeRO (DeepSpeed)]]）
 
 
 ## 1. 一句话定义
 
-**FSDP2** 是 PyTorch 2.x 的**下一代 FSDP**——基于 [[DTensor]] 的 **per-parameter sharding**（每个参数独立声明 `Shard` placement 沿 fsdp mesh），前向时 DTensor 的 `redistribute` 自动 all-gather 合片用完整 weight 算、反向后 grad `Partial` 经 all-reduce 再 reduce-scatter 切回 `Shard` 存回。它**取代 FSDP1** 的"flat param"模型（FSDP1 把所有 param 拼成一个 flat param 统一 shard/unshard，需 module wrap、破坏 per-param 边界、难与 torch.compile/DTensor 集成）。FSDP2 的 per-param 设计：**保留 per-param 边界**（每 param 独立 shard，无需 flat 化）、**DTensor 原生**（与 [[DeviceMesh]]/[[distributed checkpoint]]/[[torch.compile]] 自然集成）、**eager-friendly**（无 module wrap，参数本身就是 DTensor）、**composable**（可与 TP/PP/EP 等组合）。是 PyTorch 2.x 分布式训练的主线，与 Megatron 的 TP/PP 趋同融合。
+**FSDP2** 是 PyTorch 2.x 的**下一代 FSDP**——基于 [[DTensor]] 的 **per-parameter sharding**（每个参数独立声明 `Shard` placement 沿 fsdp mesh），前向时 DTensor 的 `redistribute` 自动 all-gather 合片用完整 weight 算、反向后 grad `Partial` 经 all-reduce 再 reduce-scatter 切回 `Shard` 存回。它**取代 FSDP1** 的"flat param"模型（FSDP1 把所有 param 拼成一个 flat param 统一 shard/unshard，需 module wrap、破坏 per-param 边界、难与 torch.compile/DTensor 集成）；per-param + DTensor 原生带来参数边界保留、免 wrap、composable 多维并行等优势（逐点见 §2），是 PyTorch 2.x 分布式训练的主线。
 
 > [!note] 三句话定位
 > - **是什么**：基于 DTensor 的 per-param sharding，前向 all-gather 合片、反向 reduce-scatter 切回，无需 flat param。
@@ -44,7 +44,7 @@ FSDP2 的 DTensor op 是 registered op，[[TorchDynamo]] 可 trace、[[Inductor]
 
 ### 2.6 与 Megatron 的趋同
 
-Megatron-LM 的 TP/PP 是手写 module，FSDP2 是 DTensor 声明式。两者趋同（Megatron 也向 DTensor/DeviceMesh 靠拢，见 [[Megatron-LM]]）。PyTorch 主线用 FSDP2，Megatron 极致性能场景仍可用。
+Megatron-LM 的 TP/PP 是手写 module，FSDP2 是 DTensor 声明式，两者正在趋同（细节见 §8.4）。PyTorch 主线用 FSDP2，Megatron 极致性能场景仍可用。
 
 
 ## 3. 核心概念详解

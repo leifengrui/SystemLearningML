@@ -1,7 +1,7 @@
 # baseline
 
-> **所属章节**: [[Policy Gradient体系]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -128,4 +128,4 @@ loss = actor_loss + 0.5*critic_loss
 **没有 critic 时**：用 batch 内 returns 均值 $\bar G$ 当常数 baseline 也行：`adv = G - G.mean()`。简单但不状态自适应，仅比裸 REINFORCE 略好。
 
 ---
-相关: [[Policy Gradient体系]]、[[REINFORCE]]、[[advantage function]]、[[Actor-Critic]]、[[value network]]、[[variance reduction]]、[[GAE]]、[[PPO clipped objective]]
+相关: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]、[[REINFORCE]]、[[advantage function]]、[[Actor-Critic]]、[[value network]]、[[variance reduction]]、[[GAE]]、[[PPO clipped objective]]

@@ -1,12 +1,12 @@
 # NCCL backend
 
-> **所属章节**: [[分布式基础]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#10. 分布式基础|分布式基础]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中等偏难（性能调优必备）
 
 ## 1. 一句话定义
 
-**NCCL（NVIDIA Collective Communication Library）** 是 NVIDIA 提供的**GPU 集合通信库**，针对 NV GPU 间拓扑（NVLink / NVSwitch / PCIe / InfiniBand + GPUDirect RDMA）做了深度优化的 all-reduce / all-gather / reduce-scatter / broadcast 等原语实现。它是 `torch.distributed` 在 GPU 训练下的**事实标准后端**（`backend="nccl"`），也是 [[DDP]]/[[FSDP]]/[[Tensor Parallel]] 通信性能的地基。
+**NCCL（NVIDIA Collective Communication Library）** 是 NVIDIA 提供的**GPU 集合通信库**，针对 NV GPU 间拓扑（NVLink / NVSwitch / PCIe / InfiniBand + GPUDirect RDMA）做了深度优化的 all-reduce / all-gather / reduce-scatter / broadcast 等原语实现。它是 `torch.distributed` 在 GPU 训练下的**事实标准后端**（`backend="nccl"`），也是 [[Distributed Data Parallel|DDP]]/[[Fully Sharded Data Parallel|FSDP]]/[[Tensor Parallel]] 通信性能的地基。
 
 > [!note] NCCL 的地位
 > 几乎所有 NV GPU 多卡训练都走 NCCL：PyTorch `nccl` 后端、Megatron-LM、DeepSpeed、vLLM 推理的多卡 all-reduce，底层都是 NCCL。非 NV 平台（AMD ROCm）用对应库 RCCL；Intel GPU 用 oneCCL。CPU 训练用 gloo。
@@ -75,7 +75,7 @@
 > 
 > ### 关联
 > - gloo 是 [[torch.distributed]] 的后端之一，与 [[NCCL backend]] 并列；选哪个看张量在 CPU 还是 GPU。
-> - [[DDP]]/[[FSDP]] 在 GPU 训练时强制用 nccl；若你硬要用 gloo 跑 DDP（CPU 模型 / 单元测试），可以，但别指望性能。
+> - [[Distributed Data Parallel|DDP]]/[[Fully Sharded Data Parallel|FSDP]] 在 GPU 训练时强制用 nccl；若你硬要用 gloo 跑 DDP（CPU 模型 / 单元测试），可以，但别指望性能。
 > - 强化学习系统里 rollout 环境（非神经网络部分）有时用 gloo 做 CPU 侧编排，神经网络部分仍用 nccl，见 [[Ray与分布式调度]] 的多 actor 集成。
 ## 2. 为什么需要它（动机与背景）
 
@@ -100,7 +100,7 @@ N 个 rank 排成逻辑环，张量分成 N 段。两阶段：
 - **reduce-scatter 阶段**（N-1 步）：每步每 rank 把一段发送给下游并累加，N-1 步后每 rank 持有"一段的完整和"。
 - **all-gather 阶段**（N-1 步）：把完整段沿环传播，N-1 步后每 rank 持有完整结果。
 
-每 rank 通信量 $\frac{2(N-1)}{N}M\approx 2M$，总通信量 $\approx 2M$（与 N 无关）。对比朴素树形 $(N-1)M$ 且 root 瓶颈，ring 适合大 N。
+每 rank 通信量 $\approx 2M$、与朴素实现的对比及推导见 §4。
 
 ### 3.2 拓扑与 channel
 
@@ -204,7 +204,7 @@ dist.destroy_process_group()
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: CUDA（NCCL 是 CUDA 库）、GPU 拓扑（NVLink/IB）、`torch.distributed`（封装层）。
-- **下游（应用）**: [[DDP]]（梯度 all-reduce）、[[FSDP]]（参数 all-gather + 梯度 reduce-scatter）、[[Tensor Parallel]]（TP 组内 all-reduce）、[[Pipeline Parallel]]（点对点 send/recv，NCCL 也支持）、[[3D parallelism]]（多 group 多 communicator）、[[overlap strategy]]（async_op + 计算 stream 重叠）、[[NCCL核心机制]]（五条底层机制的逐条展开）、[[NCCL通信拓扑]]。
+- **下游（应用）**: [[Distributed Data Parallel|DDP]]（梯度 all-reduce）、[[Fully Sharded Data Parallel|FSDP]]（参数 all-gather + 梯度 reduce-scatter）、[[Tensor Parallel]]（TP 组内 all-reduce）、[[Pipeline Parallel]]（点对点 send/recv，NCCL 也支持）、[[3D parallelism]]（多 group 多 communicator）、[[overlap strategy]]（async_op + 计算 stream 重叠）、[[NCCL核心机制]]（五条底层机制的逐条展开）、[[NCCL通信拓扑]]。
 - **对比 / 易混**:
   - **NCCL vs gloo**：NCCL 是 GPU 专用、性能极高；gloo 是 CPU/通用、性能低但功能全（CPU 训练、控制流）。
   - **NCCL vs MPI**：MPI 是 HPC 通用通信库，NCCL 专注 GPU collective；PyTorch GPU 训练用 NCCL，少数 HPC 用 MPI。
@@ -246,7 +246,7 @@ Hopper + NVSwitch 支持 **NVLink SHARP**：reduce 在交换机硬件完成，�
 
 ### 8.5 NCCL 在推理系统的角色
 
-多卡推理（TP=2+）也用 NCCL 做层间 all-reduce；vLLM/Ray Serve 多卡部署时 NCCL communicator 建立成本要摊到长生命周期。[[KV cache]] 的多卡分片有时也靠 NCCL all-gather 拼装。见 [[推理系统]]。
+多卡推理（TP=2+）也用 NCCL 做层间 all-reduce；vLLM/Ray Serve 多卡部署时 NCCL communicator 建立成本要摊到长生命周期。[[KV cache]] 的多卡分片有时也靠 NCCL all-gather 拼装。见 [[整体目录#八、推理系统（Inference System）|推理系统]]。
 
 ---
-相关: [[分布式基础]]、[[torch.distributed]]、[[process group]]、[[rank与world size]]、[[DDP]]、[[FSDP]]、[[Tensor Parallel]]、[[overlap strategy]]、[[NCCL核心机制]]、[[NCCL通信拓扑]]、[[HCCL与昇腾通信栈]]
+相关: [[整体目录#10. 分布式基础|分布式基础]]、[[torch.distributed]]、[[process group]]、[[rank与world size]]、[[Distributed Data Parallel|DDP]]、[[Fully Sharded Data Parallel|FSDP]]、[[Tensor Parallel]]、[[overlap strategy]]、[[NCCL核心机制]]、[[NCCL通信拓扑]]、[[HCCL与昇腾通信栈]]

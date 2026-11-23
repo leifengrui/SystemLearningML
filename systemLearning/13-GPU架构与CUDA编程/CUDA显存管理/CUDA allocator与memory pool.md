@@ -1,7 +1,7 @@
 # CUDA allocator与memory pool
 
-> **所属章节**: [[CUDA显存管理]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#42. CUDA 显存管理|CUDA显存管理]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: CUDACachingAllocator / 显存池 / memory pool / 显存碎片 / fragmentation / OOM / graph-aware allocator
 > **难度**: 中（需懂 [[GPU内存层级]] + PyTorch 内存模型）
 
@@ -257,4 +257,4 @@ NCCL 内部分配通信 buffer（all-reduce 的 ring buffer），常单独 strea
 CUDACachingAllocator 机制整理自 PyTorch 源码 `c10/cuda/CUDACachingAllocator.{h,cpp}` 与文档，碎片策略见 `PYTORCH_CUDA_ALLOC_CONF` 说明，snapshot 见 PyTorch memory snapshot tutorial。
 
 ---
-相关: [[CUDA显存管理]] | [[GPU内存层级]] | [[GPU memory snapshot]] | [[CUDA Graph与graph capture]] | [[PagedAttention]] | [[推理 CUDA Graph]] | [[gradient checkpointing]] | [[ZeRO (DeepSpeed)]] | [[FSDP2]] | [[activation memory]] | [[NCCL核心机制]]
+相关: [[整体目录#42. CUDA 显存管理|CUDA显存管理]] | [[GPU内存层级]] | [[GPU memory snapshot]] | [[CUDA Graph与graph capture]] | [[PagedAttention]] | [[推理 CUDA Graph]] | [[gradient checkpointing]] | [[ZeRO (DeepSpeed)]] | [[FSDP2]] | [[activation memory]] | [[NCCL核心机制]]

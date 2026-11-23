@@ -1,8 +1,8 @@
 # TransferQueue 源码导读
 
-> **所属章节**: [[数据流转与TQ]]
-> **所属模块**: [[17-RL训推一体框架]]
-> **所属小节**: §81（catalog 归在 trainer+rollout 下）
+> **所属章节**: [[整体目录#81+. 数据流转与 TQ|数据流转与TQ]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
+> **所属小节**: §81+
 > **别名**: TQ / TransferQueue / AsyncFlow 数据面 / verl 数据网关 / transfer_queue
 > **难度**: 高（需懂 [[colocated与disaggregated部署]]、[[V1 async trainer]]、[[RL角色拓扑]]、[[synchronous与asynchronous rollout]]、[[训推分离]]）
 > **源码**: `https://github.com/Ascend/TransferQueue`（本地克隆 `transfer_queue/`，Apache-2.0，华为 + TQ Team）。论文为 [[AsyncFlow论文全文中文翻译]] 对应的 *AsyncFlow*（arXiv:2507.01663）。

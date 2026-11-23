@@ -1,7 +1,7 @@
 # advantage function
 
-> **所属章节**: [[Policy Gradient体系]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -116,4 +116,4 @@ critic_loss = ((Vs - Gs)**2).mean()
 **advantage 与 regret 同构**：bandit 里 advantage ≈ regret（选某臂比最优少多少）；MDP 里 advantage 是"比策略平均好多少"。两者都是"相对量"。
 
 ---
-相关: [[Policy Gradient体系]]、[[baseline]]、[[REINFORCE]]、[[Actor-Critic]]、[[GAE]]、[[variance reduction]]、[[PPO clipped objective]]
+相关: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]、[[baseline]]、[[REINFORCE]]、[[Actor-Critic]]、[[GAE]]、[[variance reduction]]、[[PPO clipped objective]]

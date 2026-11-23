@@ -1,7 +1,7 @@
 # RLHF (PPO)
 
-> **所属章节**: [[对齐算法]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#17. 对齐算法|对齐算法]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 难（对齐算法的"显式 RL"基线，理解 DPO/IPO/KTO 的参照点）
 
 ## 1. 一句话定义
@@ -45,12 +45,7 @@
 
 ### 3.2 PPO 在 RLHF 中的角色（为什么是 PPO）
 
-RLHF 第三阶段的目标是 KL-constrained reward maximization：
-$$
-\max_\theta\ \mathbb{E}_{x,y\sim\pi_\theta}[r_\phi(x,y)]-\beta\,\mathbb{E}_{x,y\sim\pi_\theta}[\text{KL}(\pi_\theta(\cdot|x)\|\pi_{\text{ref}}(\cdot|x))]
-$$
-
-这是**约束策略优化（constrained PO）**问题。可选求解器：
+RLHF 第三阶段的目标是 KL-constrained reward maximization（目标式与拉格朗日松弛见 §4.1），这是**约束策略优化（constrained PO）**问题。可选求解器：
 | 求解器 | 思路 | 在 RLHF 的命运 |
 |---|---|---|
 | [[REINFORCE]] | 蒙特卡洛 PG | 方差太大，不稳 |
@@ -58,7 +53,7 @@ $$
 | **[[PPO clipped objective]]** | clip 软约束 + 多 epoch | **InstructGPT 选定，事实标准** |
 | GRPO | PPO 去 critic，组内相对 | 数学推理场景崛起（[[GRPO]] 待展开） |
 
-PPO 胜出原因：clip 提供软稳定性、多 epoch 复用样本（LLM 生成贵，复用提效率）、工业验证（游戏 RL 已成熟）。所以"RLHF (PPO)"成了 RLHF 的默认实现，但**严格说 PPO 只是 RLHF 的 RL 引擎**，换 GRPO/RLAIF 仍是 RLHF 范式。
+胜出理由即 §2 第 5 条与上表（clip 软稳定、多 epoch 复用贵样本、工业验证），故"RLHF (PPO)"成默认实现；"RLHF 是范式、PPO 是引擎"之辨见 §1。
 
 ### 3.3 对齐算法谱系（第 16 节全景）
 
@@ -69,7 +64,7 @@ PPO 胜出原因：clip 提供软稳定性、多 epoch 复用样本（LLM 生成
 | [[IPO]] | 隐式（闭式） | ❌ | ❌ | ❌ | DPO 的非概率过拟合版（Kelley-Mesterton-leaping） |
 | [[KTO]] | 隐式（闭式） | ❌ | ❌ | ❌ | 只需"好/坏"二元标签（非成对偏好） |
 
-RLHF (PPO) 是**最重但最灵活**的：能在线探索、RM 可持续标新数据。DPO 家族是"离线、轻、快"的替代，用闭式解绕过 rollout/RM/critic。详见各专篇。
+RLHF (PPO) **最重但最灵活**（在线探索、RM 持续标新数据），DPO 家族离线轻快（用闭式解绕过 rollout/RM/critic）；完整工程权衡见 §8.2。
 
 ### 3.4 训练动态与监控信号
 
@@ -80,8 +75,6 @@ PPO 阶段需盯的核心曲线（详见 [[PPO optimization]] §8.7）：
 - **response length**：稳定（若猛涨 → length bias / [[reward hacking]]）；
 - **entropy**：缓降但不到 0（若到 0 → [[policy collapse]]/[[mode collapse]]）；
 - **critic explained variance**：>0.5 算可用（critic 不准则 advantage 噪声大）。
-
-这些曲线是 RLHF 调参的诊断信号，是 PPO 阶段成败的"仪表盘"。
 
 ### 3.5 数据与超参（InstructGPT 标定）
 
@@ -188,13 +181,13 @@ print("RLHF 三阶段调度完成: π_pretrained -> π_SFT -> (RM) -> π_θ(对�
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[SFT]]（阶段1）、[[Reward Model]]（阶段2）、[[PPO optimization]]（阶段3 工程实现）、[[PPO clipped objective]]（PPO 内核）、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[MDP]]（LLM-RL 的 MDP 映射）。
-- **下游（应用）**: 对齐后 LLM（InstructGPT/Llama-chat）、[[DPO]]/[[IPO]]/[[KTO]]（绕过 PPO 的替代）、[[reward hacking]]/[[KL explosion]]/[[policy collapse]]/[[mode collapse]]（PPO 失败模式）、[[RLAIF]]（用 AI 替人类标偏好）、[[GRPO]]（PPO 变体）、[[DAPO]]（GRPO+4 trick 的 long-CoT 特化版，开源复现 R1 风格 RL 的标杆）。
+- **下游（应用）**: 对齐后 LLM（InstructGPT/Llama-chat）、[[DPO]]/[[IPO]]/[[KTO]]（绕过 PPO 的替代）、[[reward hacking]]/[[KL explosion]]/[[policy collapse]]/[[mode collapse]]（PPO 失败模式）、RLAIF（用 AI 替人类标偏好）、[[GRPO]]（PPO 变体）、[[DAPO]]（GRPO+4 trick 的 long-CoT 特化版，开源复现 R1 风格 RL 的标杆）。
 - **对比 / 易混**:
   - **RLHF vs PPO**：RLHF 是**方法范式**（三阶段 + RM-driven RL），PPO 是其**RL 引擎**之一。说"RLHF (PPO)"是强调用 PPO 实现，换 GRPO/RLAIF 仍是 RLHF。
   - **RLHF (PPO) vs [[DPO]]**：PPO 显式 rollout+RM+critic（重工程），DPO 闭式无 rollout（轻）。等价目标不同路径，详见 [[DPO]] §4。
   - **RLHF (PPO) vs [[PPO optimization]]**：本篇是方法总览（三阶段/谱系/动态），[[PPO optimization]] 是工程组装（四模型/rollout/GAE 逐行）。
   - **RLHF vs SFT**：SFT 用示范教服从（监督），RLHF 用 reward 教偏好（强化）；SFT 是 RLHF 阶段1。
-  - **RLHF (PPO) vs [[RLAIF]]**：人类标偏好 vs AI 标偏好，RM 来源不同，PPO 引擎可共用。
+  - **RLHF (PPO) vs RLAIF**：人类标偏好 vs AI 标偏好，RM 来源不同，PPO 引擎可共用。
   - **RLHF (PPO) vs [[GRPO]]**：PPO 有 critic，GRPO 去 critic 用组内相对 advantage，省显存。
 
 ## 7. 常见误区与易错点
@@ -215,7 +208,7 @@ print("RLHF 三阶段调度完成: π_pretrained -> π_SFT -> (RM) -> π_θ(对�
 
 ### 8.1 InstructGPT 的历史定位
 
-InstructGPT（Ouyang et al. 2022）确立 SFT→RM→PPO 三阶段，是现代 RLHF 的标准范式。GPT-3.5/4 的对齐即基于此。此后 Llama-2/3-chat、Claude、Gemini 的对齐均沿用此框架（细节有改进：RLAIF/Constitutional AI/更大数据/GRPO 等）。PPO 阶段是事实标准，但 DPO（2023）后轻量化对齐崛起，现代实践常 DPO 打底 + PPO 在线精修。
+InstructGPT（Ouyang et al. 2022）确立 SFT→RM→PPO 三阶段，是现代 RLHF 的标准范式。GPT-3.5/4 的对齐即基于此。此后 Llama-2/3-chat、Claude、Gemini 的对齐均沿用此框架（细节有改进：RLAIF/Constitutional AI/更大数据/GRPO 等）。
 
 ### 8.2 RLHF (PPO) 的工程权衡（vs DPO 家族）
 
@@ -238,15 +231,13 @@ PPO 阶段最易出现的问题（详见各专篇）：
 - [[policy collapse]]：actor 塌缩到少数 mode；
 - [[mode collapse]]：多样性丧失；
 - [[exposure bias]]：rollout 与 SFT 分布偏移。
-这些是 PPO 调参的核心诊断对象，第 17 节专门展开。
 
 ### 8.4 RLHF 的变体与演进
 
-- [[RLAIF]]：用 AI（如更强 LLM）替人类标偏好，降标注成本（Constitutional AI）；
+- RLAIF：用 AI（如更强 LLM）替人类标偏好，降标注成本（Constitutional AI）；
 - [[GRPO]]：PPO 去 critic，组内相对 advantage，省显存，数学推理效果好（DeepSeek）；
 - 多轮 RLHF：SFT→RM→PPO→再用 PPO 产出数据回训 RM→再 PPO（迭代对齐）；
 - 过程监督（PRM）：不只看最终答案 reward，还标中间步骤（OpenAI o1 思路）。
-这些是 RLHF (PPO) 范式的演进方向。
 
 ### 8.5 PPO 的开源实现现状
 
@@ -260,4 +251,4 @@ PPO 阶段最易出现的问题（详见各专篇）：
 PPO 阶段的工程门槛高（四模型协同 + rollout + GAE），是 RLHF 落地的核心瓶颈，verl 是当前主流选择。
 
 ---
-相关: [[对齐算法]]、[[SFT]]、[[Reward Model]]、[[PPO optimization]]、[[PPO clipped objective]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[DPO]]、[[IPO]]、[[KTO]]、[[RLAIF]]、[[GRPO]]、[[reward hacking]]、[[KL explosion]]、[[policy collapse]]、[[mode collapse]]、[[exposure bias]]、[[MDP]]
+相关: [[整体目录#17. 对齐算法|对齐算法]]、[[SFT]]、[[Reward Model]]、[[PPO optimization]]、[[PPO clipped objective]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[DPO]]、[[IPO]]、[[KTO]]、RLAIF、[[GRPO]]、[[reward hacking]]、[[KL explosion]]、[[policy collapse]]、[[mode collapse]]、[[exposure bias]]、[[MDP]]

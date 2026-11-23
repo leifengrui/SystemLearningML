@@ -1,7 +1,7 @@
 # nn.Module
 
-> **所属章节**: [[PyTorch核心]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#9. PyTorch核心|PyTorch核心]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 基础（入门必学）
 
 ## 1. 一句话定义
@@ -179,7 +179,7 @@ assert y.shape == (4, 8)
 
 ### 8.2 Module 树与 FSDP/DDP 的关系
 
-[[DDP]] 和 [[FSDP]] 都依赖"Module 是树"这一性质：它们递归遍历整棵树，分别对参数做 broadcast（DDP）或 sharding（FSDP）。所以**自定义 Module 时保证结构清晰、参数都在 `__init__` 注册**，是分布式训练正确的前提。
+[[Distributed Data Parallel|DDP]] 和 [[Fully Sharded Data Parallel|FSDP]] 都依赖"Module 是树"这一性质：它们递归遍历整棵树，分别对参数做 broadcast（DDP）或 sharding（FSDP）。所以**自定义 Module 时保证结构清晰、参数都在 `__init__` 注册**，是分布式训练正确的前提。
 
 ### 8.3 `add_module` 与点访问
 
@@ -192,4 +192,4 @@ assert y.shape == (4, 8)
 - `nn.Sequential(a, b, c)` → 注册且自动按顺序串接 forward。
 
 ---
-相关: [[PyTorch核心]]、[[forward与backward]]、[[state_dict与load_state_dict]]、[[optimizer state管理]]、[[hooks机制]]、[[Tensor]]
+相关: [[整体目录#9. PyTorch核心|PyTorch核心]]、[[forward与backward]]、[[state_dict与load_state_dict]]、[[optimizer state管理]]、[[hooks机制]]、[[Tensor]]

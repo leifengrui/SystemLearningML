@@ -1,7 +1,7 @@
 # QA 索引
 
-> 所有用户批注（笔记中以特定标记起首的行）的问题与答案落点。`[[双链]]` 点进去即看答案。
-> 维护规则见 [[AGENTS]] 第九节：每答完一条用户批注立即在此追加。
+> 所有用户批注（笔记中以特定标记起首的行）的问题与答案落点。双链直接跳转到对应笔记。
+> 维护规则见仓库根目录 `AGENTS.md` 第九节：每答完一条用户批注立即在此追加。
 
 ---
 
@@ -104,7 +104,7 @@
 ### [[KV cache]]
 
 - [[KV cache]] — KV cache 占多少显存？推理时有 KV cache 吗？（推理默认开 `use_cache=True`，不开则 $O(n^2)$ 不可行；公式 $M=2BLn_{kv}n_{seq}d_h b$；Llama-2-7B 2GB@4k、Llama-3-70B 40GB@128k；GQA 省 4 倍）
-- [[PD分离]] — pd分离 展开一下 新建一个章节（**新建笔记**；PD=Prefill-Decode Disaggregation 预填充-解码分离部署，非训推分离 Policy Deployment；归 [[08-推理系统]]/推理优化）
+- [[PD分离]] — pd分离 展开一下 新建一个章节（**新建笔记**；PD=Prefill-Decode Disaggregation 预填充-解码分离部署，非训推分离 Policy Deployment；归 [[整体目录#八、推理系统（Inference System）|08-推理系统]]/推理优化）
 - [[KV cache]] — 很多论文可以有选择的保存kvcache的驻留，依据什么判断？怎么控制要留要删哪些？（H2O/StreamingLLM/sink+滑窗/学习式稀疏；依据 attention score 累积/recency/sink；控制预算 k、窗口 w、sink 数 s、驱逐触发）
 - [[KV cache]] — 训练时有 kvcache 吗？（训练无 KV cache：并行前向 + 权重每步变 + K/V 是中间激活用完即丢；推理才有，因逐词生成 + 权重冻结 + 历史 K/V 不变可复用）
 
@@ -139,7 +139,7 @@
 
 ### [[训推不一致]]（新建笔记）
 
-- [[训推不一致]] — 细说一下 什么时候会有训推不一致 怎么衡量（pearson）会有什么影响 新建一个md（**新建型**：TIM=训推双引擎同权重算出不同 logp；来源分层=精度路径/算子实现/kernel融合/归约顺序/KV量化/RoPE base/MoE路由，分数值型与MoE结构型；衡量指标=逐token绝对差+Pearson(>0.99)+KL+$F(\tau)$+JS+ratio偏移，Pearson看形状max_abs_diff保绝对；影响四级=噪声→有偏→KL爆炸→崩溃(MoE)；与staleness区分=同θ引擎差异vs不同θ权重滞后；消除手段分层=精度/算子/超参对齐/bitwise/R3/KV量化对齐）
+- [[训推不一致]] — 细说一下 什么时候会有训推不一致 怎么衡量（pearson）会有什么影响 新建一个md（**新建型**：TIM=训推双引擎同权重算出不同 logp；来源分层=精度路径/算子实现/kernel融合/归约顺序/KV量化/RoPE base/MoE路由，分数值型与MoE结构型；衡量指标=逐 token 绝对差、Pearson 与同配置基线、带采样口径的 KL 指标、$F(\tau)$+JS+ratio偏移，Pearson看形状max_abs_diff保绝对；影响四级=噪声→有偏→KL爆炸→崩溃(MoE)；与staleness区分=同θ引擎差异vs不同θ权重滞后；消除手段分层=精度/算子/超参对齐/bitwise/R3/KV量化对齐）
 - [[R3 rollout routing replay]] — 假设项目里落地 要记录训练端的什么？记录路由选择？怎么记录（**行内型**：纠正方向——R3 在**推理端**记录、训练端回放，只有 R2 才训练端记录；记录对象=每token每MoE层TopK专家**索引**(int32)，不记logits/gating；张量契约`(seq-1,n_layers,topk)`；SGLang `--enable-return-routed-experts`原生/vLLM需patch+`--no-async-scheduling`；随轨迹经TransferQueue/packing/CP切片传到Megatron的`RouterReplay`安装mask，gating仍用softmax(s_train)保梯度；落地8步清单；工程坑见EPLB逻辑ID/dense层偏移/捕获时机）
 
 ### [[trajectory generation]]
@@ -180,7 +180,7 @@
 
 ### [[torch.distributed]]
 
-- [[RPC]] — [[DDP]]/[[FSDP]]/[[RPC]]/[[Ray与分布式调度]]/集合通信原语 新建补全（**新建型**：DDP/FSDP 已有全名笔记，加 `aliases` frontmatter 让短名解析；新建 [[RPC]]（§10）、[[broadcast]]（§23 通信机制）、[[Ray与分布式调度]] 章总览（§28）；整体目录已加双链）
+- [[RPC]] — [[Distributed Data Parallel|DDP]]/[[Fully Sharded Data Parallel|FSDP]]/[[RPC]]/[[Ray与分布式调度]]/集合通信原语 新建补全（**新建型**：DDP/FSDP 已有全名笔记，加 `aliases` frontmatter 让短名解析；新建 [[RPC]]（§10）、[[broadcast]]（§23 通信机制）、[[Ray与分布式调度]] 章总览（§28）；整体目录已加双链）
 - [[torch.distributed]] — huawei hccl 有什么区别和联系？（**行内型**：HCCL 是华为 Ascend NPU 对标 NCCL 的集合通信库，CANN 栈里同位体；硬件/互联/算法/容错/开源/生态对比表；`torch_npu` 把 hccl 适配为 `torch.distributed` 后端，同接口不同实现；互不兼容、不能直接换 import）
 
 ### [[NCCL backend]]
@@ -442,7 +442,7 @@
 
 ### [[PagedAttention]]
 
-- [[PagedAttention]] — "在线（online）softmax"的"在线"体现在哪里？没看明白（**行内型**：online=算法术语 online algorithm，指数据流式逐块到来 + running 状态(m/l/acc)增量更新 + 单遍完成，区别传统"先扫一遍求全局 max 再扫一遍加权求和"的两遍扫描；动机=block 物理不连续只能逐块循环 + 数值稳定必须减 max 又不能两遍扫 → running max 把两遍合一；2 block × 2 score 小例子逐步推导 running 量演化，与传统全局 max 结果严格等价(36.36)只差访存遍数；与 [[Flash Attention]] 同源；4 误区含"online 不是在线推理/在线训练""不是近似是精确""先求 max 和 running max 结果相同差访存""漏 e^(m_old-m_new) rescale 会错"）
+- [[PagedAttention]] — "在线（online）softmax"的"在线"体现在哪里？没看明白（**行内型**：online=算法术语 online algorithm，指数据流式逐块到来 + running 状态(m/l/acc)增量更新 + 单遍完成，区别传统"先扫一遍求全局 max 再扫一遍加权求和"的两遍扫描；动机=block 物理不连续只能逐块循环 + 数值稳定必须减 max 又不能两遍扫 → running max 把两遍合一；2 block × 2 score 小例子逐步推导 running 量演化，与传统全局 max 结果严格等价(36.36)只差访存遍数；与 [[FlashAttention|Flash Attention]] 同源；4 误区含"online 不是在线推理/在线训练""不是近似是精确""先求 max 和 running max 结果相同差访存""漏 e^(m_old-m_new) rescale 会错"）
 
 ---
 
@@ -454,4 +454,4 @@
 
 ---
 
-相关: [[整体目录]]、[[张量与自动微分]]、[[优化器]]、[[训练工程基础]]、[[Transformer基础]]、[[03-PyTorch与框架工程]]
+相关: [[整体目录]]、[[整体目录#1. 张量与自动微分|张量与自动微分]]、[[整体目录#2. 优化器|优化器]]、[[整体目录#3. 训练工程基础|训练工程基础]]、[[整体目录#4. Transformer基础|Transformer基础]]、[[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]

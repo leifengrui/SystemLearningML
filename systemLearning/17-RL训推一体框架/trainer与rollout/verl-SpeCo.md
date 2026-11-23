@@ -1,7 +1,7 @@
 # verl-SpeCo
 
-> **所属章节**: [[trainer与rollout]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#81. trainer + rollout|trainer与rollout]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §在整体目录 trainer与rollout 条目下
 > **别名**: verl-SpeCo / SpeCo / speculative co-training / 投机协同训练
 > **难度**: 高（需懂 [[speculative decoding]]、[[weight sync mechanism]]、[[stale policy problem]]、[[训推不一致]]、[[trainer与rollout引擎组合]]）
@@ -63,9 +63,6 @@ verl-SpeCo 的关键发现：**drafter 需要的训练数据，RL 循环本来�
 2. **old-logprob pass（$T_{\text{old}}$）**：训练引擎对所有生成 token 跑一遍 forward 重算 logp——这次 forward 同时产出 hidden states 和 target 的完整下一 token 分布。verl 算完就**丢弃**了它们。
 
 verl-SpeCo 就是把这份"本要丢弃的免费教师信号"收集起来训 drafter。且因为 [[speculative decoding]] **不改变输出分布**（见 [[投机解码原论文精读]] §4 的无损证明），用这些数据训 drafter **不 bias RL 训练本身**——drafter 只影响 rollout 到达训练 buffer 的速度，不影响内容。
-
-> [!tip] 一句话动机
-> **RL 循环已经免费算出了 drafter 的训练数据再扔掉；speculative decoding 又不改变输出分布——那就用这些数据在循环内持续把 drafter 拉回当前 policy，零 bias、近乎零额外推理成本。**
 
 
 ## 3. 核心概念详解
@@ -152,7 +149,7 @@ $$
 - 默认**同步 publish** → 所有引擎始终用同一版 drafter（不会有的新有的旧）；
 - 引擎内 swap 流程：**中断生成 → 清 KV cache → 写新 drafter 权重 → 再清 KV cache → 恢复生成**。
 
-这呼应 [[verl PR #5925]] 发现的两个工程坑：actor weight sync 后必须**重载 draft 权重**、重载后**重建 RoPE cos_sin cache**，否则 draft 跑飞。verl-SpeCo 把这个 sync 做成了自动化、版本化的 publish。
+这呼应 [verl PR #5925](https://github.com/verl-project/verl/pull/5925) 发现的两个工程坑：actor weight sync 后必须**重载 draft 权重**、重载后**重建 RoPE cos_sin cache**，否则 draft 跑飞。verl-SpeCo 把这个 sync 做成了自动化、版本化的 publish。
 
 ### 3.7 版本检查（防训错数据）
 
@@ -291,8 +288,7 @@ actor_rollout_ref:
   - [[训推不一致]]（hidden states 两来源的 norm/kernel 差异是一类新不一致）
 - **对比 / 易混**:
   - **vs [[speculative decoding]]（静态）**：静态 drafter 训一次冻结；SpeCo 在 RL 循环内持续重训。静态在长 run 后失效，SpeCo 维持。
-  - **vs slime / Miles（joint MTP）**：DeepSeek-V3/GLM-4.7 等模型**自带 MTP 层**，slime/Miles 把 MTP 层放进策略自身的 backward 一起训——无独立 trainer、无 hidden-state pipeline、无独立 publish，最简；但**只支持自带 MTP 的模型**。SpeCo 支持独立 drafter（EAGLE/DFlash/DSpark），适用面广但多一套 publish 流程。
-  - **vs SpecForge（disaggregated）**：SGLang 项目的 SpecForge 把 drafter 训练**搬到独立 GPU**，从 live SGLang server 抓 hidden states 写入 Mooncake 分布式对象存储（RDMA）——训练完全不占 RL GPU；但 SpecForge 自己不跑 RL，要跟 RL run 需框架不断把最新模型灌进它的 server。drafter 滞后程度取决于灌模型的频率。
+  - **vs slime / Miles（joint MTP）与 SpecForge（disaggregated）**：三种 drafter 训练放置的设计空间对比见 §8.3 表——joint MTP 最简（无独立 trainer / hidden-state pipeline / publish）但只支持自带 MTP 层的模型；SpecForge 训练不占 RL GPU（live server + Mooncake 存储）但 drafter 滞后取决于框架灌模型的频率；SpeCo 适用面广（独立 drafter）但多一套 collect/train/publish 流程。
   - **vs Decoupled Speculation**（arXiv:2511.16193）：把 draft 与 verify 解耦成异步流水线消除 bubble，是**调度层**优化；SpeCo 是**训练层**让 drafter 不过时。两者正交可叠加。
 
 
@@ -310,8 +306,7 @@ actor_rollout_ref:
 > [!warning] 误区 4：忘 weight sync 后重载 drafter + 重建 RoPE cache
 > 这是 [verl PR #5925](https://github.com/verl-project/verl/pull/5925) 踩的两个关键坑。SpeCo 的 publish 自动化了它，但若自己手搓静态 spec + RL，actor weight sync 后 draft 还指向旧权重 → acceptance 崩 + 输出偏差。
 
-> [!warning] 误区 5：以为 drafter 滞后 5 步无所谓
-> $\alpha$ 从 0.9 掉到 0.85 就丢 10% 速度（§4.3）。5 步滞后若 policy 移动快（高 lr / 无 KL），acceptance 掉得比 train interval 快，需要缩短间隔。
+（"drafter 滞后 5 步无所谓"也是误区——滞后敏感度与缩短间隔的代价见 §4.3 末与 §3.4 callout。）
 
 
 ## 8. 延伸细节
@@ -355,4 +350,4 @@ actor_rollout_ref:
 - [slime](https://github.com/THUDM/slime) / [Miles](https://github.com/radixark/miles)（joint MTP 对比） / [SpecForge](https://github.com/sgl-project/SpecForge)（disaggregated 对比）
 
 ---
-相关: [[trainer与rollout]] | [[speculative decoding]] | [[投机解码原论文精读]] | [[weight sync mechanism]] | [[stale policy problem]] | [[训推不一致]] | [[sampling throughput]] | [[trainer与rollout引擎组合]] | [[V1 async trainer]] | [[17-RL训推一体框架]]
+相关: [[整体目录#81. trainer + rollout|trainer与rollout]] | [[speculative decoding]] | [[投机解码原论文精读]] | [[weight sync mechanism]] | [[stale policy problem]] | [[训推不一致]] | [[sampling throughput]] | [[trainer与rollout引擎组合]] | [[V1 async trainer]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

@@ -1,7 +1,7 @@
 # all-reduce
 
-> **所属章节**: [[通信机制]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#23. 通信机制|通信机制]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中（需懂集合通信 + ring 拓扑）
 
 ## 1. 一句话定义
@@ -9,9 +9,8 @@
 **all-reduce（全归约）** 是集合通信原语：**所有 rank 各持有一份数据，经归约（如 sum/avg/max）后，所有 rank 得到相同的归约结果**。它是 [[Data Parallel|DP]] 梯度聚合（每卡算局部梯度，all-reduce 求和得全梯度）与 [[Tensor Parallel|TP]] 激活聚合（RowParallel 求和）的核心原语。主流实现 **ring all-reduce**（带宽最优，每卡通信量 $(N-1)/N\cdot V$，延迟 $O(N)$）与 **tree all-reduce**（延迟优 $O(\log N)$）。[[NCCL通信拓扑]] 底层实现，[[Distributed Data Parallel|DDP]] 默认用它聚合梯度。与 [[AllGather]]（收集不同数据拼全）不同：all-reduce 输出相同归约值，AllGather 输出拼接全量。
 
 > [!note] all-reduce 的语义
-> - 输入：每 rank $i$ 有 $V_i$；
-> - 输出：所有 rank 得 $R=\text{reduce}(V_0,...,V_{N-1})$（如 sum）；
-> - 不同于 broadcast（一传多）、[[AllGather]]（拼全）、[[reduce-scatter]]（分片归约）。
+> - 输入：每 rank $i$ 有 $V_i$；输出：所有 rank 得 $R=\text{reduce}(V_0,...,V_{N-1})$（如 sum）；
+> - 与 broadcast（一传多）、[[AllGather]]（拼全）、[[reduce-scatter]]（分片归约）的区别见 §3.6 对比表。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -21,7 +20,6 @@
 3. **同步训练**：所有 rank 需相同结果（参数同步更新），all-reduce 保证一致性；
 4. **带宽优化**：ring all-reduce 每卡通信 $(N-1)/N\cdot V$（vs 朴素 reduce+broadcast 的 $2V$），带宽最优；
 5. **集合通信基础**：是 DP/TP 的通信核心，[[NCCL通信拓扑]] 优化对象。
-all-reduce 是分布式训练最常用的集合通信原语，理解它（尤其 ring）是理解 DP/TP 通信开销的基础。
 > [!note] 解答：all-reduce 不适合传"普通信号"——它是"大块张量归约"原语，不是"传消息"原语，乱用会又慢又同步死
 > "普通信号"这里理解为**控制信号 / 小标量 / 状态标志 / 心跳 / 进度通知**这类**非训练张量的小消息**。结论是**不适合**，下面从"语义不对 + 性能浪费 + 同步过重"三层讲清，再给正确做法。
 >
@@ -63,7 +61,7 @@ all-reduce 是分布式训练最常用的集合通信原语，理解它（尤其
 > - **DDP 里 all-reduce 传 loss 是合理的**：因为 loss 本就是要聚合的标量指标（求平均看训练曲线），且只在 step 末尾调一次，频率低、语义对——这不算"普通信号"，算"指标归约"。
 > - **判断口诀**：**"要原值用 broadcast，要归约用 all-reduce；CPU 信号走 gloo/Ray，小消息别上 ring。"**
 >
-> 详见 [[broadcast]]、[[NCCL backend]]（gloo vs NCCL）、[[send-recv]]（待展开）、[[asynchronous training]]、[[Ray基础]]。
+> 详见 [[broadcast]]、[[NCCL backend]]（gloo vs NCCL）、send-recv（待展开）、[[asynchronous training]]、[[整体目录#28. Ray基础|Ray基础]]。
 ## 3. 核心概念详解
 
 ### 3.1 语义
@@ -271,7 +269,6 @@ print("  TP 激活聚合: RowParallel 各卡部分结果 -> all-reduce sum -> �
 
 ### 8.5 all-reduce 的延迟优化
 
-- **tree/ring 混合**：小消息 tree，大消息 ring；
 - **overlap**：计算与通信重叠（[[overlap strategy]]），减延迟感知；
 - **梯度分桶**：分桶 all-reduce（小桶先发），overlap 通信与反向；
 - 详见 [[overlap strategy]]/[[compute vs communication bottleneck]]。
@@ -285,4 +282,4 @@ print("  TP 激活聚合: RowParallel 各卡部分结果 -> all-reduce sum -> �
 - all-reduce 是分布式训练的通信基石。
 
 ---
-相关: [[通信机制]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[3D parallelism]]、[[overlap strategy]]、[[compute vs communication bottleneck]]
+相关: [[整体目录#23. 通信机制|通信机制]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[3D parallelism]]、[[overlap strategy]]、[[compute vs communication bottleneck]]

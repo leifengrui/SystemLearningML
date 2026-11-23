@@ -4,8 +4,8 @@ aliases: [Megatron-LM, Megatron, Megatron LM]
 
 # Megatron-LM
 
-> **所属章节**: [[并行范式]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 高（大模型训练框架的"教科书"，TP+PP+DP 工业标准实现）
 
 ## 1. 一句话定义
@@ -39,13 +39,12 @@ aliases: [Megatron-LM, Megatron, Megatron LM]
 > 来源：[Martynas Šubonis – Tensor and Fully Sharded Data Parallelism (2025-01)](https://martynassubonis.substack.com/p/tensor-and-fully-sharded-data-parallelism)、[NVIDIA Megatron-Core Parallelism Guide](https://docs.nvidia.com/megatron-core/developer-guide/latest/user-guide/parallelism-guide.html)、[Megatron-LM megatron_fsdp 文档](https://github.com/NVIDIA/Megatron-LM/blob/main/docs/user-guide/features/megatron_fsdp.md)、[ZeRO 论文 arXiv:1910.02054](https://arxiv.org/abs/1910.02054)、[Megatron-LM 论文 arXiv:1909.08053](https://arxiv.org/abs/1909.08053)。详见本笔记 §1、§6 对比表与 [[Fully Sharded Data Parallel]]、[[ZeRO (DeepSpeed)]]、[[3D parallelism]]。
 > - **不是**一个像 PyTorch 那样的通用深度学习框架，而是**建立在 PyTorch 之上的大模型训练"参考实现/工程库"**：它提供 `ColumnParallelLinear`/`RowParallelLinear`/`RowParallelEmbedding` 等切分层、PP 的 `PipelineSchedule`、跨 rank 的 RNG/loss 聚合、checkpoint 格式等，你用它来"搭"一个 3D 并行的训练脚本。
 > - **论文血统**：Megatron 1（2019，TP）/Megatron 2（2021，PP+selective recomputation）/Megatron 3（2022， interleaved schedule + 拓扑感知）逐代演进，是大模型并行训练的"标准教材"，DeepSpeed/Megatron-DeepSpeed/vLLM 的 TP 推理都源自它。
-> - **和 [[FSDP]] 的关系**：FSDP 解决"数据并行维度上的显存"（参数全量参与计算但分片存），Megatron 解决"模型并行维度上的显存"（参数本身被切，每卡只算一片）。两者正交、可叠加。批注"提到了 FSDP 就应该讲一讲 Megatron"正是因为两者是 LLM 训练省显存的**两大主流路线**，对比着学才完整。
 
 ## 2. 为什么需要它（动机与背景）
 
 [[Distributed Data Parallel|DDP]] 假设每卡装得下完整模型 + 优化器状态。一旦模型大到单卡装不下（70B FP16 权重就 140GB，单卡 80GB 根本放不下；加上 AdamW 状态/梯度训练态要 ~3×），DDP 直接 OOM。这时有三条路：
 
-1. **[[FSDP]] / [[ZeRO (DeepSpeed)|ZeRO-3]]**：参数仍全量参与每层计算，只是**分片存储**，用到时 all-gather 聚合全量 → 算 → 丢。显存 $O(P/N)$，但每层都要 all-gather + reduce-scatter，**通信量与参数量同阶**。
+1. **[[Fully Sharded Data Parallel|FSDP]] / [[ZeRO (DeepSpeed)|ZeRO-3]]**：参数仍全量参与每层计算，只是**分片存储**，用到时 all-gather 聚合全量 → 算 → 丢。显存 $O(P/N)$，但每层都要 all-gather + reduce-scatter，**通信量与参数量同阶**。
 2. **张量并行（[[Tensor Parallel|TP]]）**：参数**真的被切**，每卡只存只算自己那 $1/N$ 片，每层只在边界做一次 AllReduce 聚合激活。显存 $O(P/N)$，通信量与"激活"同阶（比参数小），但**要求 NVLink 级互联**（每层都通信）。
 3. **流水线并行（[[Pipeline Parallel|PP]]）**：层段切到各 stage，stage 间点对点传激活。省显存但有"气泡"。
 
@@ -249,22 +248,13 @@ dist.destroy_process_group()
 - **上游（依赖）**: [[Tensor Parallel]]（Megatron 的层内切分就是这个）、[[Pipeline Parallel]]（PP schedule）、[[3D parallelism]]（Megatron 是其参考实现）、[[NCCL backend]]（TP 的 AllReduce、PP 的 P2P 都走它）、[[nn.Module]]（切分层继承自它）。
 - **下游（应用）**: 大模型预训练（GPT/Llama/Qwen 等千亿参数模型工业训练的事实标准框架之一）；衍生 Megatron-DeepSpeed（与 DeepSpeed ZeRO 结合）；vLLM 等推理引擎的 TP 推理也用 Megatron 的列切/行切思想。
 - **对比 / 易混**:
-  - **Megatron(TP) vs [[FSDP]](ZeRO-3)**：见 §1 与下表。两者正交可叠加。
+  - **Megatron(TP) vs [[Fully Sharded Data Parallel|FSDP]](ZeRO-3)**：见 §1 的联网核实 callout。两者正交可叠加。
   - **Megatron-LM vs Megatron-DeepSpeed**：前者是 NVIDIA 原版（TP/PP 强、ZeRO 弱），后者是微软 fork，把 DeepSpeed 的 ZeRO-3 与 Megatron 的 TP/PP 融合，万亿参数训练主力。
   - **Megatron(TP) vs [[Tensor Parallel|通用 TP]]**：Megatron 的 TP 是"列切+行切夹心减通信"的工程实现，是 TP 的工业标准版本。
 
 ### Megatron TP vs FSDP 对比表
 
-| 维度 | Megatron TP | FSDP（ZeRO-3） |
-|---|---|---|
-| 切的对象 | **权重本身**（每卡只算一片） | 权重分片**存储**，计算时 all-gather 全量 |
-| 每层每卡算的 | 自己那 $1/N$ 权重对应的输出 | 全量权重（聚合后） |
-| 通信量/层 | AllReduce 激活 $\propto BSd$ | all-gather 参数 + reduce-scatter 梯度 $\propto d^2$ |
-| 通信频率 | 每层 2 次（前向+反向） | 每层 4 次（前向 gather + 反向 gather + reduce-scatter） |
-| 通信 vs 参数 | **与激活同阶，不随模型变大** | 与参数同阶，模型越大通信越重 |
-| 互联要求 | **必须 NVLink**（每层都通信） | 可走 IB（通信没那么频繁） |
-| 扩展上限 | TP size 通常 $\le 8$（受 NVLink 节点内） | 可跨多节点（ZeRO-3 是数据并行维，能扩展到数百卡） |
-| 适合场景 | 单层大、节点内 | 模型大但单层不算特别大、跨节点 |
+完整对比表与工程选型速记见 §1 的联网核实 callout（切的对象/通信量/互联要求/扩展上限/适合场景等维度）。
 
 > [!tip] 工业实践：两者结合
 > 超大模型（如 405B、万亿）训练用 **TP（节点内 8 卡 NVLink）+ PP（跨节点流水）+ DP/ZeRO-3（跨节点数据并行）**。TP 把单层切到节点内 8 卡（吃 NVLink 带宽），ZeRO-3 在 DP 维度再分片优化器状态/参数（吃 IB 带宽，跨多节点）。这是 Megatron-DeepSpeed / NeMo 的标准配方。
@@ -303,10 +293,7 @@ PyTorch FSDP2 基于 [[DTensor]]，把"分片"变成张量属性，可统一表�
 
 ### 8.5 何时该用 Megatron 而非 FSDP
 
-- **单层不大、模型不算特别大（如 7B~30B）**：FSDP 足够，简单（一行 `FSDP(model)`），跨节点扩展好；
-- **单层大、模型数百亿到万亿（如 70B+、MoE）**：单层权重过大，FSDP 的 all-gather 全量参数通信太重，上 TP（Megatron）切层内更划算；
-- **有 NVLink 机器**：TP 吃 NVLink 带宽，节点内 TP=8 是甜点；
-- **只有 IB 跨节点**：DP/PP/ZeRO 走 IB，TP 别跨节点。
+按模型规模/拓扑的选型结论（7B–30B→FSDP；70B+/MoE 且有 NVLink→TP+PP+ZeRO-3；TP 不跨节点）见 §1 callout 的"工程选型速记"。
 
 ---
-相关: [[并行范式]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[Fully Sharded Data Parallel]]、[[ZeRO (DeepSpeed)]]、[[Distributed Data Parallel]]、[[NCCL backend]]、[[NCCL通信拓扑]]、[[gradient checkpointing]]、[[overlap strategy]]
+相关: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[Fully Sharded Data Parallel]]、[[ZeRO (DeepSpeed)]]、[[Distributed Data Parallel]]、[[NCCL backend]]、[[NCCL通信拓扑]]、[[gradient checkpointing]]、[[overlap strategy]]

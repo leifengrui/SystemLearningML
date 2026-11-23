@@ -1,7 +1,7 @@
 # ColumnParallelLinear
 
-> **所属章节**: [[Tensor Parallel算子]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#58. Tensor Parallel 算子|Tensor Parallel算子]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: ColumnParallelLinear / 列并行线性层 / column-parallel / 输出维切分 / shard output dim / Shard(1) 线性层
 > **难度**: 中（需懂 [[Tensor Parallel]] + [[AllGather]]/[[all-reduce]] + [[Megatron Core目录与执行链路]]）
 
@@ -210,7 +210,7 @@ y_dt = x_dt @ W_dt  # DTensor op, 自动推导 [Shard(1)], 前向无通信, 反�
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[Tensor Parallel]]（TP 概念）、[[Megatron Core目录与执行链路]]（执行时序）、[[AllGather]]/[[all-reduce]]（通信原语）、[[DTensor]]/[[Shard]]（placement 抽象）、[[nn.Linear]]/[[nn.Module]]（基础）、[[ATen与c10]]（底层 matmul）。
+- **上游（依赖）**: [[Tensor Parallel]]（TP 概念）、[[Megatron Core目录与执行链路]]（执行时序）、[[AllGather]]/[[all-reduce]]（通信原语）、[[DTensor]]/Shard（placement 抽象）、nn.Linear/[[nn.Module]]（基础）、[[ATen与c10]]（底层 matmul）。
 - **下游（应用）**: attention 的 QKV 投影、MLP 的 gate/up 投影、lm_head（列切 logits）、[[Sequence Parallel]]（配合）、[[HF与Megatron checkpoint转换]]（QKV 合并/拆）、[[RowParallelLinear]]（配对）。
 - **对比 / 易混**:
   - **ColumnParallel vs [[RowParallelLinear]]**：col 列切（输出维，前向无通信反向 all-reduce）；row 行切（输入维，前向 all-reduce 反向无通信）。配对使用。详见 [[RowParallelLinear]]。
@@ -261,4 +261,4 @@ Megatron Core 可用 TE 的 `Linear` 层（内部 fused），配合 TP。TE 层�
 ColumnParallelLinear 整理自 Megatron-LM 论文 v1（"Efficient Large-Scale Language Model Training on GPU Clusters"）、`megatron/core/tensor_parallel/layers.py` 源码、`mappings.py`。与 RowParallelLinear 的配对与通信对称见论文。与 DTensor 的对照见 [[DTensor]]。
 
 ---
-相关: [[Tensor Parallel算子]] | [[Tensor Parallel]] | [[RowParallelLinear]] | [[Megatron Core目录与执行链路]] | [[Sequence Parallel]] | [[DTensor]] | [[AllGather]] | [[all-reduce]] | [[reduce-scatter]] | [[HF与Megatron checkpoint转换]] | [[Megatron-LM]] | [[nn.Module]] | [[ATen与c10]] | [[fused kernel融合算子]] | [[ncu (Nsight Compute)]]
+相关: [[整体目录#58. Tensor Parallel 算子|Tensor Parallel算子]] | [[Tensor Parallel]] | [[RowParallelLinear]] | [[Megatron Core目录与执行链路]] | [[Sequence Parallel]] | [[DTensor]] | [[AllGather]] | [[all-reduce]] | [[reduce-scatter]] | [[HF与Megatron checkpoint转换]] | [[Megatron-LM]] | [[nn.Module]] | [[ATen与c10]] | [[fused kernel融合算子]] | [[ncu (Nsight Compute)]]

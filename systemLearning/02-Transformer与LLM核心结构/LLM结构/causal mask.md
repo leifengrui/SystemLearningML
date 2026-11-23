@@ -1,7 +1,7 @@
 # causal mask
 
-> **所属章节**: [[LLM结构]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#6. LLM结构|LLM结构]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级
 
 ## 1. 一句话定义
@@ -148,7 +148,7 @@ causal mask 下首 token 是全局可见的"汇聚点"，研究（StreamingLLM�
 
 ### 8.5 训练效率
 
-causal mask 让训练从"逐词串行 $O(n)$ 步"变成"一次前向 $O(1)$ 步"，是 LLM 大规模预训练可行的前提。代价是 $O(n^2)$ attention 算力（[[flash attention]] 优化）。
+causal mask 让训练从"逐词串行 $O(n)$ 步"变成"一次前向 $O(1)$ 步"，是 LLM 大规模预训练可行的前提。代价是 $O(n^2)$ attention 算力（[[FlashAttention|flash attention]] 优化）。
 
 ---
-相关: [[LLM结构]]、[[自注意力]]、[[decoder-only architecture]]、[[autoregressive decoding]]、[[KV cache]]、[[位置编码]]、[[flash attention]]
+相关: [[整体目录#6. LLM结构|LLM结构]]、[[自注意力]]、[[decoder-only architecture]]、[[autoregressive decoding]]、[[KV cache]]、[[位置编码]]、[[FlashAttention|flash attention]]

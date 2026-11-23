@@ -1,14 +1,14 @@
 # task model
 
-> **所属章节**: [[Ray基础]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#28. Ray基础|Ray基础]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: Ray task / task / 无状态远程函数 / remote task
 > **难度**: 中（需懂并行 + [[remote function]]）
 
 
 ## 1. 一句话定义
 
-**Ray task（task model）** 是 Ray 中**无状态的远程函数调用**：用 `@ray.remote` 装饰一个普通函数，每次 `f.remote(x)` 在某个 worker 上起一个**无状态 task** 执行、结果存 [[object store]]（返回 ObjectRef），task 间**天然并行**、执行完即销毁、不保留状态。它是 Ray 分布式并行的基本单元，与有状态的 [[actor model]] 互补——纯计算（数据并行前向、超参搜索、批处理）用 task，有状态组件（模型服务、buffer）用 actor。
+**Ray task（task model）** 是 Ray 中**无状态的远程函数调用**：用 `@ray.remote` 装饰一个普通函数，每次 `f.remote(x)` 在某个 worker 上起一个**无状态 task** 执行、结果存 object store（返回 ObjectRef），task 间**天然并行**、执行完即销毁、不保留状态。它是 Ray 分布式并行的基本单元，与有状态的 [[actor model]] 互补——纯计算（数据并行前向、超参搜索、批处理）用 task，有状态组件（模型服务、buffer）用 actor。
 
 > [!note] 三句话定位
 > - **是什么**：无状态远程函数，调一次起一个 task，算完即走，天然并行。
@@ -242,4 +242,4 @@ Ray task 天然支持 map-reduce：$N$ 个 map task 并行产出，$M$ 个 reduc
 - 不确定时优先 task（更简单、容错好），仅当必须保持状态才升级到 actor。
 
 ---
-相关: [[Ray基础]] | [[actor model]] | [[remote function]] | [[resource request]] | [[placement group]] | [[rollout worker]] | [[Data Parallel]]
+相关: [[整体目录#28. Ray基础|Ray基础]] | [[actor model]] | [[remote function]] | [[resource request]] | [[placement group]] | [[rollout worker]] | [[Data Parallel]]

@@ -1,7 +1,7 @@
 # occupancy分析
 
-> **所属章节**: [[Kernel性能模型]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#43. Kernel 性能模型|Kernel性能模型]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: occupancy 调优 / achieved occupancy / theoretical occupancy / launch_bounds / 寄存器压力 / spill
 > **难度**: 中高（需懂 [[SM utilization]] 原理 + ncu 工具）
 
@@ -12,7 +12,7 @@
 
 "occupancy = SM 上活跃 warp 数 / 最大 warp 数"
 
-**从纸面公式落到实测与调优**——用 [[ncu (Nsight Compute)]] 测 **achieved occupancy**（运行时实测值，≤ 理论值）、诊断寄存器/shared memory 是否成瓶颈、用 `--maxrregcount`/`__launch_bounds__` 限寄存器以提 occupancy、识别 spill（寄存器溢出到 local memory=HBM，慢）与 warp stall 原因。它不重复 [[SM utilization]] 的原理推导，而是回答"我的 kernel 实测 occupancy 多少、为什么不到理论值、怎么调"。是 CUDA kernel 调优的核心闭环（理论 → 实测 → 调优 → 再实测），与 [[Roofline模型]] 共同构成 kernel 性能诊断的两把尺子。
+**从纸面公式落到实测与调优**——用 [[ncu (Nsight Compute)]] 测 **achieved occupancy**（运行时实测值，≤ 理论值）、诊断寄存器/shared memory 是否成瓶颈、用 `--maxrregcount`/`__launch_bounds__` 限寄存器以提 occupancy、识别 spill（寄存器溢出到 local memory=HBM，慢）与 warp stall 原因。本笔记不重复 [[SM utilization]] 的原理推导，回答"我的 kernel 实测 occupancy 多少、为什么不到理论值、怎么调"。
 
 > [!note] 三句话定位
 > - **是什么**：用 ncu 测 achieved occupancy、定位寄存器/smem 瓶颈、调 launch_bounds 提 occupancy。
@@ -75,11 +75,7 @@ ncu --metrics \
 
 ### 3.3 寄存器与 occupancy 的 trade-off
 
-A100：SM 寄存器 65536，每线程用 $r$ 个 → 每 block 256 thread 用 $256r$ 寄存器 → 每 SM 驻留 $\lfloor 65536/(256r) \rfloor$ block。
-
-- $r=32$ → 8 block × 8 warp = 64 warp = 100% occupancy。
-- $r=128$ → 2 block × 8 warp = 16 warp = 25% occupancy。
-- $r=64$ → 4 block × 8 warp = 32 warp = 50% occupancy。
+A100：SM 寄存器 65536，每线程用 $r$ 个 → 每 block 256 thread 用 $256r$ 寄存器 → 每 SM 驻留 $\lfloor 65536/(256r) \rfloor$ block。如 $r=32$ → 100% occupancy，$r=64$ → 50%，$r=128$ → 25%（完整曲线见 §5.1 模拟）。
 
 寄存器多用得起的算子（如复杂数学、大量中间值）可能换来单线程效率，但降 occupancy。**没有绝对最优**——要实测 throughput，见 [[Roofline模型]] 的 trade-off。
 
@@ -260,4 +256,4 @@ decode 小 batch 的 occupancy 天然低（batch 小 grid 小）——但 decode
 occupancy 调优流程整理自 NVIDIA CUDA C++ Programming Guide 的 Hardware Multithreading 章节与 CUDA C++ Best Practices Guide 的 Occupancy Calculator，ncu metric 见 [[ncu (Nsight Compute)]]。
 
 ---
-相关: [[Kernel性能模型]] | [[SM utilization]] | [[Roofline模型]] | [[ncu (Nsight Compute)]] | [[GPU执行模型]] | [[GPU内存层级]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[compute bottleneck]] | [[memory bottleneck]]
+相关: [[整体目录#43. Kernel 性能模型|Kernel性能模型]] | [[SM utilization]] | [[Roofline模型]] | [[ncu (Nsight Compute)]] | [[GPU执行模型]] | [[GPU内存层级]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[compute bottleneck]] | [[memory bottleneck]]

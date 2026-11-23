@@ -1,14 +1,14 @@
 # Python multiprocessing 与 GIL
 
-> **所属章节**: [[并发与生命周期]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#105. 并发与生命周期|并发与生命周期]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: GIL / 全局解释器锁 / multiprocessing / fork vs spawn / CPython GIL / DataLoader num_workers
 > **难度**: 中（需懂 [[torch.distributed]]、[[Distributed Data Parallel]]、Python 进程/线程模型、C 扩展与 GIL 交互）
 
 
 ## 1. 一句话定义
 
-**GIL（Global Interpreter Lock，全局解释器锁）** 是 CPython 实现的一个**进程级互斥锁**——任一时刻**只有一个线程能执行 Python 字节码**（ bytecode），导致多线程在 **CPU 密集任务上无法真并行**（多核跑不满）；**multiprocessing** 则用**多进程**绕开 GIL（每个进程有独立解释器、独立 GIL，真并行），是 Python 里 CPU 密集并行的事实标准；在 ML 工程里它体现在两条主线——① **DataLoader 的 `num_workers`**（用多进程预取数据，绕 GIL 做数据增强/IO），② **DDP/[[Distributed Data Parallel|DDP]] 的 "每进程一卡"**（`torchrun --nproc_per_node=N` 起N个进程，每进程独立 GIL + 独立 CUDA context，互不抢锁）。GIL 只锁 **Python 字节码**，不锁 **C 扩展里跑的 native 代码**——所以 NumPy/Torch 的 C++/CUDA kernel 在执行时会**显式释放 GIL**（`Py_BEGIN_ALLOW_THREADS`），让其他 Python 线程同时跑，这也是为什么 GPU 训练用多线程/单进程多卡在计算阶段不卡 GIL（kernel 在 GPU 上跑、主线程已放锁）。注意 **PEP 703（GIL-free CPython，nogil）** 已合入 3.13+ 实验分支，但 3.13/3.14 默认仍带 GIL，nogil 是可选构建，生产 ML 栈（PyTorch/CUDA）短期仍以带 GIL 的 CPython 为准，待核实。
+**GIL（Global Interpreter Lock，全局解释器锁）** 是 CPython 实现的一个**进程级互斥锁**——任一时刻**只有一个线程能执行 Python 字节码**，导致多线程在 **CPU 密集任务上无法真并行**（多核跑不满）；**multiprocessing** 则用**多进程**绕开 GIL（每个进程有独立解释器、独立 GIL，真并行），是 Python 里 CPU 密集并行的事实标准。ML 工程里两条主线：① **DataLoader 的 `num_workers`**（多进程预取数据，绕 GIL 做数据增强/IO，§2.4 / §3.5），② **DDP/[[Distributed Data Parallel|DDP]] 的"每进程一卡"**（`torchrun --nproc_per_node=N` 起N个进程，每进程独立 GIL + 独立 CUDA context，§2.4 / §3.6）。GIL 只锁 **Python 字节码**，不锁 **C 扩展里跑的 native 代码**——NumPy/Torch 的 C++/CUDA kernel 执行时会**显式释放 GIL**（`Py_BEGIN_ALLOW_THREADS`，§3.1 / §3.7），所以 GPU 训练的计算阶段不被 GIL 卡（kernel 在 GPU 上跑、主线程已放锁）。**PEP 703（GIL-free CPython，nogil）** 已合入 3.13+ 实验分支，但默认仍带 GIL，生产 ML 栈短期以带 GIL 的 CPython 为准（§8.1，待核实）。
 
 > [!note] 三句话定位
 > - **是什么**：CPython 进程级互斥锁，任一时刻只一个线程跑 Python 字节码；多线程 CPU 密集任务被它锁成串行。
@@ -48,8 +48,8 @@ multiprocessing 起独立 OS 进程，每进程**独立 Python 解释器、独�
 
 ### 2.4 ML 里的两条主线
 
-- **DataLoader `num_workers`**：数据增强（PIL/numpy 操作多在 Python 层）若单线程做，主训练循环等数据→GPU 闲置。`num_workers>0` 起多进程并行预取，每进程独立 GIL，数据增强真并行。
-- **DDP `--nproc_per_node`**：[[Distributed Data Parallel]] 不用多线程而用**多进程**，每进程绑一卡（`set_device`），各自独立 GIL/CUDA context，靠 [[torch.distributed]] 的 NCCL 通信。若用单进程多线程，多卡 forward 时 GIL 会让 host 端 launch kernel 串行，且 CUDA context 共享有开销。
+- **DataLoader `num_workers`**：数据增强（PIL/numpy 操作多在 Python 层）单线程做会卡主训练循环、GPU 闲置；`num_workers>0` 多进程并行预取，数据增强真并行（§3.5）。
+- **DDP `--nproc_per_node`**：[[Distributed Data Parallel]] 不用多线程而用**多进程**，每进程绑一卡（`set_device`）、独立 GIL/CUDA context，靠 [[torch.distributed]] 的 NCCL 通信（为何不用多线程见 §3.6）。
 
 
 ## 3. 核心概念详解
@@ -63,7 +63,7 @@ GIL 不是"一直持有"，CPython 在两类点**主动释放**：
 3. **check interval（`sys.setswitchinterval`）**：字节码解释器每执行 `check_interval`（默认 5ms，3.2+ 是时间间隔不是指令数）次**主动让出 GIL** 给其他线程（cooperative + preemptive 混合），防一个线程独占。
 
 > [!warning] 误区：GIL 让多线程完全没用
-> 错。IO 密集任务（网络/磁盘）多线程**有效**（IO 时放锁，其他线程跑）；CPU 密集但用 NumPy/Torch 的任务多线程**部分有效**（C kernel 期间放锁，但 Python glue 仍串行）。纯 Python 算 `for i in range: s+=i` 这种**才**完全串行。
+> 错。IO 密集（本节第 1 条）与 C kernel（第 2 条）期间都放锁，多线程有效或部分有效；只有纯 Python `for i in range: s+=i` 这种才完全串行（同误区 1）。
 
 ### 3.2 fork vs spawn（multiprocessing start method）
 
@@ -80,7 +80,7 @@ GIL 不是"一直持有"，CPython 在两类点**主动释放**：
 | 典型场景 | 简单 CPU 任务、无线程无 CUDA 的老 Linux 程序 | ML 首选（Torch/DataLoader macOS 默认） | 高频起停进程的服务 |
 
 > [!warning] 误区：fork 总是更快更好
-> 错。fork 快但有**COW 陷阱**（写时才拷，但 Python 对象 refcnt 改动会触发整页拷，大内存可能更慢）、**线程死锁**（fork 时别的线程持有 malloc 锁，子进程继承死锁状态）、**CUDA 崩溃**。Python 3.8+ macOS 把默认从 fork 改 spawn 就是为这些坑。生产 ML 用 spawn 更稳。
+> 错。fork 有 **COW 陷阱**（§3.3 / §4.4）、**线程死锁**（§8.3）、**CUDA 崩溃**（表内"CUDA fork"行）三坑，Python 3.8+ macOS 默认改 spawn 就是为这些坑。生产 ML 用 spawn 更稳（同误区 2）。
 
 ### 3.3 fork 的 COW 陷阱（copy-on-write）
 
@@ -293,28 +293,28 @@ for x, y in loader:
 ## 7. 常见误区与易错点
 
 > [!warning] 误区1：GIL 让 Python 多线程一无是处
-> 错。IO 密集多线程有效（IO 放 GIL）；CPU 密集但用 NumPy/Torch 的多线程部分有效（C kernel 放锁）。只有纯 Python `for` 循环算术才完全串行。
+> 错。IO 密集多线程有效（IO 放 GIL）；CPU 密集但用 NumPy/Torch 的多线程部分有效（C kernel 放锁）。只有纯 Python `for` 循环算术才完全串行（§3.1）。
 
 > [!warning] 误区2：fork 总比 spawn 快
-> fork 启动快，但 COW 陷阱（refcnt 改动触发全页拷）+ 线程死锁（fork 只复制当前线程，别的线程的锁继承成死锁）+ CUDA 崩（fork 不继承 CUDA context）。ML 生产用 spawn 更稳。
+> fork 启动快，但 COW 陷阱 + 线程死锁 + CUDA 崩三坑（详析见 §3.2 表、§3.3、§8.3）。ML 生产用 spawn 更稳。
 
 > [!warning] 误区3：DataLoader num_workers 越多越好
 > 错。worker 进程有内存开销（spawn 后 dataset 拷贝）、CPU 核数上限、pickle IPC 开销。经验：`num_workers = min(CPU核数, 某个 4~16)`，配 `persistent_workers` 摊销启动。
 
 > [!warning] 误区4：GIL 阻碍 GPU 训练
-> 错。GPU 训练的 kernel 在 GPU 异步跑，C 扩展 `Py_BEGIN_ALLOW_THREADS` 放锁，主线程可同时 launch 下一个 op 或跑其他线程。卡的是 **Python glue 的串行 launch**（host 端 gap），不是 kernel 本身。
+> 错。kernel 在 GPU 异步跑、C 扩展放锁，主线程可同时 launch 下一个 op。卡的是 **Python glue 的串行 launch**（host 端 gap），不是 kernel 本身（详析见 §3.7）。
 
 > [!warning] 误区5：multiprocessing 的子进程共享内存
-> 错。fork 子进程"继承"父内存（COW），但写时拷（且 refcnt 改动触发拷）；spawn 子进程全新内存。要真共享得用 `multiprocessing.shared_memory` 或 `torch.Tensor` 放 SHM。
+> 错。fork 子进程只是 COW"继承"（refcnt 改动触发拷贝，§3.3 / §4.4）；spawn 子进程全新内存。要真共享用 `multiprocessing.shared_memory` 或 `torch.Tensor` 放 SHM（§8.4）。
 
 > [!warning] 误区6：fork + CUDA 没事
-> 危险。fork 不继承 CUDA context，子进程用 CUDA 易崩或静默错。Torch 在 fork 子进程用 CUDA 会报错。macOS/Win 默认 spawn 规避。
+> 危险。fork 不继承 CUDA context，子进程用 CUDA 易崩或静默错（Torch 会报错）。macOS/Win 默认 spawn 规避（同误区 2）。
 
 > [!tip] 实践：ML 多进程默认 spawn
 > DataLoader 默认用 OS 默认（Linux fork、macOS spawn）。生产 ML 建议显式 `multiprocessing.get_context("spawn")` 或 DataLoader 在 macOS 用 spawn，避开 fork+CUDA/fork+线程死锁。
 
 > [!tip] 实践：persistent_workers + pin_memory
-> DataLoader 用 `persistent_workers=True`（跨 epoch 复用 worker，免每 epoch 重启慢）+ `pin_memory=True`（预锁页内存，`non_blocking=True` 异步拷 GPU）。两者是 DataLoader 性能标配。
+> DataLoader 性能标配：`persistent_workers=True` 跨 epoch 复用 worker（摊销 spawn 启动开销）+ `pin_memory=True` 预锁页内存（配 `non_blocking=True` 异步拷 GPU）。作用见 §3.4 / §3.5。
 
 
 ## 8. 延伸细节
@@ -374,4 +374,4 @@ Ray 的 actor/task 默认**多进程**（worker 进程），每进程独立 GIL�
 
 
 ---
-相关: [[并发与生命周期]] | [[asyncio]] | [[C++生命周期与并发]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[Data Parallel]] | [[rank与world size]] | [[Ray与分布式调度]] | [[actor model]] | [[OpenAI API server]] | [[elastic training]] | [[20-可靠性与开源工程]]
+相关: [[整体目录#105. 并发与生命周期|并发与生命周期]] | [[asyncio]] | [[C++生命周期与并发]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[Data Parallel]] | [[rank与world size]] | [[Ray与分布式调度]] | [[actor model]] | [[OpenAI API server]] | [[elastic training]] | [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]

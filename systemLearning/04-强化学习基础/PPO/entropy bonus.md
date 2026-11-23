@@ -1,7 +1,7 @@
 # entropy bonus
 
-> **所属章节**: [[PPO]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#15. PPO（核心）|PPO]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -126,4 +126,4 @@ loss = actor_loss + 0.5*critic_loss - c_e*ent     # -c_e*H: 降 loss = 增 H
 8. **entropy bonus 与 KL penalty 同时大开**：两个相反方向的大力拉扯，policy 在均匀与 ref 间震荡；选一个为主（LLM 选 KL，游戏选 entropy）。
 
 ---
-相关: [[PPO]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、[[variance reduction]]、[[policy与value function]]、[[reward hacking]]、[[DPO]]
+相关: [[整体目录#15. PPO（核心）|PPO]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、[[variance reduction]]、[[policy与value function]]、[[reward hacking]]、[[DPO]]

@@ -1,7 +1,7 @@
 # RPC
 
-> **所属章节**: [[分布式基础]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#10. 分布式基础|分布式基础]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中高（分布式模型/流水并行的旧基础设施）
 > **别名**: `torch.distributed.rpc`、分布式远程调用 
 > 请阅 [[Ray与分布式调度|Ray]] `ray.remote`**：概念同（远程调用+远程对象），实现独立。Ray 通用、生态广；
@@ -193,4 +193,4 @@ if __name__ == "__main__":
 - 教学/理解分布式模型并行原理。
 
 ---
-相关: [[分布式基础]]、[[torch.distributed]]、[[process group]]、[[rank与world size]]、[[Pipeline Parallel]]、[[Ray与分布式调度]]、[[Fully Sharded Data Parallel]]、[[3D parallelism]]
+相关: [[整体目录#10. 分布式基础|分布式基础]]、[[torch.distributed]]、[[process group]]、[[rank与world size]]、[[Pipeline Parallel]]、[[Ray与分布式调度]]、[[Fully Sharded Data Parallel]]、[[3D parallelism]]

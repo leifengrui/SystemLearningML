@@ -1,7 +1,7 @@
 # gradient memory
 
-> **所属章节**: [[显存结构]]
-> **所属模块**: [[11-显存与内存系统]]
+> **所属章节**: [[整体目录#34. 显存结构|显存结构]]
+> **所属模块**: [[整体目录#十一、显存与内存系统|11-显存与内存系统]]
 > **别名**: gradient memory / 梯度显存 / 梯度内存 / gradient buffer
 > **难度**: 中（需懂反向传播 + optimizer + 分布式训练）
 
@@ -36,7 +36,7 @@
 > - **Megatron / DeepSpeed 等**：常常**保留 fp16 gradient buffer 用于通信**（bucket view），同时再维护一份 fp32 copy 供 optimizer。这种实现下 7B 模型的 gradient memory 实际是 fp16 14GB + fp32 28GB = **42GB**（如 §4.2 公式 $M_{\text{grad,mixed}}=N_p\cdot 6$）。
 > - **bf16 时代**：bf16 指数位 8 位（同 fp32），**不易下溢**，可以省掉 loss scaling 这一步；但 master gradient 仍常保 fp32，因为累加/optimizer 数值稳定性更好。所以"bf16 就一份"是误区——master 仍可能存 fp32。
 > 
-> 所以本笔记 §2.5 写"gradient memory 可能是 fp16 14GB，也可能是 fp16+fp32=42GB，取决于实现"——这句"需区分"就是让你**别假定它恒等于参数大小**，做显存估算时要查具体框架（[[FSDP]]、[[ZeRO (DeepSpeed)]]、Megatron 的 gradient 配置）。
+> 所以本笔记 §2.5 写"gradient memory 可能是 fp16 14GB，也可能是 fp16+fp32=42GB，取决于实现"——这句"需区分"就是让你**别假定它恒等于参数大小**，做显存估算时要查具体框架（[[Fully Sharded Data Parallel|FSDP]]、[[ZeRO (DeepSpeed)]]、Megatron 的 gradient 配置）。
 > 
 > ### 3. 配套的两个机制
 > 
@@ -119,7 +119,7 @@ DP allreduce 时，不等全部梯度算完再 allreduce，而是**分层**：�
 
 ### 3.4 gradient clipping
 
-反向后、optimizer 前，对梯度做 **clip**（$\|g\| \to \min(\|g\|, c)$）防梯度爆炸。需先 allreduce 全局梯度（算 $\|g\|$），再 clip，再 optimizer。引入额外同步点（allreduce norm）。[[训练稳定性工程]] 的手段。
+反向后、optimizer 前，对梯度做 **clip**（$\|g\| \to \min(\|g\|, c)$）防梯度爆炸。需先 allreduce 全局梯度（算 $\|g\|$），再 clip，再 optimizer。引入额外同步点（allreduce norm）。[[整体目录#十二、训练稳定性工程|训练稳定性工程]] 的手段。
 
 ### 3.5 ZeRO-2 的梯度分片
 
@@ -214,7 +214,7 @@ print(f'micro_batch=4, accum=8 -> 等效 batch={eff} (gradient 显存不变, act
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: 反向传播（gradient 的产生）、损失函数（梯度的源）、链式法则。
-- **下游（应用）**: [[optimizer state memory]]（optimizer 用 gradient）、[[ZeRO (DeepSpeed)]]/[[Fully Sharded Data Parallel]]（gradient 分片，ZeRO-2）、[[overlap strategy]]/[[Data Parallel]]（gradient allreduce + 分桶）、[[communication bottleneck]]（gradient 同步是通信主源）、gradient clipping/accumulation（训练技巧）、混合精度（gradient 精度管理）、[[训练显存估计]]（gradient 占训练态 $16N$ 中的 $2N$）、[[训练稳定性工程]]（梯度爆炸/消失）。
+- **下游（应用）**: [[optimizer state memory]]（optimizer 用 gradient）、[[ZeRO (DeepSpeed)]]/[[Fully Sharded Data Parallel]]（gradient 分片，ZeRO-2）、[[overlap strategy]]/[[Data Parallel]]（gradient allreduce + 分桶）、[[communication bottleneck]]（gradient 同步是通信主源）、gradient clipping/accumulation（训练技巧）、混合精度（gradient 精度管理）、[[训练显存估计]]（gradient 占训练态 $16N$ 中的 $2N$）、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]（梯度爆炸/消失）。
 - **对比 / 易混**:
   - **gradient vs [[activation memory\|activation]]**：反向产生的梯度（供 optimizer）vs 前向存的中间（供反向）。前者与 batch 无关，后者线性于 batch + $s^2$。
   - **gradient vs [[optimizer state memory\|optimizer state]]**：optimizer 的输入（梯度）vs optimizer 的内部状态（Adam m/v）。前者反向产生用完释放，后者全程常驻。gradient 是"原料"，optimizer state 是"加工机器"。
@@ -268,7 +268,7 @@ PyTorch DDP `gradient_as_bucket_view=True`：gradient 是 bucket 的 view，buck
 
 ### 8.4 梯度爆炸/消失与 gradient
 
-梯度数值（非显存）问题：梯度爆炸（$\|g\|$ 大）需 clip，梯度消失（$\|g\|$ 小）需 residual/normalization。是训练稳定性（[[训练稳定性工程]]）问题，与 gradient memory（显存容量）是不同维度。但 gradient clipping 需先 allreduce 算全局 norm，引入同步点（[[CPU-GPU pipeline stall]] 风险）。
+梯度数值（非显存）问题：梯度爆炸（$\|g\|$ 大）需 clip，梯度消失（$\|g\|$ 小）需 residual/normalization。是训练稳定性（[[整体目录#十二、训练稳定性工程|训练稳定性工程]]）问题，与 gradient memory（显存容量）是不同维度。但 gradient clipping 需先 allreduce 算全局 norm，引入同步点（[[CPU-GPU pipeline stall]] 风险）。
 
 ### 8.5 LLM 训练的 gradient
 
@@ -283,4 +283,4 @@ PyTorch DDP `gradient_as_bucket_view=True`：gradient 是 bucket 的 view，buck
 峰值显存（反向结束、optimizer step 前）= 权重 + activation 峰值 + gradient + optimizer state。gradient 在峰值时刻存在（反向产生未释放）。减峰值：ZeRO-2 分片 gradient、gradient 卸载（[[offloading (CPU-NVMe)]]）。
 
 ---
-相关: [[显存结构]] | [[activation memory]] | [[optimizer state memory]] | [[训练显存估计]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[Data Parallel]] | [[overlap strategy]] | [[communication bottleneck]] | [[gradient checkpointing]] | [[offloading (CPU-NVMe)]] | [[混合精度]] | [[训练稳定性工程]] | [[GPU memory snapshot]]
+相关: [[整体目录#34. 显存结构|显存结构]] | [[activation memory]] | [[optimizer state memory]] | [[训练显存估计]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[Data Parallel]] | [[overlap strategy]] | [[communication bottleneck]] | [[gradient checkpointing]] | [[offloading (CPU-NVMe)]] | [[mixed precision training|混合精度]] | [[整体目录#十二、训练稳定性工程|训练稳定性工程]] | [[GPU memory snapshot]]

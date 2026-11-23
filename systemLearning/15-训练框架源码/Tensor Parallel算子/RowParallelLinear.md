@@ -1,7 +1,7 @@
 # RowParallelLinear
 
-> **所属章节**: [[Tensor Parallel算子]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#58. Tensor Parallel 算子|Tensor Parallel算子]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: RowParallelLinear / 行并行线性层 / row-parallel / 输入维切分 / shard input dim / Shard(0) 线性层
 > **难度**: 中（需懂 [[Tensor Parallel]] + [[ColumnParallelLinear]] + [[all-reduce]]）
 
@@ -208,7 +208,7 @@ y_dt = x_dt @ W_dt  # [Partial] -> all-reduce -> [Replicate], 前向 all-reduce 
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[Tensor Parallel]]、[[ColumnParallelLinear]]（配对）、[[Megatron Core目录与执行链路]]、[[all-reduce]]/[[reduce-scatter]]、[[DTensor]]/[[Shard]]、[[nn.Linear]]/[[nn.Module]]、[[ATen与c10]]。
+- **上游（依赖）**: [[Tensor Parallel]]、[[ColumnParallelLinear]]（配对）、[[Megatron Core目录与执行链路]]、[[all-reduce]]/[[reduce-scatter]]、[[DTensor]]/Shard、nn.Linear/[[nn.Module]]、[[ATen与c10]]。
 - **下游（应用）**: attention 的 O 投影、MLP 的 down 投影、[[Sequence Parallel]]（配合）、[[HF与Megatron checkpoint转换]]（权重映射）、[[ColumnParallelLinear]]（配对）。
 - **对比 / 易混**:
   - **RowParallel vs [[ColumnParallelLinear]]**：row 行切（输入维，前向 all-reduce 反向无）；col 列切（输出维，前向无反向 all-reduce）。配对使用。
@@ -259,4 +259,4 @@ TE 的 `Linear` 层封装 row 切分，内部融合。详见 [[Megatron Core目�
 RowParallelLinear 整理自 Megatron-LM 论文 v1、`megatron/core/tensor_parallel/layers.py` 源码。与 ColumnParallelLinear 的配对与通信对称见论文。与 DTensor 的对照见 [[DTensor]]。
 
 ---
-相关: [[Tensor Parallel算子]] | [[Tensor Parallel]] | [[ColumnParallelLinear]] | [[Megatron Core目录与执行链路]] | [[Sequence Parallel]] | [[DTensor]] | [[all-reduce]] | [[reduce-scatter]] | [[HF与Megatron checkpoint转换]] | [[Megatron-LM]] | [[nn.Module]] | [[ATen与c10]] | [[fused kernel融合算子]]
+相关: [[整体目录#58. Tensor Parallel 算子|Tensor Parallel算子]] | [[Tensor Parallel]] | [[ColumnParallelLinear]] | [[Megatron Core目录与执行链路]] | [[Sequence Parallel]] | [[DTensor]] | [[all-reduce]] | [[reduce-scatter]] | [[HF与Megatron checkpoint转换]] | [[Megatron-LM]] | [[nn.Module]] | [[ATen与c10]] | [[fused kernel融合算子]]

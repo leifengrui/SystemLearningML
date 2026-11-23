@@ -1,7 +1,7 @@
 # nsys (Nsight Systems)
 
-> **所属章节**: [[profiling工具]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#32. profiling工具|profiling工具]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: nsys / Nsight Systems / nsight-sys / nsys profile
 > **难度**: 中高（需懂系统级 profiling + CUDA）
 
@@ -237,4 +237,4 @@ nsys 是这些框架的性能验证工具。
 无 UI 环境也能用统计报告快速定位。
 
 ---
-相关: [[profiling工具]] | [[torch profiler]] | [[GPU memory snapshot]] | [[compute bottleneck]] | [[memory bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]] | [[kernel launch overhead]] | [[overlap strategy]] | [[NCCL通信拓扑]] | [[SM utilization]] | [[memory bandwidth]]
+相关: [[整体目录#32. profiling工具|profiling工具]] | [[torch profiler]] | [[GPU memory snapshot]] | [[compute bottleneck]] | [[memory bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]] | [[kernel launch overhead]] | [[overlap strategy]] | [[NCCL通信拓扑]] | [[SM utilization]] | [[memory bandwidth]]

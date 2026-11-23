@@ -1,7 +1,7 @@
 # RL worker故障恢复
 
-> **所属章节**: [[容错]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#88. 容错|容错]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: RL worker recovery / RL 故障恢复 / RL checkpoint / replay buffer / 断点续训 / RL 容错 / multi-role checkpoint / rollout state recovery / 弹性 RL 训练 / RL training resilience
 > **难度**: 高（需懂 [[RL角色拓扑]]、[[colocated与disaggregated部署]]、[[synchronous与asynchronous rollout]]、[[asynchronous training]]、[[distributed checkpoint]]、[[elastic training]]、[[Ray与分布式调度]]、[[rollout worker]]、[[RL权重同步]]、[[多轮Agent rollout与tool calling]]、[[sandbox与轨迹回放]]）
 
@@ -10,12 +10,10 @@
 
 ## 1. 一句话定义
 
-**RL worker 故障恢复** 是 [[17-RL训推一体框架]] 中应对"多角色（actor/rollout/ref/critic/reward model）、跨多机、长时间运行的 RL 训练**任一 worker 故障**后如何恢复训练"的体系——RL 训练比单纯监督学习**更易故障且更难恢复**：因为它除了要存 model checkpoint，还要恢复 **rollout 状态（采到哪了）、replay buffer（已采的 trajectory）、optimizer state、critic/value state、scheduler 队列（哪些样本待训）、staleness 计数（异步训练的版本号）、sandbox/env 状态（多轮 Agent rollout）** 这一整套**有状态的训练上下文**，任一项丢都可能导致恢复后训练**不一致**（重复训已训样本、漏训、staleness 错乱、gradient 统计偏差）。恢复手段分四层——① **checkpoint**：定期把 model+optimizer+scheduler+RL 专属状态（rollout 进度/buffer/critic）落盘，故障后从 ckpt resume；② **replay buffer**：把采过的 trajectory 存进 buffer，故障后从 buffer 重放重训，**不需重采**（尤其异步训练 buffer 是数据复用与容错的核心，trajectory 贵不能白采）；③ **断点续训**：从 ckpt resume 时恢复 **RNG seed** 保证可复现、恢复 scheduler 队列与 staleness 计数保证进度一致；④ **弹性**：节点故障剔除重排，`torchrun --rdzv` / Ray 自动重启 actor，`elastic training` 动态伸缩 worker 数。staleness 与容错有权衡——**异步训练容忍旧数据某种程度上也是容错**（某 worker 慢/挂，其旧数据仍可用）。verl/OpenRLHF 的 ckpt 机制在 model ckpt 基础上扩展了 RL 状态。本条与 [[distributed checkpoint]] 分工——后者是底层 DTensor/FSDP 的**权重保存**机制，本条讲 **RL 层面的恢复语义**（要恢复哪些 RL 特有状态、buffer 如何重放、staleness 如何续）。
+**RL worker 故障恢复** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 中应对"多角色（actor/rollout/ref/critic/reward model）、跨多机、长时间运行的 RL 训练**任一 worker 故障**后如何恢复训练"的体系——RL 训练比单纯监督学习**更易故障且更难恢复**：因为它除了要存 model checkpoint，还要恢复 **rollout 状态（采到哪了）、replay buffer（已采的 trajectory）、optimizer state、critic/value state、scheduler 队列（哪些样本待训）、staleness 计数（异步训练的版本号）、sandbox/env 状态（多轮 Agent rollout）** 这一整套**有状态的训练上下文**，任一项丢都可能导致恢复后训练**不一致**（重复训已训样本、漏训、staleness 错乱、gradient 统计偏差）。恢复手段分四层——① **checkpoint**：定期把 model+optimizer+scheduler+RL 专属状态（rollout 进度/buffer/critic）落盘，故障后从 ckpt resume；② **replay buffer**：把采过的 trajectory 存进 buffer，故障后从 buffer 重放重训，**不需重采**（尤其异步训练 buffer 是数据复用与容错的核心，trajectory 贵不能白采）；③ **断点续训**：从 ckpt resume 时恢复 **RNG seed** 保证可复现、恢复 scheduler 队列与 staleness 计数保证进度一致；④ **弹性**：节点故障剔除重排，`torchrun --rdzv` / Ray 自动重启 actor，`elastic training` 动态伸缩 worker 数。staleness 与容错有权衡——**异步训练容忍旧数据某种程度上也是容错**（某 worker 慢/挂，其旧数据仍可用）。verl/OpenRLHF 的 ckpt 机制在 model ckpt 基础上扩展了 RL 状态。本条与 [[distributed checkpoint]] 分工——后者是底层 DTensor/FSDP 的**权重保存**机制，本条讲 **RL 层面的恢复语义**（要恢复哪些 RL 特有状态、buffer 如何重放、staleness 如何续）。
 
 > [!note] 三句话定位
-> - **是什么**：RL 训练多角色跨多机，任一 worker 挂全停；恢复要存的不止 model ckpt，还有 rollout 状态、replay buffer、optimizer、critic、scheduler 队列、staleness 计数、sandbox 状态；手段四层——checkpoint、replay buffer 重放、断点续训（resume+RNG）、弹性（剔除重启）。
 > - **为什么**：RL 比 SFT 难恢复——SFT 只存 model+optimizer 就能续，RL 还要续 rollout 进度（不然重采贵）、buffer（不然丢数据）、staleness（不然异步版本错乱）。trajectory 采样占墙钟 50-80%，故障重采极浪费。
-> - **与 [[distributed checkpoint]] 关系**：后者是底层权重保存（DTensor/FSDP shard 存盘），本条是 RL 层面的恢复语义（恢复哪些 RL 状态、buffer 怎么重放、staleness 怎么续）。底层 + 上层语义。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -329,7 +327,7 @@ trajs = ray.get(worker.rollout.remote(prompts))   # 若中途挂, Ray 重启 wor
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[RL角色拓扑]]（多角色架构决定 ckpt 要存哪些角色）、[[colocated与disaggregated部署]]（disaggregate 多池故障面大）、[[distributed checkpoint]]（底层 DTensor/FSDP 权重保存机制）、[[elastic training]]（弹性重排）、[[Ray与分布式调度]]（Ray actor 重启）、[[rollout worker]]（rollout 状态恢复）、[[asynchronous training]]（异步 + buffer = 天然容错）、[[synchronous与asynchronous rollout]]（异步容忍旧数据 = 容错）。
-- **下游（应用）**: [[17-RL训推一体框架]] 容错能力、[[多轮Agent rollout与tool calling]]（多轮 trajectory 更长更贵，故障恢复要续 sandbox 状态）、[[sandbox与轨迹回放]]（多轮 observation 回放支持 ckpt 恢复后的 context 一致）、[[RL权重同步]]（sync 权重保证 trainer 与 rollout 一致，与 ckpt 配合）。
+- **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 容错能力、[[多轮Agent rollout与tool calling]]（多轮 trajectory 更长更贵，故障恢复要续 sandbox 状态）、[[sandbox与轨迹回放]]（多轮 observation 回放支持 ckpt 恢复后的 context 一致）、[[RL权重同步]]（sync 权重保证 trainer 与 rollout 一致，与 ckpt 配合）。
 - **对比 / 易混**:
   - **[[distributed checkpoint]] vs 本条**：前者底层权重保存（DTensor shard 存盘），本条 RL 层面恢复语义（恢复哪些 RL 特有状态、buffer 怎么重放、staleness 怎么续）。底层 + 上层语义。见 §1。
   - **SFT ckpt vs RL ckpt**：SFT 只 model+optimizer；RL 多 ref/critic/buffer/scheduler/staleness/env。见 §3.2。
@@ -351,9 +349,6 @@ trajs = ray.get(worker.rollout.remote(prompts))   # 若中途挂, Ray 重启 wor
 
 > [!warning] 误区 4：ckpt 太频繁浪费算力 / 太稀疏故障损失大
 > 两难。ckpt 频繁（$S$ 小）降重做开销但 ckpt 本身占开销（每 $S$ step 存一次）；稀疏（$S$ 大）ckpt 开销小但故障重做多。典型 $S$=10-100 step，异步可在 trainer 闲时异步存降开销。见 §4.1。
-
-> [!tip] 实践：异步 + 持久化 buffer 是大规模 RL 容错甜区
-> 同步训练一挂全停、损失大；异步 + buffer 持久化让"某 worker 挂，trainer 用 buffer 旧数据继续"成为可能，天然容错 + 不浪费已采数据。代价是 staleness 需 IS 修正，clip 兜底。AReaL/verl fully_async 选异步的容错动机之一。见 §3.6、§4.5。
 
 > [!tip] 实践：ckpt 用分布式异步存，不阻塞 rollout
 > ckpt 保存 $D/B$ 若同步阻塞 rollout，浪费 rollout 算力。应异步存（trainer 存时 rollout 继续采）、或用 [[distributed checkpoint]] 的异步保存。verl/OpenRLHF 的 ckpt 多异步存。见 §4.1。
@@ -386,13 +381,7 @@ verl、OpenRLHF 的 ckpt 在 model ckpt 基础上扩展 RL 状态（以最新官
 
 ### 8.3 异步训练的容错优势
 
-异步训练（[[asynchronous training]]、[[synchronous与asynchronous rollout]]）的容错优势：
-
-- **不阻塞全局**：某 rollout worker 慢/挂，trainer 用其他 worker / buffer 的数据继续训，不 全停；
-- **buffer 持久化兜底**：异步下 buffer 是数据池，持久化后 trainer 端故障也能从 buffer 重放；
-- **staleness 即容错**：容忍旧数据 = 容忍慢/挂的 worker，staleness $k$ 大需 IS 修正但 clip 兜底。
-
-代价：staleness $k$ 大 → ratio 偏离需 [[importance sampling与off-policy correction]]；异步调试更难（多版本数据混）。大规模长训练（weeks）选异步的容错动机强。详见 [[asynchronous training]]、[[synchronous与asynchronous rollout]]。
+异步的容错优势（不阻塞全局、buffer 持久化兜底、容忍旧数据即容忍慢/挂 worker）已在 §2.4、§3.6 展开。额外代价：多版本数据混使异步调试更难。weeks 级大规模长训练选异步的容错动机强。详见 [[asynchronous training]]、[[synchronous与asynchronous rollout]]。
 
 ### 8.4 ckpt 的存储后端
 
@@ -420,9 +409,9 @@ ckpt 存到哪影响恢复速度与可靠性：
 
 ### 8.6 与监督学习容错的统一视角
 
-RL 容错 = SFT 容错 + RL 特有状态恢复。SFT 的 model/optimizer/scheduler/RNG ckpt 是基础，RL 在此上加：ref/critic/buffer/scheduler队列/staleness/env。把 SFT 容错框架（[[distributed checkpoint]]、[[elastic training]]）作为底层，RL 层面补"恢复哪些 RL 状态、buffer 怎么重放、staleness 怎么续"的语义。统一视角：RL 容错是 SFT 容错的多角色、有状态数据、异步版本号的扩展。详见 [[distributed checkpoint]]、[[elastic training]]。
+RL 容错 = SFT 容错（model/optimizer/scheduler/RNG ckpt，底层是 [[distributed checkpoint]]、[[elastic training]]）+ RL 特有状态恢复（ref/critic/buffer/scheduler 队列/staleness/env，见 §3.1）。是 SFT 容错的多角色、有状态数据、异步版本号扩展。
 
 RL ckpt 内容与恢复语义综合自 verl/OpenRLHF/AReaL 的容错设计（多角色 ckpt、buffer 持久化、Ray actor 重启）与 [[RL角色拓扑]] §3（多角色架构）、[[synchronous与asynchronous rollout]] §3（异步 + staleness）。replay buffer 重放与 IS ratio 的关系基于 [[importance sampling与off-policy correction]] 的 off-policy 数据复用。staleness 续算的 ratio 一致性基于 [[rollout train reference logprob一致性]] §4 的 IS 体系。弹性重排与 torchrun --rdzv / Ray 基于 [[elastic training]]、[[Ray与分布式调度]]。多轮 env 状态恢复基于 [[sandbox与轨迹回放]] §8.5。ckpt 存储后端与分布式保存基于 [[distributed checkpoint]]。具体框架 API 随版本变动，已标注待核实项建议查最新官方文档。截至 2026-07。
 
 ---
-相关: [[容错]] | [[多轮Agent rollout与tool calling]] | [[sandbox与轨迹回放]] | [[RL角色拓扑]] | [[colocated与disaggregated部署]] | [[synchronous与asynchronous rollout]] | [[asynchronous training]] | [[distributed checkpoint]] | [[elastic training]] | [[Ray与分布式调度]] | [[rollout worker]] | [[RL权重同步]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[17-RL训推一体框架]]
+相关: [[整体目录#88. 容错|容错]] | [[多轮Agent rollout与tool calling]] | [[sandbox与轨迹回放]] | [[RL角色拓扑]] | [[colocated与disaggregated部署]] | [[synchronous与asynchronous rollout]] | [[asynchronous training]] | [[distributed checkpoint]] | [[elastic training]] | [[Ray与分布式调度]] | [[rollout worker]] | [[RL权重同步]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

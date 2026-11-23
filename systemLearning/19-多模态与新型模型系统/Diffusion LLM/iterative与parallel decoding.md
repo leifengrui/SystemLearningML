@@ -1,14 +1,14 @@
 # iterative 与 parallel decoding
 
-> **所属章节**: [[Diffusion LLM]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#103. Diffusion LLM|Diffusion LLM]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: iterative decoding / parallel decoding / coarse-to-fine decoding / block decoding / non-autoregressive decoding for dLLM / 并行 token 生成
 > **难度**: 中高（需懂 [[autoregressive decoding]] + [[Diffusion LLM训练目标]] + [[speculative decoding]] + [[采样策略]]）
 
 
 ## 1. 一句话定义
 
-**iterative 与 parallel decoding** 是 Diffusion LLM 的两种**去噪解码方式**——**iterative decoding**（迭代去噪）：从全噪声 token 序列（全 `[mask]` 或全随机向量）出发，多步（$T$ 步）迭代去噪，**每一步同时 refine 全部/部分未确定 token**，coarse-to-fine（从粗到细，早期步定大结构、后期步修细节），最后收敛到干净文本；**parallel decoding**（并行解码）：每个去噪步**一次并行生成/提交多个 token**（非 AR 的逐 token 串行），是 iterative 解码"每步并行提交"的体现，常配合 block-wise（块级）提交或 confidence-based（置信度门控）提交。**与 AR decoding 的根本区别**：AR 是**串行 $L$ 步、每步 1 token**（左到右、固定顺序、有 [[KV cache]]）；Diffusion 是**并行 $T$ 步、每步可提交 $k$ 个 token**（$T\ll L$、任意顺序、双向 attention）。**核心 trade-off**：步数 $T$ 多→质量高但慢；步数 $T$ 少→快但去噪不充分质量降（factorization error）。**与 [[speculative decoding]] 区别**：speculative 是 **AR 的加速**（draft 多 token + verify，仍保 AR 左到右顺序与最终分布），Diffusion 是**真并行 + 非左到右**（不保 AR 分布）。两者可混用（AR 当 draft + Diffusion refine）。是 [[Diffusion LLM]] 推理侧的核心——训练目标（[[Diffusion LLM训练目标]]）决定可用的解码方式。
+**iterative 与 parallel decoding** 是 Diffusion LLM 的两种**去噪解码方式**——**iterative decoding**（迭代去噪）：从全噪声 token 序列（全 `[mask]` 或全随机向量）出发，多步（$T$ 步）迭代去噪，**每一步同时 refine 全部/部分未确定 token**，coarse-to-fine（从粗到细，早期步定大结构、后期步修细节），最后收敛到干净文本；**parallel decoding**（并行解码）：每个去噪步**一次并行生成/提交多个 token**（非 AR 的逐 token 串行），是 iterative 解码"每步并行提交"的体现，常配合 block-wise（块级）提交或 confidence-based（置信度门控）提交。**与 AR decoding 的根本区别**：AR 是**串行 $L$ 步、每步 1 token**（左到右、固定顺序、有 [[KV cache]]）；Diffusion 是**并行 $T$ 步、每步可提交 $k$ 个 token**（$T\ll L$、任意顺序、双向 attention）。**核心 trade-off**：步数 $T$ 多→质量高但慢；步数 $T$ 少→快但去噪不充分质量降（factorization error）。**与 [[speculative decoding]] 区别**：speculative 是 **AR 的加速**（draft 多 token + verify，仍保 AR 左到右顺序与最终分布），Diffusion 是**真并行 + 非左到右**（不保 AR 分布）。两者可混用（AR 当 draft + Diffusion refine）。是 [[整体目录#103. Diffusion LLM|Diffusion LLM]] 推理侧的核心——训练目标（[[Diffusion LLM训练目标]]）决定可用的解码方式。
 
 > [!note] 三句话定位
 > - **是什么**：iterative = 多步迭代去噪全序列 coarse-to-fine；parallel = 每步并行提交多 token。$T$ 步 $\ll L$ 即可出文。
@@ -252,4 +252,4 @@ confidence-based 提交本质是**自适应步数分配**：模型有把握的 t
 整理自 SEDD/MDLM/DiffuLLaMA 论文、LLaDA/Dream 开源实践、dParallel/SimSD 等加速工作。步数-质量 trade-off 与 factorization error 是社区共识。
 
 ---
-相关: [[Diffusion LLM]] | [[Diffusion LLM训练目标]] | [[Diffusion LLM缓存与调度]] | [[autoregressive decoding]] | [[speculative decoding]] | [[采样策略]] | [[KV cache]] | [[自注意力]]
+相关: [[整体目录#103. Diffusion LLM|Diffusion LLM]] | [[Diffusion LLM训练目标]] | [[Diffusion LLM缓存与调度]] | [[autoregressive decoding]] | [[speculative decoding]] | [[采样策略]] | [[KV cache]] | [[自注意力]]

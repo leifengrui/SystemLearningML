@@ -1,7 +1,7 @@
 # stale policy problem
 
-> **所属章节**: [[训推分离]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#20. 训推分离|训推分离]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（需懂异步训练 + PPO ratio + 版本管理）
 
 ## 1. 一句话定义
@@ -203,7 +203,7 @@ IMPALA 的 V-trace（Espeholt et al. 2018）证明：截断 ratio $\rho_{\bar\th
 - → KL drift（[[KL explosion]]）；
 - → policy 塌缩（[[policy collapse]]）；
 - → 训练崩。
-故 stale 管理是 RLHF 稳定性工程的一环（[[训练稳定性工程]]）。
+故 stale 管理是 RLHF 稳定性工程的一环（[[整体目录#十二、训练稳定性工程|训练稳定性工程]]）。
 
 ---
-相关: [[训推分离]]、[[asynchronous training]]、[[learner worker split]]、[[policy training (PT)]]、[[policy deployment (PD)]]、[[weight sync mechanism]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、[[KL explosion]]、[[policy collapse]]、[[exposure bias]]、[[训练稳定性工程]]
+相关: [[训推分离]]、[[asynchronous training]]、[[learner worker split]]、[[policy training (PT)]]、[[policy deployment (PD)]]、[[weight sync mechanism]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、[[KL explosion]]、[[policy collapse]]、[[exposure bias]]、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]

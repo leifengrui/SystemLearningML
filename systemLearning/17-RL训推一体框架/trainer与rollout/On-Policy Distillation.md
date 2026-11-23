@@ -1,10 +1,10 @@
 # On-Policy Distillation
 
-> **所属章节**: [[trainer与rollout]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#81. trainer + rollout|trainer与rollout]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §81
 > **别名**: OPD / On-Policy KD / GKD + PG 蒸馏 / 学生自采状态蒸馏
-> **难度**: 高（需懂 [[SFT]]、[[RLHF (PPO)]]、[[PPO clipped objective]]、[[exposure bias]]、[[Agent rollout]]、teacher–student 双引擎）
+> **难度**: 高（需懂 [[SFT]]、[[RLHF (PPO)]]、[[PPO clipped objective]]、[[exposure bias]]、[[整体目录#87. Agent rollout|Agent rollout]]、teacher–student 双引擎）
 > **来源**: ① Thinking Machines, *On-Policy Distillation*, https://thinkingmachines.ai/blog/on-policy-distillation/ （OPD 概念提出方，PG-as-reward 路线出处）；② verl 实现 `docs/algo/opd.md`（Jacob Helwig, 2026-05）、`verl/trainer/distillation/losses.py`、`verl/experimental/teacher_loop/`、`verl/experimental/agent_loop/`；③ 监督回传路径引 `arXiv:2306.13649`（verl 代码注释原文引用）。
 
 > [!note] OPD ≠ OPO
@@ -68,27 +68,27 @@ $$\hat r_t=\log\nu(y_t|s_t)-\log\pi_\theta(y_t|s_t)$$
 
 $$L_{\text{PG}}=-\mathbb{E}\Big[\min\big(r_t(\theta)\hat A_t,\ \text{clip}(r_t,1-\epsilon,1+\epsilon)\hat A_t\big)\Big],\quad \hat A_t=-L_{\text{distill}}\cdot(\text{detach})$$
 
-verl 实现：`advantages=-distillation_losses.detach()`（[losses.py:283](../../../codes/verl/verl/trainer/distillation/losses.py#L283)）。`.detach()` 保证 reward 不传梯度到教师 logprob——教师 logprob 是常数 target。
+verl 实现：`advantages=-distillation_losses.detach()`（[losses.py:283](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L283)）。`.detach()` 保证 reward 不传梯度到教师 logprob——教师 logprob 是常数 target。
 
 ## 5. 代码：verl 的 OPD 实现
 
 ### 5.1 双调用结构（`distillation_ppo_loss`）
 
-[losses.py:165](../../../codes/verl/verl/trainer/distillation/losses.py#L165) 的 docstring 自述：**同一个函数被当两次用**——logit processor 与最终策略 loss：
+[losses.py:174](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L174) 的 docstring 自述：**同一个函数被当两次用**——logit processor 与最终策略 loss：
 
 ```
 [split seq across sp/cp] → [forward 出 student logits] → [logits processor 算 topk loss]
    → [all-gather topk loss] → [combine topk loss 与 policy loss]
 ```
 
-- **第一次调用（logits processor）**：`student_logits is not None` → [L205](../../../codes/verl/verl/trainer/distillation/losses.py#L205) `return compute_topk_loss(...)`，在 SP/CP 切片上算 GKD Top-K loss，返回逐 token 张量，随后 all-gather。
-- **第二次调用（final policy loss）**：`student_logits is None` → [L208](../../../codes/verl/verl/trainer/distillation/losses.py#L208) 调 `distillation_loss(...)` 算总蒸馏 loss，再 [L210](../../../codes/verl/verl/trainer/distillation/losses.py#L210) 看 `use_task_rewards`/`use_policy_gradient` 决定是否叠加 PPO loss。
+- **第一次调用（logits processor）**：`student_logits is not None` → [L205](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L205) `return compute_topk_loss(...)`，在 SP/CP 切片上算 GKD Top-K loss，返回逐 token 张量，随后 all-gather。
+- **第二次调用（final policy loss）**：`student_logits is None` → [L209](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L209) 调 `distillation_loss(...)` 算总蒸馏 loss，再 [L210](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L210) 看 `use_task_rewards`/`use_policy_gradient` 决定是否叠加 PPO loss。
 
 这样设计是为**把 logits processor 的 forward 与最终 loss 的 forward 合一**：student logits 算一次既喂 GKD（processor 阶段）又喂 PG（final 阶段），省一次前向。
 
 ### 5.2 策略分发（`compute_topk_loss`）
 
-[losses.py:137](../../../codes/verl/verl/trainer/distillation/losses.py#L137) 按 `config.strategy` 分发到不同后端的 `compute_forward_kl_topk`：
+[losses.py:137](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L137) 按 `config.strategy` 分发到不同后端的 `compute_forward_kl_topk`：
 
 | strategy | 实现 |
 |---|---|
@@ -98,15 +98,15 @@ verl 实现：`advantages=-distillation_losses.detach()`（[losses.py:283](../..
 
 ### 5.3 PG / 监督 分叉（`distillation_loss`）
 
-[losses.py:268](../../../codes/verl/verl/trainer/distillation/losses.py#L268) `if loss_config.use_policy_gradient:` 分叉：
+[losses.py:268](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L268) `if loss_config.use_policy_gradient:` 分叉：
 
-- **PG 路径**（[L270–283](../../../codes/verl/verl/trainer/distillation/losses.py#L270)）：`policy_loss_fn=get_policy_loss_fn(loss_config.policy_loss_mode)` → `policy_loss_fn(..., advantages=-distillation_losses.detach(), ...)`。蒸馏 loss 取负当 reward，走标准 PPO/REINFORCE 策略梯度。
-- **监督路径**（[L289+](../../../codes/verl/verl/trainer/distillation/losses.py#L289) `else`）：`distillation_loss=agg_loss(distillation_losses, response_mask, ...)` 直接把蒸馏 loss 当监督 loss 回传（`arXiv:2306.13649` 路线）。
+- **PG 路径**（[L270–283](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L270)）：`policy_loss_fn=get_policy_loss_fn(loss_config.policy_loss_mode)` → `policy_loss_fn(..., advantages=-distillation_losses.detach(), ...)`。蒸馏 loss 取负当 reward，走标准 PPO/REINFORCE 策略梯度。
+- **监督路径**（[L291–299](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L291-L299) `else`）：`distillation_loss=agg_loss(distillation_losses, response_mask, ...)` 直接把蒸馏 loss 当监督 loss 回传（`arXiv:2306.13649` 路线）。
 
 ### 5.4 两条注册 loss
 
-[losses.py:305](../../../codes/verl/verl/trainer/distillation/losses.py#L305) `@register_distillation_loss(names=["forward_kl_topk"], use_topk=True)` → `compute_forward_kl_topk`：GKD 前向 KL Top-K 主路径。
-[losses.py:370](../../../codes/verl/verl/trainer/distillation/losses.py#L370) `@register_distillation_loss(...)`：PG 路径，[L398–399](../../../codes/verl/verl/trainer/distillation/losses.py#L398) `distillation_losses=kl_penalty(logprob=student_log_probs, ref_logprob=teacher_log_probs, kl_penalty=loss_config.loss_mode)` 用 `kl_penalty`（复用 [[PPO clipped objective]] 体系的 `kl_penalty`，支持 k1/k2/k3 等估计器）算学生–教师 KL 当蒸馏 loss。
+[losses.py:305](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L305) `@register_distillation_loss(names=["forward_kl_topk"], use_topk=True)` → `compute_forward_kl_topk`：GKD 前向 KL Top-K 主路径。
+[losses.py:370](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L370) `@register_distillation_loss(...)`：PG 路径，[L398–399](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L398) `distillation_losses=kl_penalty(logprob=student_log_probs, ref_logprob=teacher_log_probs, kl_penalty=loss_config.loss_mode)` 用 `kl_penalty`（复用 [[PPO clipped objective]] 体系的 `kl_penalty`，支持 k1/k2/k3 等估计器）算学生–教师 KL 当蒸馏 loss。
 
 ### 5.5 教师 logprob：Agent Loop
 
@@ -123,7 +123,7 @@ AgentLoopManager → AgentLoopWorker._compute_teacher_logprobs
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[SFT]]（OPD 是其 on-policy 升级，解决暴露偏差）、[[RLHF (PPO)]] / [[PPO clipped objective]]（PG 路径复用 PPO loss 与 `kl_penalty`）、[[exposure bias]]（OPD 的核心动机）、[[Agent rollout]]（教师推理走 Agent Loop，与多轮 tool-calling rollout 同源）
+- **上游（依赖）**: [[SFT]]（OPD 是其 on-policy 升级，解决暴露偏差）、[[RLHF (PPO)]] / [[PPO clipped objective]]（PG 路径复用 PPO loss 与 `kl_penalty`）、[[exposure bias]]（OPD 的核心动机）、[[整体目录#87. Agent rollout|Agent rollout]]（教师推理走 Agent Loop，与多轮 tool-calling rollout 同源）
 - **下游（应用）**: verl `distillation_ppo_loss`（student–teacher 双引擎蒸馏训练）、小模型蒸馏、reasoning 模型蒸馏
 - **对比 / 易混**:
   - **OPD vs 标准 KD/[[SFT]]**：状态来源不同——OPD 学生自采（on-policy），KD teacher-forced（off-policy 状态）→ OPD 无暴露偏差。
@@ -147,4 +147,4 @@ AgentLoopManager → AgentLoopWorker._compute_teacher_logprobs
 - **`kl_penalty` 复用**：PG 路径的 `kl_penalty(...)` 与 [[KL penalty与KL control]] / [[rollout correction与IS weight]] 体系共用 k1/k2/k3 估计器，蒸馏 loss 的 KL 形式可配。
 
 ---
-相关: [[SFT]]｜[[RLHF (PPO)]]｜[[PPO clipped objective]]｜[[exposure bias]]｜[[Agent rollout]]｜[[多轮Agent rollout与tool calling]]｜[[KL penalty与KL control]]｜[[trainer与rollout引擎组合]]｜[[V1 async trainer]]｜[[Decoupled PPO]]｜[[17-RL训推一体框架]]
+相关: [[SFT]]｜[[RLHF (PPO)]]｜[[PPO clipped objective]]｜[[exposure bias]]｜[[整体目录#87. Agent rollout|Agent rollout]]｜[[多轮Agent rollout与tool calling]]｜[[KL penalty与KL control]]｜[[trainer与rollout引擎组合]]｜[[V1 async trainer]]｜[[Decoupled PPO]]｜[[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

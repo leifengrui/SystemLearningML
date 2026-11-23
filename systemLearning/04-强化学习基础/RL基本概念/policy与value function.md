@@ -1,7 +1,7 @@
 # policy与value function
 
-> **所属章节**: [[RL基本概念]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#12. RL基本概念|RL基本概念]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -117,4 +117,4 @@ class ActorCritic(nn.Module):
 - **LLM 作为策略**：$\pi_\theta(y\mid x)=\prod_t\pi_\theta(y_t\mid x,y_{<t})$，策略梯度对 $\theta$ 求导等于对序列对数概率求导——与语言建模交叉熵梯度同构，是 RLHF 能套 PPO 的数学原因。
 
 ---
-相关: [[RL基本概念]]、[[MDP]]、[[return与reward]]
+相关: [[整体目录#12. RL基本概念|RL基本概念]]、[[MDP]]、[[return与reward]]

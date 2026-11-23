@@ -1,14 +1,14 @@
 # Custom C++ CUDA Operator
 
-> **所属章节**: [[Custom Operator]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#50. Custom Operator|Custom Operator]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: Custom C++ CUDA Operator / torch.library / TORCH_LIBRARY / 自定义算子 / custom op / extension op / C++ extension
 > **难度**: 高（需懂 [[Dispatcher]] + [[ATen与c10]] + CUDA）
 
 
 ## 1. 一句话定义
 
-**Custom C++ CUDA Operator** 是用 `torch.library` / `TORCH_LIBRARY` 宏把**自定义 C++/CUDA kernel 注册进 PyTorch [[Dispatcher]]** 的标准机制——声明算子签名（schema，如 `foo(Tensor x) -> Tensor`）、为各 DispatchKey（CPU/CUDA/Meta/Autograd...）注册 kernel 实现、可选提供 autograd 公式（让 `requires_grad` 输入自动建图）、可选提供 Meta 实现（让 [[torch.compile]]/tracing 推 shape）。注册后自定义 op 与原生 `at::add`/`at::mm` **同等地位**：经 dispatcher 路由、支持 autograd、被 torch.compile trace、可 export。它是把 [[Triton kernel开发]]/[[CUTLASS与GEMM]] kernel 或手写 CUDA kernel 接入 PyTorch 训练流程的标准接口，取代了旧版 `torch.autograd.Function` + `pybind11` 的手拼方案。
+**Custom C++ CUDA Operator** 是用 `torch.library` / `TORCH_LIBRARY` 宏把**自定义 C++/CUDA kernel 注册进 PyTorch [[Dispatcher]]** 的标准机制——声明算子签名（schema，如 `foo(Tensor x) -> Tensor`）、为各 DispatchKey（CPU/CUDA/Meta/Autograd...）注册 kernel 实现、可选提供 autograd 公式（让 `requires_grad` 输入自动建图）、可选提供 Meta 实现（让 [[torch.compile]]/tracing 推 shape）。注册后自定义 op 与原生 `at::add`/`at::mm` **同等地位**：经 dispatcher 路由、支持 autograd、被 torch.compile trace、可 export，取代了旧版 `torch.autograd.Function` + `pybind11` 手拼方案（对比见 §2.2、§6）。
 
 > [!note] 三句话定位
 > - **是什么**：`TORCH_LIBRARY` 注册自定义 op 到 dispatcher，含 schema + 各后端 kernel + autograd + Meta。
@@ -34,11 +34,11 @@
 
 ### 2.3 schema 是单一真相源
 
-`TORCH_LIBRARY` 用 **schema**（`foo(Tensor x, *, Scalar alpha=1) -> Tensor`）声明 op 的类型，codegen 生成 C++ 声明 + Python binding + autograd 公式调用骨架。与 ATen 的 `native_functions.yaml` 同机制（见 [[ATen与c10]]）。自定义 op 与原生 op 同等。
+`TORCH_LIBRARY` 用 **schema**（`foo(Tensor x, *, Scalar alpha=1) -> Tensor`）声明 op 的类型，codegen 生成 C++ 声明 + Python binding + autograd 公式调用骨架。与 ATen 的 `native_functions.yaml` 同机制（见 [[ATen与c10]]）。
 
 ### 2.4 与 torch.compile / export 的兼容
 
-`TORCH_LIBRARY` 注册的 op 被 [[TorchDynamo]] trace、[[Inductor]] codegen、`torch.export` 序列化识别。是 torch.compile 生态对自定义 op 的硬要求——未注册的 Python kernel 会触发 [[graph break]]。
+未注册的 Python kernel 会触发 [[graph break]]；注册的 op 被 compile trace、被 `torch.export` 序列化（四层机制见 §3.7）。
 
 
 ## 3. 核心概念详解
@@ -124,7 +124,7 @@ Tensor foo_meta(const Tensor& x, int64_t n) {
 
 ### 3.8 与 `torch.autograd.Function` 的关系
 
-`Function` 是 Python 层的 ad-hoc 封装（forward/backward 手写），适合快速 prototype 但不 compile-friendly、不 export-friendly。`TORCH_LIBRARY` 是 C++ 层正式注册，是生产级方案。新代码（尤其要 compile/export 的）用后者；老代码（FlashAttention 早期 `_flash_attn_forward`）逐步迁移到后者。
+`torch.autograd.Function` 是 Python 层的 ad-hoc 封装（forward/backward 手写），适合快速 prototype 但不 compile/export 友好（对比详见 §2.2 与 §6）；`TORCH_LIBRARY` 是 C++ 层正式注册，生产级方案。FlashAttention 早期 `_flash_attn_forward` 这类老代码正逐步迁移到后者。
 
 
 ## 4. 数学原理 / 公式
@@ -291,4 +291,4 @@ C++ 扩展编译需与 PyTorch 二进制 ABI 兼容（见 [[PyBind11与CMake]]�
 TORCH_LIBRARY 机制整理自 PyTorch `torch/library.h`、dev docs "Custom C++ and CUDA Extensions" 与 "Registering a Dispatch Key"、以及 torch.export/torch.compile 对自定义 op 的兼容性文档。schema 语言见 TorchScript type reference。
 
 ---
-相关: [[Custom Operator]] | [[Dispatcher]] | [[ATen与c10]] | [[Autograd Engine]] | [[PyBind11与CMake]] | [[torch.compile]] | [[TorchDynamo]] | [[Inductor]] | [[graph break]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[fused kernel融合算子]]
+相关: [[整体目录#50. Custom Operator|Custom Operator]] | [[Dispatcher]] | [[ATen与c10]] | [[Autograd Engine]] | [[PyBind11与CMake]] | [[torch.compile]] | [[TorchDynamo]] | [[Inductor]] | [[graph break]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[fused kernel融合算子]]

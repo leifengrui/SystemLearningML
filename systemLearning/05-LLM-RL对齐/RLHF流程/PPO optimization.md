@@ -1,7 +1,7 @@
 # PPO optimization
 
-> **所属章节**: [[RLHF流程]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#16. RLHF流程|RLHF流程]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 难（RLHF 第三阶段，多组件协同的工程核心）
 
 ## 1. 一句话定义
@@ -302,7 +302,7 @@ rollout 生成是 LLM-PPO 的瓶颈（自回归生成慢）：
 - 用 vLLM/SGLang 做 rollout（连续批处理、PagedAttention 加速）；
 - rollout worker 与 trainer 分离（[[训推分离]]），生成与训练重叠；
 - weight sync：actor 更新后同步给 rollout worker（[[weight sync mechanism]]，stale policy 问题）；
-- Ray 调度（[[Ray基础]] 待展开）。
+- Ray 调度（[[整体目录#28. Ray基础|Ray基础]] 待展开）。
 verl 是此架构的代表。
 
 ### 8.4 RLHF-PPO vs DPO 的工程权衡
@@ -341,4 +341,4 @@ GRPO（Group Relative Policy Optimization，DeepSeek 2024）：去掉 critic，�
 这些是 RLHF 调参的诊断信号，缺一不可。
 
 ---
-相关: [[RLHF流程]]、[[SFT]]、[[Reward Model]]、[[PPO clipped objective]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[value network]]、[[reward hacking]]、[[KL explosion]]、[[policy collapse]]、[[DPO]]、[[MDP]]、[[reward normalization]]、[[activation memory]]
+相关: [[整体目录#16. RLHF流程|RLHF流程]]、[[SFT]]、[[Reward Model]]、[[PPO clipped objective]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[value network]]、[[reward hacking]]、[[KL explosion]]、[[policy collapse]]、[[DPO]]、[[MDP]]、[[reward normalization]]、[[activation memory]]

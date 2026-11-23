@@ -1,7 +1,7 @@
 # speculative decoding
 
-> **所属章节**: [[高级推理技术]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#26. 高级推理技术|高级推理技术]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: speculative decoding / 推测解码 / 投机解码 / speculative sampling
 > **难度**: 高（需懂 [[KV cache management]] + 拒绝采样 + 分布对齐）
 > **2026 生产默认**: EAGLE-3 / EAGLE-3.1
@@ -438,7 +438,7 @@ llm = LLM("meta-llama/Llama-3.1-8B-Instruct", speculative_config=spec_cfg)
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[KV cache management]]（draft 和 target 各自维护自己的 KV cache，target 验证时要为 $k+1$ 个位置算 KV；EAGLE 的 draft head 复用 target 的 hidden state，KV 管理更省）、[[attention]]（target forward 的算子；tree attention 验证多分支）、autoregressive 生成。
+- **上游（依赖）**: [[KV cache management]]（draft 和 target 各自维护自己的 KV cache，target 验证时要为 $k+1$ 个位置算 KV；EAGLE 的 draft head 复用 target 的 hidden state，KV 管理更省）、[[自注意力|attention]]（target forward 的算子；tree attention 验证多分支）、autoregressive 生成。
 - **下游（应用）**: [[batching tradeoff]]（speculative 在 batch 调度中的位置）、[[GPU utilization]]（speculative 提升 decode 算力利用率）、[[sampling throughput]]（RLHF 中 [[rollout worker]] 用 speculative 加速采样，是 RL rollout 加速关键）、[[policy deployment (PD)]]（PD 服务降延迟）。
 - **对比 / 易混**:
   - **speculative vs [[beam search]]**：beam search 是**搜索**（保 top-k 候选序列，追求高概率输出，改变输出分布）；speculative 是**采样加速**（保持采样分布，不改变输出质量，只是更快）。两者正交：speculative 可配合 beam。
@@ -519,7 +519,7 @@ speculative decoding 在 **RL post-training** 里的应用是 2026 年新热点�
 speculative decoding 在 RL 场景引入新的"训推不一致"风险：
 
 - **draft model 与 target 版本对齐**：[[weight sync mechanism]] 推新 $\theta$ 给 target 后，draft head 若还指向旧 $\theta$ 的 feature 轨迹，acceptance 崩 + 输出偏差。verl 的解法是 sync 时**同步重载 draft 权重 + 重建 RoPE cache**（PR #5925 的两个关键 fix）。verl-SpeCo 更进一步——训练时就让 draft 跟 $\theta$ 一起更新。
-- **draft 自身的 logp 一致性**：若 draft 参与任何被采样进 buffer 的 token 生成，draft 与 target 的 logp 差异会污染 [[训推不一致]] 的 Pearson 指标，需要在 TIM 治理里把 draft-target 对齐单独算一档。
+- **rollout 的概率口径**：精确投机采样保留 target 分布。写入轨迹的 logprob 应描述实际行为策略，同时核对采样规则和 target 权重版本。draft 与 target 的差异通常先体现在接受率上。见 [[rollout train reference logprob一致性#8.3 和投机解码的关系|概率记录与投机解码]]。 [投机解码原论文](https://arxiv.org/abs/2211.17192)
 - **无损性边界**：经典 spec decode 数学上无损，但 **draft head 训练后冻结、target 在 RL 中演化**会破坏这个保证的工程意义——draft 提的候选经 target 验证仍无损，但 acceptance 掉 = 退化为接近 vanilla 速度，verl-SpeCo 的协同训练正是为维持高 acceptance。
 
 ### 8.6 前沿：NanoSpec 等系统-算法协同
@@ -548,4 +548,4 @@ speculative decoding 在 RL 场景引入新的"训推不一致"风险：
 - [vLLM speculators eagle3 docs](https://github.com/vllm-project/speculators/blob/main/docs/user_guide/algorithms/eagle3.md)
 
 ---
-相关: [[高级推理技术]] | [[投机解码原论文精读]] | [[KV cache management]] | [[beam search]] | [[parallel decoding]] | [[sampling throughput]] | [[weight sync mechanism]] | [[训推不一致]] | [[stale policy problem]] | [[verl-SpeCo]]
+相关: [[整体目录#26. 高级推理技术|高级推理技术]] | [[投机解码原论文精读]] | [[KV cache management]] | [[beam search]] | [[parallel decoding]] | [[sampling throughput]] | [[weight sync mechanism]] | [[训推不一致]] | [[stale policy problem]] | [[verl-SpeCo]]

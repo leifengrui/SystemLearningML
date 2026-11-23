@@ -1,7 +1,7 @@
 # return与reward
 
-> **所属章节**: [[RL基本概念]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#12. RL基本概念|RL基本概念]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -136,4 +136,4 @@ $G_t$ 与 $V^\pi$ 的插值：n-step return $G_t^{(n)}=\sum_{k=0}^{n-1}\gamma^k 
 实践中常 `reward = tanh(原始reward)` 或 clip 到 $[-c,c]$，防极端值引爆梯度，配合 [[reward normalization]] 的 running std。
 
 ---
-相关: [[RL基本概念]]、[[MDP]]、[[policy与value function]]
+相关: [[整体目录#12. RL基本概念|RL基本概念]]、[[MDP]]、[[policy与value function]]

@@ -1,7 +1,7 @@
 # Ray调试手段
 
-> **所属章节**: [[09-Ray与分布式调度]] §30 工程问题
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#30. 工程问题|09-Ray与分布式调度]] §30 工程问题
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **难度**: 中
 > **别名**: Ray debugging、Ray observability、Ray Dashboard、ray debug、Ray Distributed Debugger
 
@@ -216,4 +216,4 @@ def safe_rpc(wg, method, batch, timeout=300, tag="step"):
 - verl 的 `global_profiler` 配置（`ray_trainer.py` L861-871）支持 `nsys` 工具按 step 采样，是 Ray 调度层 + nsys kernel 层的联动调试入口。
 
 ---
-相关: [[09-Ray与分布式调度]]、[[Ray与分布式调度]]、[[actor deadlock]]、[[resource starvation]]、[[task queue backlog]]、[[placement group]]、[[nsys (Nsight Systems)]]、[[torch profiler]]、[[RLHF训练监控指标详解]]
+相关: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]、[[Ray与分布式调度]]、[[actor deadlock]]、[[resource starvation]]、[[task queue backlog]]、[[placement group]]、[[nsys (Nsight Systems)]]、[[torch profiler]]、[[RLHF训练监控指标详解]]

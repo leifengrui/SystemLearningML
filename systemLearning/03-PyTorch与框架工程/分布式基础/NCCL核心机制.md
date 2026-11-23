@@ -4,8 +4,8 @@ aliases: [NCCL核心机制, NCCL核心价值, ring all-reduce机制]
 
 # NCCL核心机制
 
-> **所属章节**: [[分布式基础]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#10. 分布式基础|分布式基础]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中高（多卡训练性能调优必备，理解了才知道为什么慢/为什么 OOM 之外还慢）
 
 ## 1. 一句话定义
@@ -17,7 +17,7 @@ aliases: [NCCL核心机制, NCCL核心价值, ring all-reduce机制]
 ④ **CUDA kernel 融合**（通信本身是 GPU kernel，可与计算 stream 异步 overlap）；
 ⑤ **算子丰富**（all-reduce/all-gather/reduce-scatter/broadcast/all-to-all 全套，且支持 async）。
 
-它是对 [[NCCL backend]] §2 "为什么需要 NCCL"那五点的逐条展开，是 DDP/FSDP/TP 通信性能的地基。本笔记由 [[NCCL backend]] 批注"这几点可以展开讲一讲 甚至新建文件"触发而独立成篇。
+它是对 [[NCCL backend]] §2 "为什么需要 NCCL"那五点的逐条展开，是 DDP/FSDP/TP 通信性能的地基。
 
 > [!note] 为什么单独拎出来
 > [[NCCL backend]] 那篇讲的是"NCCL 是什么、怎么用、怎么调环境变量"，是**面向 API 的工程笔记**。本篇讲的是 NCCL **为什么快**——五条机制各自的算法原理、数学推导、硬件协同、性能量级。两者互补：那篇管"会用"，本篇管"懂为什么"。调性能时遇到"为什么我的 all-reduce 慢""为什么跨机慢一两个量级""为什么 overlap 不起来"，答案都在这五条里。
@@ -266,4 +266,4 @@ NCCL 跟随 CUDA 版本演进：新版针对新架构（Hopper/Blackwell）优�
 AMD ROCm 用 **RCCL**（NCCL 的 ROCm 移植），Intel GPU 用 **oneCCL**，华为 Ascend NPU 用 **HCCL**——都是 NCCL 思想的对应实现，接口对齐 `torch.distributed` 后端。算法（ring/tree）一致，硬件互联不同。
 
 ---
-相关: [[分布式基础]]、[[NCCL backend]]、[[torch.distributed]]、[[process group]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[overlap strategy]]、[[NCCL通信拓扑]]、[[3D parallelism]]
+相关: [[整体目录#10. 分布式基础|分布式基础]]、[[NCCL backend]]、[[torch.distributed]]、[[process group]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[overlap strategy]]、[[NCCL通信拓扑]]、[[3D parallelism]]

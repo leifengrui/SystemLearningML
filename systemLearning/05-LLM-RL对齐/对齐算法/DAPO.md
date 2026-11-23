@@ -1,6 +1,6 @@
 # DAPO
 
-> **所属章节**: [[整体目录#五、LLM RL（RLHF / RLAIF）|对齐算法]]
+> **所属章节**: [[整体目录#17. 对齐算法|对齐算法]]
 > **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 
 > **论文全文翻译**: [[论文全文翻译/DAPO论文全文中文翻译]]
@@ -8,7 +8,7 @@
 
 ## 1. 一句话定义
 
-**DAPO**（**D**ecoupled clip and **D**ynamic s**A**mpling **P**olicy **O**ptimization，解耦裁剪与动态采样策略优化）是字节跳动 Seed 团队 2025-03 提出的开源 LLM 强化学习算法（arXiv:2503.14476），在 GRPO 基础上叠加 **4 个关键 trick**（Clip-Higher / Dynamic Sampling / Token-Level Loss / Overlong Reward Shaping），专治 long-CoT（长思维链）RL 场景下 GRPO 的 **熵坍塌、梯度消失、奖励噪声、长度漂移**，用 Qwen2.5-32B 在 AIME 2024 拿到 50 分（DeepSeek-R1-Zero-Qwen-32B 同规模 47 分，DAPO 用其一半 step）。实现基于 [[verl]] 框架，代码+数据全开源。
+**DAPO**（**D**ecoupled clip and **D**ynamic s**A**mpling **P**olicy **O**ptimization，解耦裁剪与动态采样策略优化）是字节跳动 Seed 团队 2025-03 提出的开源 LLM 强化学习算法（arXiv:2503.14476），在 GRPO 基础上叠加 **4 个关键 trick**（Clip-Higher / Dynamic Sampling / Token-Level Loss / Overlong Reward Shaping），专治 long-CoT（长思维链）RL 场景下 GRPO 的 **熵坍塌、梯度消失、奖励噪声、长度漂移**，用 Qwen2.5-32B 在 AIME 2024 拿到 50 分（DeepSeek-R1-Zero-Qwen-32B 同规模 47 分，DAPO 用其一半 step）。实现基于 verl 框架，代码+数据全开源。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -38,12 +38,7 @@ $$
 
 ### 3.2 Trick 1 — Clip-Higher：解耦上下裁剪，治熵坍塌
 
-**问题**：标准 PPO/GRPO 用对称 clip $[1-\varepsilon,1+\varepsilon]$（$\varepsilon=0.2$）。看似对称公平，实则严重偏向 exploitation：
-
-- 一个**已大概率** token（$\pi_{\text{old}}=0.9$）正梯度下能涨到 $1.08$（相对 $+20\%$）；
-- 一个**小概率探索 token**（$\pi_{\text{old}}=0.01$）正梯度下最多涨到 $0.012$（绝对只 $+0.002$）。
-
-低概率 token 是探索的种子，却被上界锁死，模型快速收敛到少数高概率 token 上 → **熵坍塌**。
+**问题**：标准 PPO/GRPO 用对称 clip $[1-\varepsilon,1+\varepsilon]$（$\varepsilon=0.2$）。看似对称公平，实则严重偏向 exploitation：大概率 token 正梯度下绝对增量可达 $+0.18$，小概率探索 token 只能 $+0.002$（数值推导见 §4.3）。低概率 token 是探索的种子，却被上界锁死，模型快速收敛到少数高概率 token 上 → **熵坍塌**。
 
 **做法**：解耦 $\varepsilon$ 为 $\varepsilon_{\text{low}},\varepsilon_{\text{high}}$，**抬高上界**放宽探索空间，下界保持小避免直接抹杀 token：
 
@@ -223,7 +218,7 @@ return buffer
 - **上游（依赖）**:
   - [[RLHF (PPO)]] —— DAPO 是 PPO 系在 LLM long-CoT 场景的特化
   - [[PPO clipped objective]] —— Clip-Higher 直接改的就是 PPO clip 范围
-  - [[verl]] —— 官方实现框架
+  - verl —— 官方实现框架
 - **下游（应用）**:
   - long-CoT reasoning RL（AIME/MATH/GSM8K 类数学推理训练）
   - R1-Zero 范式复现（DAPO 是开源复现 R1 风格 RL 的标杆）
@@ -236,11 +231,11 @@ return buffer
 ## 7. 常见误区与易错点
 
 1. **"Dynamic Sampling = 在线学习/数据重放"** ❌ —— 只是**同一 step 内的过采样+过滤**，不跨 step；不是 replay buffer 那种 off-policy 历史回放。
-2. **"Dynamic Sampling 一定增加 wall-clock"** ❌ —— 同步 RL rollout 时间被最长样本主导，多采短样本几乎免费；实测反而**加速收敛**（有效 step 多了）。
+2. **"Dynamic Sampling 一定增加 wall-clock"** ❌ —— 同步 RL rollout 时间被最长样本主导，多采短样本几乎免费；实测反而加速收敛（见 §3.3 tip）。
 3. **"Clip-Higher 越大越好"** ❌ —— $\varepsilon_{\text{high}}$ 太大 → ratio 飞出 trust region → 训练不稳；论文用 0.28 是甜点，别瞎调。
 4. **"token-level loss = 不归一化"** ❌ —— 仍归一化，只是按 token 数而非 sample 数归一；长短样本贡献按 token 比例分配。
 5. **"DAPO 去掉了 KL penalty"** —— 论文实验里弱化（`kl_beta=0`），因为 long-CoT 策略**合理地**大幅偏离初始 SFT 模型；但配置仍提供 KL 项，场景不同可开。
-6. **"Overlong Filtering 和 Soft Punishment 都要开"** ❌ —— 两者功能重叠，官方最优配置只开 Soft Punishment；Filtering 仅 ablation 用。
+6. **"Overlong Filtering 和 Soft Punishment 都要开"** ❌ —— 功能重叠，官方最优配置只开 Soft Punishment（见 §3.5 tip）。
 7. **"DAPO 是新算法不是 GRPO"** —— 严格说 DAPO **是 GRPO 的 trick 包**，advantage 估计同 GRPO（group-relative），4 个 trick 都是工程化改进非理论突破。
 
 ## 8. 延伸细节
@@ -278,4 +273,4 @@ return buffer
 - **StreamRL / AReaL 异步化**：把 DAPO 的同步过采样改造成流式异步，replay/refill 跨 step 不阻塞 learner。
 
 ---
-相关: [[RLHF (PPO)]]、[[GRPO]]、[[verl]]、[[训推不一致]]、[[asynchronous training]]、[[rollout worker]]、[[整体目录]]
+相关: [[RLHF (PPO)]]、[[GRPO]]、verl、[[训推不一致]]、[[asynchronous training]]、[[rollout worker]]、[[整体目录]]

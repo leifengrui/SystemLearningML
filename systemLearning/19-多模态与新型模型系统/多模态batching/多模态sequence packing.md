@@ -1,14 +1,14 @@
 # 多模态 sequence packing
 
-> **所属章节**: [[多模态batching]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#101. 多模态 batching|多模态batching]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: 多模态 sequence packing / cross-sample packing / 跨样本 padding 消除 / 视觉+文本联合打包 / multimodal packing / cross-sample attention isolation / block-diagonal packing for VLM / NaViT packing 的图文联合版
-> **难度**: 中高（需懂 [[sequence packing与动态采样]]、[[batching strategy]]、[[dynamic batching]]、[[continuous batching的调度实现]]、[[ViT与vision encoder]]、[[projector]]、[[自注意力]]、[[attention mask]]、[[位置编码]]）
+> **难度**: 中高（需懂 [[sequence packing与动态采样]]、[[batching strategy]]、[[dynamic batching]]、[[continuous batching的调度实现]]、[[ViT与vision encoder]]、[[projector]]、[[自注意力]]、attention mask、[[位置编码]]）
 
 
 ## 1. 一句话定义
 
-**多模态 sequence packing（多模态序列打包 / cross-sample packing / 跨样本 padding 消除）** 是 VLM 训练 / 推理 batching 的核心优化——把**多条变长的"视觉 token + 文本 token"样本**拼进**一个定长序列**（而非传统把每条样本 padding 到 batch 内最长那条），用 **block-diagonal attention mask**（块对角注意力掩码）**隔离不同样本**（让样本 A 的视觉 / 文本 token 不能 attend 样本 B 的任何 token），从而**消除 padding 浪费、提升 token 密度**（useful tokens / total → 接近 100%）、把长短不一的图文样本混 pack 做负载均衡；它与纯文本 packing 的根本区别是：多模态 packing **必须正确维护"视觉 token 与对应文本 token 的归属关系"**——哪段视觉 token 属于哪张图、哪段文本 token 与它配对、position id 怎么重置（视觉段与文本段各自从 0 起还是连续累加）、loss 只算文本生成部分（视觉 token 是输入条件不是预测目标），任何归属错位都会让图文对齐失效甚至发生 **cross-sample attention 污染**（不同样本的图被同序列里另一样本的文本"看见"，模型偷看别家的图）。
+**多模态 sequence packing（多模态序列打包 / cross-sample packing / 跨样本 padding 消除）** 是 VLM 训练 / 推理 batching 的核心优化——把**多条变长的"视觉 token + 文本 token"样本**拼进**一个定长序列**（而非传统把每条样本 padding 到 batch 内最长那条），用 **block-diagonal attention mask**（块对角注意力掩码）**隔离不同样本**，从而**消除 padding 浪费、提升 token 密度**（useful tokens / total → 接近 100%）、把长短不一的图文样本混 pack 做负载均衡；与纯文本 packing 的根本区别是：多模态 packing **必须正确维护"视觉 token 与对应文本 token 的归属关系"**——哪段视觉 token 属于哪张图、position id 怎么重置、loss 只算文本生成部分（视觉 token 是输入条件不是预测目标），任何归属错位都会让图文对齐失效甚至发生 **cross-sample attention 污染**（见 §2.4）。
 
 > [!note] 三句话定位
 > - **是什么**：多条变长图文样本的视觉 token + 文本 token 拼进定长序列，block-diagonal mask 隔离各样本（消除 padding、提密度、长短混 pack 均衡），position id 重置 + label mask 只算文本生成。
@@ -49,7 +49,7 @@ $$
 代入上表 4 条样本（$L \in \{288, 6656, 1104, 1104\}$）：$\bar L = 9152/4 = 2288$，$L_{\max}=6656$，**浪费率 $= 1 - 2288/6656 = 65.6\%$**——近三分之二的算力 / 显存耗在 pad token 上。
 
 > [!warning] 多模态 padding 浪费比纯文本更狠
-> 纯文本 batch 变长系数通常 2–4×（浪费 ~50–75%）；VLM 因视觉 token 数随分辨率离散（256 → 6144，差 24×），**浪费常达 60–80%，极端 case 接近 95%**。每条高清样本会把整个 batch 拖到它的长度，短样本全在 pad。这是多模态 batching 的头号吞吐杀手。
+> 纯文本 batch 变长系数通常 2–4×（浪费 ~50–75%）；VLM 因视觉 token 数随分辨率离散（256 → 6144，差 24×），$\bar L/L_{\max}$ 常跌到 0.1–0.3，**浪费常达 60–80%，极端 case 接近 95%**。每条高清样本会把整个 batch 拖到它的长度，短样本全在 pad，这是多模态 batching 的头号吞吐杀手。
 
 ### 2.3 padding 不只浪费算力——还占显存、撑爆 attention
 
@@ -57,7 +57,7 @@ padding 的危害不止 FLOPs 浪费：
 
 1. **显存浪费**：pad token 要占 KV cache（推理时）与 activation（训练时）。VLM 高分辨率 batch 的 pad token 可达数千，白白吃掉 GB 级显存，挤掉能多塞样本的空间。
 2. **attention $O(L^2)$ 膨胀**：padding 到 $L_{\max}$ 后 self-attention 是 $O(L_{\max}^2)$，即使 pad token 被 mask 掉（不参与输出），**矩阵乘法照样算**（FLOPs 照付），且 pad token 的 K/V 仍被生成、仍占显存。
-3. **batch 吞吐崩**：batch 内一旦混入一条超长高清样本，整个 batch 被拖到它的长度，短样本全空转，GPU 利用率断崖式下跌。
+3. **batch 吞吐崩**：超长高清样本拖垮整个 batch（见 §2.2 warning），GPU 利用率断崖式下跌。
 
 ### 2.4 cross-sample padding 的真正危害：attention 污染
 
@@ -70,7 +70,7 @@ padding 的危害不止 FLOPs 浪费：
 - **推理泄漏**：A 的回答基于 B 的图（多用户 serving 场景，请求 A 偷看请求 B 的图，是**隐私泄漏**）。
 
 > [!warning] 误区：pack 就是"拼一起"——错！
-> 多模态 packing **不是简单把多条样本首尾相接拼成一个长序列**就完事。**必须同时构造 block-diagonal attention mask**，把每条样本圈在自己的 attention 块里，否则发生 cross-sample 污染（上图所示）。"拼一起但不隔离" = cross-sample padding，是 packing 最常见实现 bug，比传统 padding（各样本独立、pad 不泄漏）反而更危险——传统 padding 至少各样本 attention 互不交叉。
+> "拼一起但不隔离" = cross-sample padding，是 packing 最常见实现 bug，比传统 padding **更危险**——传统 padding 至少各样本 attention 互不交叉、pad 不泄漏。完整展开见 §7 误区 1。
 
 ### 2.5 packing 的解：拼满 + block-diagonal 隔离
 
@@ -125,7 +125,7 @@ $$
 > [!note] 与 causal mask 的叠加
 > 若是 decoder-only VLM（主流，见 [[decoder-only architecture]]），还要在 block 内叠加 **causal mask**（下三角，token 只 attend 自己及之前）：
 > $$ M_{p,q}^{\text{final}} = M_{p,q}^{\text{block}} \cdot \mathbb{1}[q \le p] $$
-> 即"块对角 × 因果"。视觉段通常是**双向 / prefix**（不被因果约束，整个视觉段可 full attention 当 KV 被 text query），文本段才因果。这就引出 **prefix-LM 风格 mask**（视觉段双向、文本段因果），详见 §3.5。
+> 即"块对角 × 因果"。视觉段通常是**双向 / prefix**（整个视觉段可 full attention 被 text query），文本段才因果——即 §3.5 的 prefix-LM 风格 mask。
 
 ### 3.3 position id 重置
 
@@ -212,8 +212,7 @@ $$
 \boxed{\text{waste}_{\text{pad}} = 1 - \frac{\sum_i (N_{v,i} + L_{t,i})}{B \cdot L_{\max}} = 1 - \frac{\bar L}{L_{\max}}}
 $$
 
-> [!tip] 多模态版为什么更糟
-> 纯文本 $\bar L/L_{\max} \approx 0.3$–$0.5$（浪费 50–70%）；多模态因 $N_{v}$ 随分辨率离散，$\bar L/L_{\max}$ 常跌到 0.1–0.3（**浪费 70–90%**）。一条高清样本把整个 batch 拖垮。
+与 §2.2 的 warning callout 结论一致：多模态因 $N_v$ 随分辨率离散，$\bar L/L_{\max}$ 常跌到 0.1–0.3，一条高清样本把整个 batch 拖垮。
 
 ### 4.2 packing 密度提升
 
@@ -396,14 +395,14 @@ print(f"packing 密度: {packing_density(lens, S=8192):.1%}")  # ~91.8% (9152 �
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[sequence packing与动态采样]]（纯文本 packing 的基础，block-diagonal mask / position reset / padding 浪费率公式的母本）、[[batching strategy]]（batch 组织策略，packing 是其 token 级优化）、[[dynamic batching]]（请求级动态凑批，packing 是其变长无 padding 拼批的延伸）、[[continuous batching的调度实现]]（推理服务 iteration 级组 batch，PagedAttention 非 contiguous 支持 packing）、[[ViT与vision encoder]]（视觉 token 的来源，决定 $N_v$）、[[projector]]（视觉特征对齐到 LLM 维，packing 在 projector 输出后）、[[自注意力]]（attention $O(L^2)$ 与 mask 机制）、[[attention mask]]（block-diagonal 的实现）、[[位置编码]]（position id 重置与 RoPE 外推）、[[decoder-only architecture]]（causal / prefix-LM mask 叠加）、[[动态分辨率与视觉token]]（视觉 token 数随分辨率离散，packing 的变长根源）。
+- **上游（依赖）**: [[sequence packing与动态采样]]（纯文本 packing 的基础，block-diagonal mask / position reset / padding 浪费率公式的母本）、[[batching strategy]]（batch 组织策略，packing 是其 token 级优化）、[[dynamic batching]]（请求级动态凑批，packing 是其变长无 padding 拼批的延伸）、[[continuous batching的调度实现]]（推理服务 iteration 级组 batch，PagedAttention 非 contiguous 支持 packing）、[[ViT与vision encoder]]（视觉 token 的来源，决定 $N_v$）、[[projector]]（视觉特征对齐到 LLM 维，packing 在 projector 输出后）、[[自注意力]]（attention $O(L^2)$ 与 mask 机制）、attention mask（block-diagonal 的实现）、[[位置编码]]（position id 重置与 RoPE 外推）、[[decoder-only architecture]]（causal / prefix-LM mask 叠加）、[[动态分辨率与视觉token]]（视觉 token 数随分辨率离散，packing 的变长根源）。
 - **下游（应用）**: [[多模态MoE路由]]（MoE 路由 per-token，packing 后样本边界要传给 router 做模态级负载均衡）、[[VLM RL与多模态reward]]（RL rollout 的多模态 batch packing，每条 trajectory 的 reward / logp 要按 packing 边界分离）、[[新模型接入]]（推理引擎要支持变长图文 packing 的 block mask + position reset）、LLaVA / Qwen2-VL / InternVL 训练与推理 batching、NaViT 视觉侧 packing。
 - **对比 / 易混**:
-  - **多模态 packing vs [[sequence packing与动态采样]]**：后者纯文本（response 拼接，per-trajectory reward/advantage/logp 隔离）；本条视觉+文本联合（图文归属对齐 + 视觉段不计 loss）。前者是后者的多模态推广，block-diagonal 与 position reset 同构。
-  - **packing vs [[dynamic batching]] / [[continuous batching的调度实现]]**：后两者是**推理服务**的请求级 / iteration 级动态凑批（PagedAttention 非 contiguous，请求间天然隔离）；本条是**训练 / rollout**的 token 级拼批（同一序列内多样本，需显式 block mask 隔离）。前者请求级天然隔离，后者 token 级需 mask。
-  - **packing vs length bucketing（[[batching strategy]]）**：bucketing 分桶减 padding（桶内仍 padding）；packing 跨桶拼消除 padding（桶都不分）。前者减浪费，后者近零浪费。
-  - **多模态 packing vs NaViT packing**：NaViT 是 vision encoder 内部的视觉 token packing（只视觉）；本条是 LLM 输入端的图文联合 packing（视觉+文本）。前者视觉侧，后者端到端。
-  - **多模态 packing vs cross-sample padding（错误做法）**：前者 block-diagonal 隔离（正确）；后者拼一起不隔离（错误，污染）。同名易混，前者是后者的"正确版"。
+  - **多模态 packing vs [[sequence packing与动态采样]]**：纯文本版（response 拼接、per-trajectory 隔离）；本条多了视觉段、图文对齐、视觉段不计 loss，block-diagonal 与 position reset 同构（对比表见 §3.1）。
+  - **packing vs [[dynamic batching]] / [[continuous batching的调度实现]]**：它们是**推理服务**的请求级 / iteration 级凑批（PagedAttention 天然隔离，无 block mask）；本条是**训练 / rollout**的 token 级拼批（需显式 block mask 隔离，见 §8.3）。
+  - **packing vs length bucketing（[[batching strategy]]）**：bucketing 分桶减 padding（桶内仍 padding）；packing 跨桶拼、浪费近零（见 §3.7）。
+  - **多模态 packing vs NaViT packing**：NaViT 只 pack 视觉 token（vision encoder 内）；本条 pack 视觉+文本（LLM 输入端），mask 构造同构（见 §3.8）。
+  - **多模态 packing vs cross-sample padding（错误做法）**：前者 block-diagonal 隔离（正确）；后者拼一起不隔离（错误，污染，见 §7 误区 1）。
 
 
 ## 7. 常见误区与易错点
@@ -421,16 +420,13 @@ print(f"packing 密度: {packing_density(lens, S=8192):.1%}")  # ~91.8% (9152 �
 > **不对。** block-diagonal 是**跨样本隔离**（块外 0），causal 是**块内时序**（下三角）。多模态 decoder-only VLM 要叠加：block-diagonal × (prefix-full on visual + causal on text)。两者正交，缺一不可。
 
 > [!warning] 误区 5：packing 一定省 FLOPs
-> **部分对。** attention $O(S^2)$ 因 $S$ 缩短而平方级省（显著）；FFN $O(S d^2)$ 省的是 pad token 的 FFN（被 mask 但照算，省这部分）。**有效 token 的 FFN 不省**（packing 与 padding 的有效 token 数同）。总省介于线性与平方之间。但 packing 必省 pad token 的显存（activation / KV），这是确定收益。
+> **部分对。** attention $O(S^2)$ 因 $S$ 缩短而平方级省；FFN $O(S d^2)$ 只省 pad token 的部分（有效 token 的 FFN 不省）；**必省的确定收益是 pad token 的显存（activation / KV）**。总 FLOPs 节省介于线性与平方之间（推导见 §4.5）。
 
 > [!warning] 误区 6：高分辨率样本 packing 就不爆显存了
 > **不。** packing 消除 padding 浪费，但**单条超长样本（6k 视觉 token）本身的 activation / attention 仍要算**。packing 让 batch 能塞更多短样本，但长样本自己的 $O(L^2)$ attention 仍在。长样本还需 [[projector]] resampler 压 token + [[动态分辨率与视觉token]] tile 控制，与 packing 正交配合。
 
 > [!warning] 误区 7：block-diagonal mask 全是 0/1，存 bool 就行
-> 实现细节：bool mask 占 $S^2/8$ 字节，$S=8192$ 时 ~8MB，可接受；但 $S=32768$ 时 ~128MB，且 attention kernel 要支持。FlashAttention-2/3 原生不支持任意 block-diagonal（需 varlen API：把样本看作独立序列的 batch dim 而非拼接序列）。**生产实现常用 FlashAttention varlen**（`flash_attn_varlen_func`）把 packing 序列当变长 batch 处理，比显式 $S\times S$ mask 快且省显存。这是 packing 工程化的关键。
-
-> [!tip] 实践：用 FlashAttention varlen 替代显式 block mask
-> 显式构造 $S\times S$ block-diagonal mask 在长序列（$S>16$k）下显存与 kernel 效率差。**主流做法**：把 packing 序列按样本边界拆成 `cu_seqlens`（累计长度数组），调 FlashAttention 的 varlen API（`flash_attn_varlen_func(q, k, v, cu_seqlens_q, cu_seqlens_kv)`），它在 kernel 内部按段做 attention、段间零交互，等价 block-diagonal 但无显式 mask。NaViT / LLaVA 训练栈都用此路。
+> 实现细节：bool mask 占 $S^2/8$ 字节，$S=8192$ 时 ~8MB，可接受；但 $S=32768$ 时 ~128MB，且 attention kernel 要支持。FlashAttention-2/3 原生不支持任意 block-diagonal，生产实现常用 **FlashAttention varlen**（`flash_attn_varlen_func`，等价 block-diagonal 但无显式 mask，见 §8.1）把 packing 序列当变长 batch 处理。这是 packing 工程化的关键。
 
 
 ## 8. 延伸细节
@@ -443,7 +439,7 @@ FlashAttention 的 varlen API 设计初衷就是 sequence packing——把 packi
 - **kernel 内分段**：避免 pad token 参与 softmax（padding 模式 pad token 虽 mask 仍参与 kernel 计算）；
 - **支持 causal / prefix-LM**：通过参数控制段内 mask 类型。
 
-这是 packing 能大规模落地的工程基石。详见 [[attention mask]]、FlashAttention 文档。
+这是 packing 能大规模落地的工程基石。详见 attention mask、FlashAttention 文档。
 
 ### 8.2 多模态 packing 在 RL rollout 的额外约束
 
@@ -472,4 +468,4 @@ FlashAttention 的 varlen API 设计初衷就是 sequence packing——把 packi
 本条整理自 LLaVA / InternVL / Qwen2-VL 训练栈的 packing 实践、NaViT（arXiv:2307.06304）的 packing 机制（[[动态分辨率与视觉token]] 引用）、[[sequence packing与动态采样]] 的纯文本 packing 母本、FlashAttention varlen API 文档、Megatron / DeepSpeed 的 packing 实现。block-diagonal mask 与 padding 浪费率公式复用 [[sequence packing与动态采样]] §4.1–4.4。prefix-LM mask 参照 LLaVA / Qwen-VL 的 attention 设计（视觉双向 / 文本因果）。具体模型版本细节若有出入以最新论文为准。
 
 ---
-相关: [[多模态batching]] | [[sequence packing与动态采样]] | [[batching strategy]] | [[dynamic batching]] | [[continuous batching的调度实现]] | [[ViT与vision encoder]] | [[projector]] | [[动态分辨率与视觉token]] | [[多模态MoE路由]] | [[VLM RL与多模态reward]] | [[attention mask]] | [[位置编码]] | [[自注意力]] | [[early与late fusion]] | [[新模型接入]]
+相关: [[整体目录#101. 多模态 batching|多模态batching]] | [[sequence packing与动态采样]] | [[batching strategy]] | [[dynamic batching]] | [[continuous batching的调度实现]] | [[ViT与vision encoder]] | [[projector]] | [[动态分辨率与视觉token]] | [[多模态MoE路由]] | [[VLM RL与多模态reward]] | attention mask | [[位置编码]] | [[自注意力]] | [[early与late fusion]] | [[新模型接入]]

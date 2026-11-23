@@ -1,10 +1,10 @@
 # 训练推理不一致TIM技术综述
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: TIM Survey / Training-Inference Mismatch 技术综述 / 训推不一致方法图谱
-> **难度**: 高（需懂 [[训推不一致]]、[[rollout train reference logprob一致性]]、[[importance sampling与off-policy correction]]、[[R3 rollout routing replay]]、[[GRPO体系|GRPO]]、[[MoE路由]]）
+> **难度**: 高（需懂 [[训推不一致]]、[[rollout train reference logprob一致性]]、[[importance sampling与off-policy correction]]、[[R3 rollout routing replay]]、[[整体目录#79. GRPO 体系|GRPO]]、[[MoE路由]]）
 > **定位**: 本综述是 TIM 问题域的**方法图谱与选型指南**，聚焦 2025–2026 年密集发表的新方法及其传承演化。TIM 的**机理**（来源分层/指标/影响四级）见 [[训推不一致]]，**在 RL 的后果与 recompute/R3 治理**见 [[rollout train reference logprob一致性]]，**IS/clip/staleness 数学**见 [[importance sampling与off-policy correction]]——本综述与四篇互链、不重写它们。
 
 ## 1. 一句话定义与三层根因框架
@@ -83,7 +83,7 @@ top-k 选 k 个最高概率 token，其余置零，**归一化**幸存者使和�
 - **LLA-MARL**：**未找到可靠来源**（最接近 LlamaRL arXiv:2505.24034，非同一物）。
 
 ### 4.2 bypass 后无法回放 old_log_prob
-verl `bypass_mode=true` 跳过 trainer 用 $\theta_{old}$ 重算 `old_log_prob`，直接用 rollout 引擎算的（省一次 forward），但 IS 权重分母带 TIM，无法准确算重要性权重。`bypass_mode=false` + recompute 时挂 TIS/MIS 修正残余。详见 [[rollout train reference logprob一致性]] §8.1、[[TIS]] §8.2。
+verl `bypass_mode=true` 直接复用 rollout 行为概率，省一次近端策略前向。bypass 的 PPO-clip 使用当前策略与行为策略的比率。`bypass_mode=false` 则可在 PPO 裁剪之外配置行为分布修正。详见 [[rollout train reference logprob一致性]] §8.1、[[TIS]] §8.2。
 
 ### 4.3 IS baseline 失效
 朴素 IS 无偏但**高方差**：$\rho$ 在 $\pi_{old}(x)\to0$ 而 $\pi_\theta(x)>0$ 时 $\to\infty$。长训练中方差累积让 IS 估计噪声大到不可用。**"Beyond Precision"（arXiv:2602.01826）未找到可靠来源**——IS 失效的优化视角分析散见于 GIPO（2603.03955）、ESTR（2607.22186）、DPPO（2602.04879）。
@@ -175,7 +175,7 @@ PPO 的 $|r_t-1|\le\varepsilon$ 是真实 TV 散度 $\frac12\mathbb{E}[|r_t-1|]$
 
 ### 场景①：dense 模型 + 同构引擎（如 Qwen3-8B dense，训推同框架）
 **推荐**：**FP16-fix（训推同改）+ recompute 兜底**，算法层用 **GSPO 或 DPPO**，无需 R3。
-- **理由**：dense 无路由跳变，TIM 主要是精度/算子数值型。FP16 把 mismatch 降 24× 已足够；recompute（trainer 用 $\theta_{old}$ 重算 old_log_prob）彻底消数值型 TIM（[[rollout train reference logprob一致性]] §3.6）。算法层 DPPO 的散度界对 dense 长尾词表也优于 ratio clip。R3 对 dense 无意义（无路由）。
+- **理由**：dense 无路由跳变，TIM 主要是精度/算子数值型。FP16-fix 的改善量级取决于实验设置；recompute 将 PPO 裁剪锚点移到训练引擎，采样偏差仍需独立处理（[[rollout train reference logprob一致性]] §3.6）。算法层 DPPO 的散度界对 dense 长尾词表也优于 ratio clip。R3 对 dense 无意义（无路由）。
 - **若追求极致一致**：上 Bitwise-consistent（2.4× 慢可接受时）。
 
 ### 场景②：MoE 模型 + 异步训练（如 Qwen3-30B-A3B / DeepSeek-V3 风格 + AReaL）
@@ -239,4 +239,4 @@ PPO 的 $|r_t-1|\le\varepsilon$ 是真实 TV 散度 $\frac12\mathbb{E}[|r_t-1|]$
 - DRPO 正确 ID = **2606.09821**（非 2506.09821）；DRPO ≠ UniRL（同团队另一框架）。
 
 ---
-相关: [[训推不一致]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[R3 rollout routing replay]] | [[IcePop]] | [[FP16-fix]] | [[VeXact]] | [[Bitwise-consistent-RL]] | [[KSM与Keep-Routing]] | [[TIS]] | [[TRM]] | [[GSPO]] | [[DPPO]] | [[DRPO]] | [[GRPO体系]] | [[token-level与sequence-level objective]] | [[MoE路由]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[17-RL训推一体框架]]
+相关: [[训推不一致]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[R3 rollout routing replay]] | [[IcePop]] | [[FP16-fix]] | [[VeXact]] | [[Bitwise-consistent-RL]] | [[KSM与Keep-Routing]] | [[TIS]] | [[TRM]] | [[GSPO]] | [[DPPO]] | [[DRPO]] | [[整体目录#79. GRPO 体系|GRPO体系]] | [[token-level与sequence-level objective]] | [[MoE路由]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

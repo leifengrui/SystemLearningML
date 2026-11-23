@@ -1,7 +1,7 @@
 # chunked prefill
 
-> **所属章节**: [[batching调度]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#69. batching 调度实现|batching调度]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: chunked prefill / 分块预填 / prefill 切块 / prefill chunk scheduling / 混合 prefill+decode batch
 > **难度**: 中（需懂 [[vLLM scheduler]] + [[continuous batching]] + [[autoregressive decoding]] + [[PagedAttention]]）
 
@@ -242,4 +242,4 @@ SGLang 默认开 chunked prefill（类似机制）。底层 block 管理类似�
 chunked prefill 整理自 vLLM `vllm/core/scheduler.py`（chunk 调度逻辑）源码、vLLM 论文与 blog（"How to serve LLMs with chunked prefill"）、社区教程。与 continuous batching 的关系见 [[continuous batching的调度实现]]。与 PD 分离的区别见 [[PD分离]]。
 
 ---
-相关: [[batching调度]] | [[vLLM scheduler]] | [[continuous batching]] | [[continuous batching的调度实现]] | [[autoregressive decoding]] | [[PagedAttention]] | [[KV block manager]] | [[PD分离]] | [[prefix caching]] | [[TTFT与TPOT]]
+相关: [[整体目录#69. batching 调度实现|batching调度]] | [[vLLM scheduler]] | [[continuous batching]] | [[continuous batching的调度实现]] | [[autoregressive decoding]] | [[PagedAttention]] | [[KV block manager]] | [[PD分离]] | [[prefix caching]] | [[TTFT与TPOT]]

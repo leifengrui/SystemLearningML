@@ -1,14 +1,14 @@
 # distributed checkpoint
 
-> **所属章节**: [[FSDP2]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#55. FSDP2|FSDP2]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: distributed checkpoint / DCP / DTensor checkpoint / 跨拓扑 checkpoint / resharding checkpoint / 分片检查点
 > **难度**: 高（需懂 [[FSDP2]] + [[DTensor]] + [[DeviceMesh]]）
 
 
 ## 1. 一句话定义
 
-**distributed checkpoint（DCP）** 是 PyTorch 2.x 的**分片检查点机制**——保存时每 rank 只写自己的 **local tensor**（DTensor 的物理片），文件名按 rank 与 placement 编码，并写入 **metadata**（DTensor 的 placement + [[DeviceMesh]] 拓扑 + 各 rank 的 offsets），**不聚合完整 tensor**（省显存/省通信）。加载时据 metadata 把 local 片重组为 DTensor，**支持跨拓扑 resharding**——加载的 mesh 与保存时不同（如保存 8 卡 shard、加载到 16 卡 shard，或 shard→replicate），DCP 自动用 DTensor 的 `redistribute` 插 all-gather/reduce-scatter/all-to-all 转换 placement 到目标拓扑。它取代 FSDP1 的"先 unflat 再全 rank gather 再存"流程（FSDP1 需 rank 0 聚合完整、显存爆、跨拓扑难）。是 FSDP2 的 per-param sharding 的 checkpoint 配套，也是 HF ↔ FSDP2 ↔ Megatron 互转的基础（见 [[checkpoint转换]]）。
+**distributed checkpoint（DCP）** 是 PyTorch 2.x 的**分片检查点机制**——保存时每 rank 只写自己的 **local tensor**（DTensor 的物理片），文件名按 rank 与 placement 编码，并写入 **metadata**（DTensor 的 placement + [[DeviceMesh]] 拓扑 + 各 rank 的 offsets），**不聚合完整 tensor**（省显存/省通信）。加载时据 metadata 把 local 片重组为 DTensor，**支持跨拓扑 resharding**——加载的 mesh 与保存时不同（如保存 8 卡 shard、加载到 16 卡 shard，或 shard→replicate），DCP 自动用 DTensor 的 `redistribute` 插 all-gather/reduce-scatter/all-to-all 转换 placement 到目标拓扑。它取代 FSDP1 的"先 unflat 再全 rank gather 再存"流程（痛点见 §2.1），是 [[FSDP2]] per-param sharding 的 checkpoint 配套，也是 HF ↔ FSDP2 ↔ Megatron 互转的枢纽（见 [[checkpoint转换]]）。
 
 > [!note] 三句话定位
 > - **是什么**：每 rank 存 local tensor + metadata（placement+mesh），加载时跨拓扑 resharding。
@@ -39,7 +39,7 @@ DCP 按 param name 存（per-param 文件或按 rank 分组），保留 per-para
 
 ### 2.5 跨框架互转基础
 
-DCP 的 metadata（placement+mesh）是框架无关的。HF checkpoint（replicate）→ DCP（加 placement）→ FSDP2 shard，或 → Megatron TP shard，转换在 placement 层（见 [[checkpoint转换]]）。DCP 是互转的中间格式。
+DCP 的 metadata（placement+mesh）是框架无关的，故 DCP 是 HF ↔ FSDP2 ↔ Megatron 互转的中间格式与枢纽（见 §3.7、[[checkpoint转换]]）。
 
 ### 2.6 与 torch.compile 的兼容
 
@@ -128,15 +128,15 @@ DCP 据 metadata + 目标 mesh 自动选通信。无需手写。
 
 ### 3.8 异步保存（background checkpoint）
 
-DCP 支持异步保存（`thread` mode）：训练流继续，后台线程写盘。减 checkpoint 对训练的阻塞。大模型 checkpoint 几分钟，异步让训练不卡。见 [[checkpointing策略]] 的 async。
+DCP 支持异步保存（`thread` mode）：训练流继续，后台线程写盘。减 checkpoint 对训练的阻塞。大模型 checkpoint 几分钟，异步让训练不卡。见 [[gradient checkpointing|checkpointing策略]] 的 async。
 
 ### 3.9 增量 checkpoint
 
-DCP 可只存变化的 param（如 LoRA 微调只存 adapter），未变的复用旧 checkpoint。减存储与时间。详见 [[checkpointing策略]]。
+DCP 可只存变化的 param（如 LoRA 微调只存 adapter），未变的复用旧 checkpoint。减存储与时间。详见 [[gradient checkpointing|checkpointing策略]]。
 
 ### 3.10 多 writer 后端
 
-DCP 的 writer 可换：`FileSystemWriter`（本地 FS）、`TorchSaveWriter`（torch.save）、`S3Writer`（S3）、HDFSWriter（HDFS）。适配不同存储。见 [[并行文件系统]] 与 [[checkpointing策略]] 的存储层。
+DCP 的 writer 可换：`FileSystemWriter`（本地 FS）、`TorchSaveWriter`（torch.save）、`S3Writer`（S3）、HDFSWriter（HDFS）。适配不同存储。见 [[并行文件系统]] 与 [[gradient checkpointing|checkpointing策略]] 的存储层。
 
 
 ## 4. 数学原理 / 公式
@@ -210,12 +210,12 @@ DCP.save(state_dict, writer)
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[FSDP2]]（per-param DTensor 的 checkpoint 配套）、[[DTensor]]（placement+mesh 作 metadata）、[[DeviceMesh]]（拓扑信息）、[[AllGather]]/[[reduce-scatter]]/[[all-to-all]]（resharding 通信）、[[state_dict与load_state_dict]]（state_dict 抽象）。
-- **下游（应用）**: [[checkpoint转换]]（HF↔FSDP2↔Megatron 互转枢纽）、[[checkpointing策略]]（async/incremental 的实现）、[[并行文件系统]]（多 writer 并发写）、[[FSDP2]]（其 checkpoint 机制）。
+- **上游（依赖）**: [[FSDP2]]（per-param DTensor 的 checkpoint 配套）、[[DTensor]]（placement+mesh 作 metadata）、[[DeviceMesh]]（拓扑信息）、[[AllGather]]/[[reduce-scatter]]/[[专家并行|all-to-all]]（resharding 通信）、[[state_dict与load_state_dict]]（state_dict 抽象）。
+- **下游（应用）**: [[checkpoint转换]]（HF↔FSDP2↔Megatron 互转枢纽）、[[gradient checkpointing|checkpointing策略]]（async/incremental 的实现）、[[并行文件系统]]（多 writer 并发写）、[[FSDP2]]（其 checkpoint 机制）。
 - **对比 / 易混**:
   - **DCP vs `torch.save`/`state_dict与load_state_dict`**：`torch.save` 存完整 tensor（聚合，rank 0 存），无 placement/mesh metadata，跨拓扑需手写 resharding。DCP per-rank 分散存 + metadata 驱动 resharding。FSDP1 用 `torch.save` 存 flat/unflat，FSDP2 用 DCP。
   - **DCP vs FSDP1 checkpoint**：见 3.5，per-rank 片+metadata vs unflat 聚合。
-  - **DCP vs [[gradient checkpointing]]**：DCP 是**权重 checkpoint**（存 model param 到盘，训练中断恢复），gradient checkpointing 是**激活重算**（反向重算前向激活省显存）。两者完全不同，勿混。gradient checkpointing 存的是中间激活（反向重算），DCP 存的是最终权重（恢复训练）。
+  - **DCP vs [[gradient checkpointing]]**：DCP 是**权重 checkpoint**（存 model param 到盘，训练中断恢复），gradient checkpointing 是**激活重算**（反向重算前向激活省显存）。两者完全不同，勿混。
   - **DCP `SHARDED_STATE_DICT` vs `STATE_DICT`**：见 [[state_dict分片]]，前者用 DCP 存分片，后者普通 torch.save 存完整。
 
 
@@ -234,7 +234,7 @@ DCP.save(state_dict, writer)
 > DCP 是权重 checkpoint（存 param 到盘，恢复训练）。[[gradient checkpointing]] 是激活重算（反向重算激活省显存）。两者完全不同。勿因都叫"checkpoint"混。
 
 > [!warning] 误区 5：DCP 慢因 per-rank 小文件
-> per-rank 小文件多，FS metadata 开销大。但并行写（多 rank 并发）+ async 减阻塞。高性能 FS（[[并行文件系统]]）支持。大模型 checkpoint 几分钟，async 让训练不卡。
+> per-rank 小文件多，FS metadata 开销大。但并行写（多 rank 并发）+ async 减阻塞。高性能 FS（[[并行文件系统]]）支持。
 
 > [!warning] 误区 6：DCP 加载不通信
 > 跨拓扑 resharding 需通信（all-gather/reduce-scatter/all-to-all）。同拓扑加载（mesh 相同）才无通信（每 rank 读自己片直接用）。8→16 卡需 all-gather 合再切。
@@ -247,23 +247,23 @@ DCP.save(state_dict, writer)
 
 ### 8.1 DCP 的优化的写入
 
-per-rank 小文件多，FS 元数据开销大。优化：合并多 param 到一文件（per-rank 一大文件，内部 offset）、用高并发 FS（[[并行文件系统]] 如 Lustre/GPFS）、async 写。详见 [[checkpointing策略]] 的存储优化。
+per-rank 小文件多，FS 元数据开销大。优化：合并多 param 到一文件（per-rank 一大文件，内部 offset）、用高并发 FS（[[并行文件系统]] 如 Lustre/GPFS）、async 写。详见 [[gradient checkpointing|checkpointing策略]] 的存储优化。
 
-### 8.2 DCP 与 [[checkpointing策略]]
+### 8.2 DCP 与 [[gradient checkpointing|checkpointing策略]]
 
-DCP 是 checkpoint 策略的实现机制。策略层（何时存、存什么、异步/增量）由 [[checkpointing策略]] 定，DCP 是底层存取。如 async checkpoint 用 DCP 的 thread mode，incremental checkpoint 用 DCP 的 per-param 选择存。
+DCP 是 checkpoint 策略的实现机制。策略层（何时存、存什么、异步/增量）由 [[gradient checkpointing|checkpointing策略]] 定，DCP 是底层存取。如 async checkpoint 用 DCP 的 thread mode，incremental checkpoint 用 DCP 的 per-param 选择存。
 
 ### 8.3 DCP 与 [[overlap strategy]]
 
-DCP 的异步保存可与训练 overlap（后台线程写盘，训练继续）。是 overlap 在 checkpoint 场景的应用。大模型 checkpoint 几分钟，overlap 减训练空闲。
+DCP 的异步保存可与训练 overlap（后台线程写盘，训练继续）。是 overlap 在 checkpoint 场景的应用。
 
 ### 8.4 DCP 的跨框架互转
 
-HF checkpoint（replicate，safetensors）→ 加 placement metadata 转 DCP → FSDP2 加载（resharding 到 shard）。或 → Megatron TP shard。转换在 placement 层（见 [[checkpoint转换]]）。DCP 是互转枢纽。
+HF checkpoint（replicate，safetensors）加 placement metadata 转 DCP，再由 FSDP2/Megatron 加载——转换在 placement 层，见 §3.7 与 [[checkpoint转换]]。
 
 ### 8.5 内容来源
 
 DCP 整理自 PyTorch dev docs "Distributed Checkpoint"、`torch/distributed/checkpoint/` 源码、RFC "DCP"。跨拓扑 resharding 见 DTensor 的 `redistribute`。与 FSDP1 checkpoint 的对比见 FSDP2 design doc。与 checkpoint 转换的关系见 [[checkpoint转换]]。
 
 ---
-相关: [[FSDP2]] | [[DTensor]] | [[DeviceMesh]] | [[state_dict与load_state_dict]] | [[state_dict分片]] | [[checkpoint转换]] | [[checkpointing策略]] | [[并行文件系统]] | [[overlap strategy]] | [[AllGather]] | [[reduce-scatter]] | [[all-to-all]] | [[gradient checkpointing]] | [[Fully Sharded Data Parallel]]
+相关: [[FSDP2]] | [[DTensor]] | [[DeviceMesh]] | [[state_dict与load_state_dict]] | [[state_dict分片]] | [[checkpoint转换]] | [[gradient checkpointing|checkpointing策略]] | [[并行文件系统]] | [[overlap strategy]] | [[AllGather]] | [[reduce-scatter]] | [[专家并行|all-to-all]] | [[gradient checkpointing]] | [[Fully Sharded Data Parallel]]

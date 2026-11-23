@@ -1,14 +1,14 @@
 # checkpoint转换
 
-> **所属章节**: [[state_dict工程]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#56. state_dict 工程|state_dict工程]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: checkpoint 转换 / 检查点转换 / 格式互转 / HF ↔ FSDP2 ↔ Megatron / weight conversion / resharding 转换
 > **难度**: 中高（需懂 [[state_dict分片]] + [[distributed checkpoint]] + [[Megatron-LM]] + HuggingFace 格式）
 
 
 ## 1. 一句话定义
 
-**checkpoint 转换** 是在三种主流模型权重存储格式间**互转**的工程流程——**HuggingFace 格式**（`safetensors`/`.bin`，权重 **replicate**（完整），按 `model.layers.N.self_attn.q_proj.weight` 等 HF 命名组织，跨框架通用、是分发/推理的 lingua franca）、**FSDP2 / DCP 格式**（PyTorch 原生，per-rank 分片 + [[DTensor]] 的 placement+[[DeviceMesh]] metadata，支持跨拓扑 resharding，是 PyTorch 分布式训练的原生存档）、**Megatron 格式**（`mp_rank_XX`/`tp_rank_XX` 目录，权重按 **TP/PP 分片**，padding 到等大，命名用 `model.layers.N.attention.query_key_value.weight` 等合并 QKV 风格）。转换的核心是：**权重数据**的 resharding（replicate ↔ shard 沿某维，靠 all-gather/reduce-scatter/切片，[[DTensor]] 的 `redistribute` 或手写）+ **命名映射**（HF 的 `q_proj`/`k_proj`/`v_proj` 三权重 ↔ Megatron 的合并 `query_key_value` 一权重）+ **padding 处理**（Megatron TP 要求每 rank shard 等大，HF 无 padding 需补/裁）。中间枢纽是 **`FULL_STATE_DICT`**（rank 0 聚合完整 model，HF 认）或 **DCP metadata**（placement 层转）。工具链：`torchtune` 的 `convert_checkpoints.py`、HuggingFace `Accelerate` 的 `load_checkpoint_and_dispatch`、Megatron 的 `convert_checkpoint.py`。
+**checkpoint 转换** 是在三种主流模型权重存储格式间**互转**的工程流程——**HuggingFace 格式**（`safetensors`/`.bin`，权重 **replicate**（完整），按 `model.layers.N.self_attn.q_proj.weight` 等 HF 命名组织，跨框架通用、是分发/推理的 lingua franca）、**FSDP2 / DCP 格式**（PyTorch 原生，per-rank 分片 + [[DTensor]] 的 placement+[[DeviceMesh]] metadata，支持跨拓扑 resharding，是 PyTorch 分布式训练的原生存档）、**Megatron 格式**（`mp_rank_XX`/`tp_rank_XX` 目录，权重按 **TP/PP 分片**，padding 到等大，命名用 `model.layers.N.attention.query_key_value.weight` 等合并 QKV 风格）。转换的核心是：**权重数据**的 resharding（replicate ↔ shard 沿某维，靠 all-gather/reduce-scatter/切片，[[DTensor]] 的 `redistribute` 或手写）+ **命名映射**（HF 的 `q_proj`/`k_proj`/`v_proj` 三权重 ↔ Megatron 的合并 `query_key_value` 一权重）+ **padding 处理**（Megatron TP 要求每 rank shard 等大，HF 无 padding 需补/裁）。中间枢纽是 **`FULL_STATE_DICT`**（rank 0 聚合完整 model，HF 认）或 **DCP metadata**（placement 层转）。工具链见 §3.8。
 
 > [!note] 三句话定位
 > - **是什么**：HF（replicate+safetensors）↔ FSDP2（DCP 分片）↔ Megatron（TP/PP 分片+padding）三格式互转，含 resharding+命名映射+padding。
@@ -36,11 +36,11 @@ FSDP2 shard weight 沿 fsdp mesh（前向 all-gather 合片用）。Megatron TP 
 
 ### 2.5 推理引擎的格式要求
 
-[[vLLM]]、[[SGLang]] 等推理引擎认 HF 格式（safetensors），部分支持 Megatron 格式（需配置 TP）。训练用 Megatron，推理用 vLLM（HF），需 Megatron → HF 转。或推理用 Megatron 格式（vLLM 支持 `--model-format megatron`）。
+vLLM、SGLang 等推理引擎认 HF 格式（safetensors），部分支持 Megatron 格式（需配置 TP）。训练用 Megatron，推理用 vLLM（HF），需 Megatron → HF 转。或推理用 Megatron 格式（vLLM 支持 `--model-format megatron`）。
 
 ### 2.6 工程复杂度
 
-转换不是简单 copy：resharding（数据切片/聚合）、命名映射（结构不同）、padding（补/裁）、optimizer state（是否转）。需工具链自动化。手写易错（offset、命名、padding）。
+转换不是简单 copy——resharding、命名映射、padding、optimizer state 四件事都要处理（见误区 1），需工具链自动化，手写易错。
 
 
 ## 3. 核心概念详解
@@ -98,7 +98,7 @@ Megatron 把 QKV 合并成一个 `query_key_value` 权重（按 `[Q; K; V]` conc
 - **HF → Megatron**：concat(`q`, `k`, `v`) → 按 TP 列切（每 rank 持 `[Q_i; K_i; V_i]`）。
 - **Megatron → HF**：聚合所有 TP 片 → split 回 `q`/`k`/`v`。
 
-注意 Q/K 的 head 数可能不等（GQA，K/V head 少），合并/拆分需按 head 切，不能简单 concat。GQA 的转换更复杂（K/V 的 TP 切分按 group）。
+Q/K 的 head 数可能不等（GQA，K/V head 少），合并/拆分的维度处理见 §4.2 与误区 4。
 
 ### 3.6 转换枢纽：FULL_STATE_DICT 与 DCP
 
@@ -218,12 +218,12 @@ tune run convert_checkpoints \
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[state_dict分片]]（FULL/SHARDED 格式）、[[distributed checkpoint]]（DCP metadata + resharding）、[[DTensor]]（placement + redistribute）、[[Megatron-LM]]（Megatron 格式 + QKV 合并/padding）、[[state_dict与load_state_dict]]（state_dict 抽象）。
-- **下游（应用）**: [[vLLM]]/[[SGLang]]（推理引擎认 HF）、HuggingFace Hub（分发）、跨框架训练切换、继续预训练/微调、[[checkpointing策略]]（转换是策略的一环）。
+- **下游（应用）**: vLLM/SGLang（推理引擎认 HF）、HuggingFace Hub（分发）、跨框架训练切换、继续预训练/微调、[[gradient checkpointing|checkpointing策略]]（转换是策略的一环）。
 - **对比 / 易混**:
   - **checkpoint 转换 vs [[distributed checkpoint]]**：DCP 是 FSDP2 的 checkpoint 机制（per-rank+metadata+resharding，**单框架内**）；checkpoint 转换是**跨框架/格式**互转（HF↔FSDP2↔Megatron）。DCP 是转换的枢纽之一（metadata 层转），但转换还含命名映射/padding（DCP 不涉及）。
-  - **checkpoint 转换 vs [[checkpointing策略]]**：前者是格式互转（数据结构层），后者是何时存/async/incremental（策略层）。转换是策略执行后的一步（存完转 HF 分发）。
+  - **checkpoint 转换 vs [[gradient checkpointing|checkpointing策略]]**：前者是格式互转（数据结构层），后者是何时存/async/incremental（策略层）。转换是策略执行后的一步（存完转 HF 分发）。
   - **FULL 路径 vs DCP 路径**：FULL 经 `FULL_STATE_DICT` 聚合完整（简单爆内存），DCP 经 metadata resharding（省内存复杂）。大模型用 DCP，小模型或单次用 FULL。
-  - **checkpoint 转换 vs [[resharding]]**：resharding 是 DTensor/DCP 内的 placement 转换（单框架跨拓扑），checkpoint 转换是跨框架格式互转（含 resharding + 命名 + padding）。resharding 是转换的数据层子步骤。
+  - **checkpoint 转换 vs resharding**：resharding 是 DTensor/DCP 内的 placement 转换（单框架跨拓扑），checkpoint 转换是跨框架格式互转（含 resharding + 命名 + padding）。resharding 是转换的数据层子步骤。
 
 
 ## 7. 常见误区与易错点
@@ -232,7 +232,7 @@ tune run convert_checkpoints \
 > 转换含 resharding（切片/聚合）、命名映射（QKV 合并/拆）、padding（补/裁）、optimizer state（是否转）。非简单文件 copy。手写易错，用工具链。
 
 > [!warning] 误区 2：忽视 QKV 合并顺序
-> Megatron 的 `query_key_value` 是 `[Q; K; V]` concat。拆分时顺序必须 Q 在前、K 中、V 后（或按 Megatron 约定）。顺序错则权重乱（数值全错）。GQA 的 K/V head 少，需按 head group 切，不能等分。
+> Megatron 的 `query_key_value` 是 `[Q; K; V]` concat。拆分时顺序必须 Q 在前、K 中、V 后（或按 Megatron 约定）。顺序错则权重乱（数值全错）。
 
 > [!warning] 误区 3：忘记去 padding
 > Megatron TP 可能 padding（补到整除）。转 HF 需去 padding（裁回原 vocab/hidden）。忘去则 HF 模型维度错（如 vocab 32008 vs 32000），forward 报错或 logits 多 padding 行。
@@ -269,4 +269,4 @@ Norm 权重（gamma/beta）通常 replicate（不 shard，因小）。HF 与 Meg
 checkpoint 转换整理自 HuggingFace `safetensors` 文档、Megatron-LM `tools/checkpoint/loader.py` 源码、torchtune `convert_checkpoints.py` 源码、PyTorch DCP 文档。三种格式的对比与命名映射见 Megatron/HF 模型实现。QKV 合并/padding 见 [[Megatron-LM]] 的 TP 实现。
 
 ---
-相关: [[state_dict工程]] | [[state_dict分片]] | [[distributed checkpoint]] | [[DTensor]] | [[DeviceMesh]] | [[Megatron-LM]] | [[FSDP2]] | [[state_dict与load_state_dict]] | [[checkpointing策略]] | [[ZeRO (DeepSpeed)]] | [[vLLM]] | [[SGLang]] | [[训推不一致]] | [[AllGather]] | [[reduce-scatter]] | [[Fully Sharded Data Parallel]]
+相关: [[整体目录#56. state_dict 工程|state_dict工程]] | [[state_dict分片]] | [[distributed checkpoint]] | [[DTensor]] | [[DeviceMesh]] | [[Megatron-LM]] | [[FSDP2]] | [[state_dict与load_state_dict]] | [[gradient checkpointing|checkpointing策略]] | [[ZeRO (DeepSpeed)]] | vLLM | SGLang | [[训推不一致]] | [[AllGather]] | [[reduce-scatter]] | [[Fully Sharded Data Parallel]]

@@ -1,14 +1,14 @@
 # HF与Megatron checkpoint转换
 
-> **所属章节**: [[distributed checkpoint]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#64. distributed checkpoint|distributed checkpoint]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: HF↔Megatron 转换 / weight name mapping / QKV merge/split / TP/PP recombine / 框架间 ckpt 转换 / Megatron↔HF converter
 > **难度**: 高（需懂 [[Megatron distributed checkpoint]] + [[state_dict分片]] + [[ColumnParallelLinear]] + [[RowParallelLinear]] + [[checkpoint转换|ch14 通用转换器]] + HF Transformers 结构）
 
 
 ## 1. 一句话定义
 
-**HF 与 Megatron checkpoint 转换** 是把 [[Megatron-LM]] 训练格式的分布式 checkpoint（`mp_rank/tp_rank/pp_rank` 多文件 + flatten param + TP/PP 切分）与 [[Hugging Face]] Transformers 推理格式的 checkpoint（单目录 `safetensors` + `config.json` + 标准 weight name，无 TP/PP 切分）**互相转换**的流程——两个核心难点是 **(1) weight name mapping**（Megatron 用 `model.language_model.encoder.layers.{i}.self_attention.query_key_value.weight`（QKV 合并）+ `dense` + `mlp.dense_h_to_4h`（gate_up 合并）等 Megatron 命名，HF 用 `transformer.h.{i}.attn.c_attn.weight`（GPT-NeoX 风格）或 `model.layers.{i}.self_attn.q_proj/v_proj/k_proj`（Llama 风格）分开 Q/K/V，需按模型结构建 name 映射表）、**(2) TP/PP recombine**（Megatron 把 QKV 在 TP 维切（ColumnParallel），HF 存合并的 QKV；Megatron 把 FFN up 在 TP 维切，HF 存合并；Megatron 在 PP 维切层（stage），HF 存全部层——转换需把 TP 维切片拼接、PP 维 stage 串接还原完整模型）。工具用 Megatron 自带 `convert.py`、社区 `transformers` 的 `convert_xxx_to_pytorch.py`、或 [[checkpoint转换|ch14 通用转换器]] 的统一接口。是训练（Megatron）→推理/发布（HF）的必经桥梁，也是大模型生态互通的关键。
+**HF 与 Megatron checkpoint 转换** 是把 [[Megatron-LM]] 训练格式的分布式 checkpoint（`mp_rank/tp_rank/pp_rank` 多文件 + flatten param + TP/PP 切分）与 Hugging Face Transformers 推理格式的 checkpoint（单目录 `safetensors` + `config.json` + 标准 weight name，无 TP/PP 切分）**互相转换**的流程——两个核心难点是 **(1) weight name mapping**（Megatron 用 `model.language_model.encoder.layers.{i}.self_attention.query_key_value.weight`（QKV 合并）+ `dense` + `mlp.dense_h_to_4h`（gate_up 合并）等 Megatron 命名，HF 用 `transformer.h.{i}.attn.c_attn.weight`（GPT-NeoX 风格）或 `model.layers.{i}.self_attn.q_proj/v_proj/k_proj`（Llama 风格）分开 Q/K/V，需按模型结构建 name 映射表）、**(2) TP/PP recombine**（Megatron 把 QKV 在 TP 维切（ColumnParallel），HF 存合并的 QKV；Megatron 把 FFN up 在 TP 维切，HF 存合并；Megatron 在 PP 维切层（stage），HF 存全部层——转换需把 TP 维切片拼接、PP 维 stage 串接还原完整模型）。工具用 Megatron 自带 `convert.py`、社区 `transformers` 的 `convert_xxx_to_pytorch.py`、或 [[checkpoint转换|ch14 通用转换器]] 的统一接口。是训练（Megatron）→推理/发布（HF）的必经桥梁，也是大模型生态互通的关键。
 
 > [!note] 三句话定位
 > - **是什么**：Megatron 训练 ckpt（分布式多文件 + TP/PP 切分 + QKV 合并命名）↔ HF 推理 ckpt（单目录 safetensors + 无切分 + Q/K/V 分开命名）互转，核心是 weight name mapping + TP/PP recombine。
@@ -289,7 +289,7 @@ for rank in range(tp * pp):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[Megatron distributed checkpoint]]（Megatron 格式）、[[checkpoint转换|ch14 通用转换器]]（统一接口）、[[state_dict分片]]（FULL/SHARDED）、[[ColumnParallelLinear]]（TP 切列）、[[RowParallelLinear]]（TP 切行）、[[EP TP DP CP组合规则]]（TP/PP/EP 维）、[[Hugging Face]]（HF 格式）。
+- **上游（依赖）**: [[Megatron distributed checkpoint]]（Megatron 格式）、[[checkpoint转换|ch14 通用转换器]]（统一接口）、[[state_dict分片]]（FULL/SHARDED）、[[ColumnParallelLinear]]（TP 切列）、[[RowParallelLinear]]（TP 切行）、[[EP TP DP CP组合规则]]（TP/PP/EP 维）、Hugging Face（HF 格式）。
 - **下游（应用）**: Megatron 训练→HF 发布/推理、HF 开源模型→Megatron 继续训、RLHF/SFT 的模型流转、生态模型互通。
 - **对比 / 易混**:
   - **HF↔Megatron vs [[checkpoint转换|ch14 通用转换器]]**：前者是 Megatron↔HF 这条边的深度（QKV/PP 细节），后者是 HF↔FSDP2↔Megatron 三格式统一接口。前者是后者的一个分支深化。
@@ -340,4 +340,4 @@ HF 用 `safetensors`（安全，无代码执行），Megatron 用 `torch.save`�
 HF↔Megatron 转换整理自 Megatron-LM `tools/checkpoint/loader.py` 源码、HF Transformers `convert_xxx_to_pytorch.py` 脚本、社区教程。QKV/GQA 拆分细节见 HF Llama/GPT-NeoX 模型代码。与 ch14 通用转换器的关系见 [[checkpoint转换]]。
 
 ---
-相关: [[distributed checkpoint]] | [[Megatron distributed checkpoint]] | [[checkpoint转换]] | [[state_dict分片]] | [[ColumnParallelLinear]] | [[RowParallelLinear]] | [[EP TP DP CP组合规则]] | [[MoE token dispatcher]] | [[grouped GEMM]] | [[Hugging Face]] | [[Megatron Core目录与执行链路]] | [[Megatron-LM]]
+相关: [[distributed checkpoint]] | [[Megatron distributed checkpoint]] | [[checkpoint转换]] | [[state_dict分片]] | [[ColumnParallelLinear]] | [[RowParallelLinear]] | [[EP TP DP CP组合规则]] | [[MoE token dispatcher]] | [[grouped GEMM]] | Hugging Face | [[Megatron Core目录与执行链路]] | [[Megatron-LM]]

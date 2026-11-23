@@ -1,7 +1,7 @@
 # layer norm
 
-> **所属章节**: [[Transformer基础]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#4. Transformer基础|Transformer基础]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级
 
 ## 1. 一句话定义
@@ -195,4 +195,4 @@ Llama 系全用 RMSNorm，因其计算少、质量相当。后续多数开源 LL
 attention 的 softmax、FFN 的激活（GELU/SwiGLU）对输入量级敏感，LN 把它们拉到稳定范围，避免 softmax 饱和或激活死区。这是 LN 在每个子层前的原因。
 
 ---
-相关: [[Transformer基础]]、[[残差连接]]、[[FFN]]、[[多头注意力]]、[[mixed precision training]]、[[过拟合与欠拟合]]
+相关: [[整体目录#4. Transformer基础|Transformer基础]]、[[残差连接]]、[[FFN]]、[[多头注意力]]、[[mixed precision training]]、[[过拟合与欠拟合]]

@@ -1,7 +1,7 @@
 # logits generation
 
-> **所属章节**: [[LLM结构]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#6. LLM结构|LLM结构]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级
 
 ## 1. 一句话定义
@@ -39,9 +39,7 @@ Transformer 主干输出的是 $d$ 维语义向量 $h_L\in\mathbb{R}^d$，但生
 - $h_L$ 是连续语义表示，维度 $d$（如 4096）。
 - 词表有 $V$ 个候选（如 32000/128000），要选一个。
 
-需要一个把 $d$ 维"语义"映射到 $V$ 维"词表得分"的层 → **lm_head**：一个线性投影 $z=h_L W^T$，每个维度对应一个词的未归一化得分（logit）。再 softmax 归一成概率，训练用 CE、推理用 argmax/采样。
-
-lm_head 与输入 embedding 常共享权重（**tied**），因为"词→语义"和"语义→词"是对偶的，共用投影省参数且质量不降。
+需要一个把 $d$ 维"语义"映射到 $V$ 维"词表得分"的层 → **lm_head**：一个线性投影 $z=h_L W^T$，每个维度对应一个词的未归一化得分（logit）。再 softmax 归一成概率，训练用 CE、推理用 argmax/采样。lm_head 与输入 embedding 的权重共享（tied）见 §3.4。
 
 ## 3. 核心概念详解
 
@@ -81,14 +79,6 @@ lm_head 与输入 embedding 常共享权重（**tied**），因为"词→语义"
 > logits = lm_head(h)                          # h: (B, n, d) → logits: (B, n, V)
 > # tied: lm_head.weight = embedding.weight
 > ```
-
-$$
-z_t = \text{lm\_head}(h_t)=h_t W^T + b,\quad W\in\mathbb{R}^{V\times d},\ z_t\in\mathbb{R}^V
-$$
-
-- $W$ 的每一行 $W_v$ 是"词 $v$ 的目标语义方向"，$h_t$ 与之点积 = 该词的 logit。
-- 直觉：$h_t$ 越接近词 $v$ 的语义方向，logit 越大 → 越可能预测 $v$。
-- 常无 bias（Llama 系无 bias）。
 
 ### 3.2 logits → 概率 → 预测
 
@@ -210,7 +200,7 @@ print(p.sum(), p.max())
 ## 7. 常见误区与易错点
 
 > [!warning] 误区清单
-> 1. **把 logits 当概率**：logits 可任意大小，必须 softmax 才是概率。直接比 logits 与比概率在 argmax 下等价，但涉及温度/采样时必须先 softmax。
+> 1. **把 logits 当概率**：logits 未归一化，必须 softmax 才是概率（argmax 下二者等价、温度/采样下不等价，见 §1 解答）。
 > 2. **忘了 tie embedding**：untied 多 $Vd$ 参数；若想省参应显式 `lm_head.weight = emb.weight`。
 > 3. **推理每步重算全序列 logits**：只需取**最后位置**的 logits 预测下一词（前面位置的 logits 推理时无用，仅训练算 loss 用）。
 > 4. **CE 用裸 softmax 再 log**：`log(softmax(z))` 数值不稳（exp 溢出）。用 `F.log_softmax` 或 `F.cross_entropy`（内部 log-softmax）。
@@ -240,4 +230,4 @@ lm_head 前必有一个 final RMSNorm（把 $h_L$ 归一到稳定范围），否
 logits 经温度 $T$ 缩放 $z/T$ 再 softmax 控制分布锐度；top-k/top-p 在 logits 上截断后重归一化。这些都在 logits→概率 之后，详见 [[采样策略]]。
 
 ---
-相关: [[LLM结构]]、[[decoder-only architecture]]、[[tokenization]]、[[损失函数分类]]、[[采样策略]]、[[autoregressive decoding]]
+相关: [[整体目录#6. LLM结构|LLM结构]]、[[decoder-only architecture]]、[[tokenization]]、[[损失函数分类]]、[[采样策略]]、[[autoregressive decoding]]

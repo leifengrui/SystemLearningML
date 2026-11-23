@@ -1,7 +1,7 @@
 # inference worker
 
-> **所属章节**: [[训练架构]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#19. 训练架构|训练架构]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（部署侧概念，需懂推理优化基础）
 
 ## 1. 一句话定义
@@ -45,7 +45,7 @@ inference worker 服务流程:
 | **[[KV cache management]]** | 缓存历史 K/V，免重算 | 减 $O(T^2)$ 到 $O(T)$ 每步 | [[KV cache management]] |
 | **PagedAttention** | KV cache 分页，减碎片 | 提并发 | vLLM |
 | **[[continuous batching]]** | 动态拼批，新请求随时插入 | 提 GPU 利用率 | [[continuous batching]] |
-| **量化（INT8/INT4）** | 低精度推理 | 减显存/加速 | [[量化]]（待展开） |
+| **量化（INT8/INT4）** | 低精度推理 | 减显存/加速 | [[整体目录#75. 量化\|量化]]（待展开） |
 | **[[speculative decoding]]** | 小模型草稿 + 大模型校验 | 减大模型前向 | [[speculative decoding]] |
 | **prefix caching** | 共享前缀的 KV cache 复用 | 同 system prompt 的请求加速 | vLLM/SGLang |
 
@@ -104,7 +104,7 @@ $$
 - FP16：$\theta$ 显存 $P$；
 - INT8：$P/2$，精度损小；
 - INT4：$P/4$，精度损中（AWQ/GPTQ）。
-显存减 → 并发增（KV cache 空间大）→ 吞吐升，但精度降。详见 [[量化]]（待展开）。
+显存减 → 并发增（KV cache 空间大）→ 吞吐升，但精度降。详见 [[整体目录#75. 量化|量化]]（待展开）。
 
 ### 4.4 continuous batching 的吞吐
 
@@ -164,7 +164,7 @@ print("实际:vLLM server 用 continuous batching + PagedAttention 扛高并发"
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[训推分离]]（PD 侧）、[[policy deployment (PD)]]、[[weight sync mechanism]]（从 PT 接收 θ）、训练好的 LLM。
-- **下游（应用）**: LLM 服务（ChatGPT/Claude/API）、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[量化]]、多副本负载均衡。
+- **下游（应用）**: LLM 服务（ChatGPT/Claude/API）、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[整体目录#75. 量化|量化]]、多副本负载均衡。
 - **对比 / 易混**:
   - **inference worker vs [[rollout worker]]**：见 §3.3 表。部署服务 vs 训练采样。
   - **inference worker vs learner**：前者部署推理（只前向），后者训练（forward+backward）。无直接关系，但 learner 训出的 θ 给 inference worker 部署。
@@ -237,4 +237,4 @@ inference worker 的 θ 固定，但 PT 侧持续训练新版本。版本更新�
 这些是 LLM serving 的运维仪表盘。
 
 ---
-相关: [[训练架构]]、[[rollout worker]]、[[learner worker split]]、[[训推分离]]、[[policy deployment (PD)]]、[[policy training (PT)]]、[[weight sync mechanism]]、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[量化]]、[[Tensor Parallel]]、[[asynchronous training]]
+相关: [[整体目录#19. 训练架构|训练架构]]、[[rollout worker]]、[[learner worker split]]、[[训推分离]]、[[policy deployment (PD)]]、[[policy training (PT)]]、[[weight sync mechanism]]、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[整体目录#75. 量化|量化]]、[[Tensor Parallel]]、[[asynchronous training]]

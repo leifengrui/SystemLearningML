@@ -1,14 +1,14 @@
 # CUTLASS与GEMM
 
-> **所属章节**: [[CUTLASS]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#45. CUTLASS|CUTLASS]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: CUTLASS / CUTLASS GEMM / tile · threadblock · warp · instruction 层级 / CuTe
 > **难度**: 高（需懂 [[GPU执行模型]] + 模板元编程 + tensor core）
 
 
 ## 1. 一句话定义
 
-**CUTLASS**（CUDA Templates for Linear Algebra Subroutines）是 NVIDIA 开源的 **C++ 模板库**，把 GPU 上的矩阵乘（GEMM）及相关算子按 **instruction / warp / threadblock / tile 四级层次**模板化——程序员通过组合模板参数（tile 尺寸、warp 分块、data layout、epilogue、精度）声明一个 GEMM，库内部生成高效的 shared memory tiling + warp 协作 tensor core 指令 + 访存合并 + epilogue 融合代码。它是 NVIDIA 官方"手写极致 GEMM"的参考实现，cuBLAS 内部很多 kernel 源自 CUTLASS，也是 [[Megatron Core目录与执行链路]]/vLLM 等框架需要极致 GEMM 性能（grouped GEMM、特定 epilogue 融合）时的底层依赖；与 [[Triton kernel开发]] 是 2024-2026 年 LLM 框架写 GEMM 级算子的两条主流路线。
+**CUTLASS**（CUDA Templates for Linear Algebra Subroutines）是 NVIDIA 开源的 **C++ 模板库**，把 GPU 上的矩阵乘（GEMM）及相关算子按 **instruction / warp / threadblock / tile 四级层次**模板化——程序员通过组合模板参数（tile 尺寸、warp 分块、data layout、epilogue、精度）声明一个 GEMM，库内部生成高效的 shared memory tiling + warp 协作 tensor core 指令 + 访存合并 + epilogue 融合代码。
 
 > [!note] 三句话定位
 > - **是什么**：NVIDIA C++ 模板库，把 GEMM 拆成 tile/threadblock/warp/instruction 四级，模板参数化生成高效 tensor core 代码。
@@ -31,15 +31,7 @@
 > | **算术强度** | $\text{FLOP}=2MNK$，$\text{HBM}\approx MK+NK+MN$，$I\approx 2M$（$M$ 大时）→ compute-bound 典范，详见 [[Roofline模型]]。GEMM 跑不到峰值，整个 [[MFU与算术强度]] 就上不去。 |
 > | **硬件加速** | tensor core 就是为 GEMM 设计的：`mma.sync` 一条指令算 $16\times8\times16$ 的 bf16 矩阵乘加，A100 峰值 312 TFLOPS。所有 GPU "快"本质上就是 GEMM 快。 |
 > 
-> ### GEMM 的"三层加速"——正是 CUTLASS 干的事
-> 
-> 朴素 GEMM 直接在 HBM 上算会很慢。要接近峰值必须三层处理，这正是 CUTLASS 把 GEMM 模板化的原因：
-> 
-> 1. **tiling（分块）**：把 $A,B$ 切成 tile 载入 shared memory（smem），让多个 warp 共享复用 → 每 element 只从 HBM 读 1 次，把 $I$ 从 $\sim 1$ 拉到 $\sim 2M$。
-> 2. **double buffer（流水）**：开两份 smem buffer，一份在 load 下一 tile、一份在 compute 当前 tile → $T=\max(T_{\text{load}},T_{\text{compute}})$ 而非求和，性能近翻倍。
-> 3. **epilogue 融合**：把 scale/bias/activation（如 `C=relu(αAB+βC+bias)`）塞进 GEMM 写回阶段，$AB$ 不落 HBM 直接在寄存器算完 → 省 $2MN$ bytes HBM 往返。
-> 
-> 所以 [[CUTLASS与GEMM]] 这个文件名连在一起写，本质是说"CUTLASS 是把 GEMM 做到接近硬件峰值的 C++ 模板库"。读懂 GEMM，才懂 CUTLASS 在优化什么。
+> 朴素 GEMM 直接在 HBM 上算会很慢。要接近峰值必须三层处理——**tiling**（A/B 切 tile 载入 smem 复用）、**double buffer 流水**（load 与 compute overlap）、**epilogue 融合**（scale/bias/activation 塞进写回阶段，$AB$ 不落 HBM）——这正是 CUTLASS 把 GEMM 模板化的原因，机制与数学推导见 §3.2/§3.3 与 §4.1-4.4。
 > 
 > ### 代码视角
 > 
@@ -52,30 +44,17 @@
 > ```
 > 
 > ### 常见误区
-> > - **误区 1**：以为 GEMM 只是 $C=AB$。其实标准 GEMM 带 $\alpha,\beta$，是 fused multiply-add，`addmm` 才是完整形式。
-> > - **误区 2**：混淆 GEMM 与 elementwise/广播乘。GEMM 要求内维 $K$ 做规约（reduce），不是逐元素。BLAS Level 1=elementwise，Level 2=matvec，Level 3=matmat=GEMM。
-> > - **误区 3**：以为 GEMM = cuBLAS。cuBLAS 是闭源库，内部 kernel 多源自 CUTLASS 模板实例；GEMM 是数学操作本身，cuBLAS/CUTLASS/Triton 都是它的实现。
-> > - **误区 4**：把 grouped GEMM 当多次普通 GEMM。grouped 是单 kernel + problem list 调度，省 launch 开销 + 共享 tiling + L2 局部性（见 [[grouped GEMM]]）。
-> 
-> ---
-> **相关**: [[CUTLASS与GEMM]]（本文档即围绕它展开）、[[grouped GEMM]]、[[Roofline模型]]、[[MFU与算术强度]]、[[GPU执行模型]]、[[tensor core]]
+> > - 混淆 GEMM 与 elementwise/广播乘：GEMM 要求内维 $K$ 做规约（reduce），不是逐元素。BLAS Level 1=elementwise，Level 2=matvec，Level 3=matmat=GEMM。
 
 ## 2. 为什么需要它（动机与背景）
 
 ### 2.1 GEMM 是 LLM 的计算主体
 
-LLM 训练/推理的 FLOP ~70% 在 attention/FFN 的 GEMM（$QKV$ 投影、$O$ 投影、FFN 的两层 MLP）。MoE 的 [[grouped GEMM]] 更是。GEMM 性能直接决定 [[MFU与算术强度]]，是 [[Roofline模型]] compute-bound 段的核心算子。写不好 GEMM = 白费算力。
+GEMM 占 LLM 训练/推理 ~70% FLOP（明细见上文"为什么 GEMM 是 GPU 计算的心脏"表，MoE 更全是 [[grouped GEMM]]）。GEMM 性能直接决定 [[MFU与算术强度]]，是 [[Roofline模型]] compute-bound 段的核心算子。写不好 GEMM = 白费算力。
 
 ### 2.2 手写 GEMM 的复杂度
 
-一个接近峰值的 GEMM 要管：
-
-1. shared memory tiling（A/B 各 tile 进 smem，复用）。
-2. double/triple buffering（load 与 compute overlap）。
-3. warp 协作提交 tensor core（`mma.sync` $16\times8\times16$）。
-4. epilogue（scale/bias/activation 融合，避免额外 HBM 往返）。
-5. 访存合并、bank padding、warp swizzle。
-6. shape 适配（M/N/K 不同尺寸选不同 tile 配置）。
+一个接近峰值的 GEMM 要管：smem tiling、double/triple buffering、warp 协作提交 tensor core、epilogue 融合（机制见 §3.2/§3.3），外加访存合并、bank padding、warp swizzle、shape 适配（M/N/K 不同尺寸选不同 tile 配置）。
 
 手写一个通用高效 GEMM 库是几万行 C++ 的事。CUTLASS 把这些**模板化、参数化**，组合模板即得。
 
@@ -292,4 +271,4 @@ CUTLASS 的四级层次与 [[GPU内存层级]] 对应：instruction 在 register
 CUTLASS 四级层次与 CuTe 整理自 NVIDIA CUTLASS 文档与 examples，GEMM 性能模型见 [[Roofline模型]] 与 cuBLAS 技术说明，grouped GEMM 见 Megatron-LM 的 MoE 实现。
 
 ---
-相关: [[CUTLASS]] | [[GPU执行模型]] | [[GPU内存层级]] | [[Roofline模型]] | [[occupancy分析]] | [[Triton kernel开发]] | [[fused kernel融合算子]] | [[grouped GEMM]] | [[Megatron Core目录与执行链路]] | [[FP8量化方案]] | [[AWQ]] | [[GPTQ]] | [[PyBind11与CMake]]
+相关: [[整体目录#45. CUTLASS|CUTLASS]] | [[GPU执行模型]] | [[GPU内存层级]] | [[Roofline模型]] | [[occupancy分析]] | [[Triton kernel开发]] | [[fused kernel融合算子]] | [[grouped GEMM]] | [[Megatron Core目录与执行链路]] | [[FP8量化方案]] | [[AWQ]] | [[GPTQ]] | [[PyBind11与CMake]]

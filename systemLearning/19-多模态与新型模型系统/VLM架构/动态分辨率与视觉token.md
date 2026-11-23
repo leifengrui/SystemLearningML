@@ -1,19 +1,19 @@
 # 动态分辨率与视觉 token
 
-> **所属章节**: [[VLM架构]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#99. VLM 架构|VLM架构]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: 动态分辨率 / Native Resolution ViT / NaViT / 任意分辨率 / tile 切分 / 视觉 token 数控制 / 任意纵横比 / packing
 > **难度**: 中（需懂 [[ViT与vision encoder]]、[[projector]]、[[自注意力]]、[[位置编码]]、[[多模态sequence packing]]）
 
 
 ## 1. 一句话定义
 
-**动态分辨率** 是 VLM 处理任意大小图像的机制——传统 ViT 要求固定输入分辨率（如 224×224），高分辨率图（文档 / 图表 / 4K）强行 resize 会**丢小字与细节**；**NaViT（Native Resolution ViT）** 支持任意分辨率——把任意大小图按 patch 切成**变长 token 序列**、用 attention mask 隔离不同图 pack 进一个 batch；高分辨率策略主流还有 **tile 切分**（InternVL / Qwen-VL 把高分辨率图切成多个固定大小子图分别 encode 再合并 token）；视觉 token 数与分辨率严格相关 $N = (H/P)(W/P)$，高分辨率 token 爆炸需 [[projector]] 的 resampler 压缩，是 VLM 视觉侧"清晰度 vs 算力"的核心权衡。
+**动态分辨率** 是 VLM 处理任意大小图像的机制——传统 ViT 固定输入分辨率（如 224×224），高分辨率图（文档 / 图表 / 4K）强行 resize 会**丢小字与细节**；主流解法两条：**NaViT（Native Resolution ViT）** 原生支持任意分辨率（变长 patch 序列 + packing，见 §2.3 / §3.2），**tile 切分**（InternVL / Qwen-VL，见 §2.4 / §3.4）。视觉 token 数与分辨率严格相关 $N = (H/P)(W/P)$，高分辨率 token 爆炸需 [[projector]] 的 resampler 压缩，是 VLM 视觉侧"清晰度 vs 算力"的核心权衡。
 
 > [!note] 三句话定位
 > - **是什么**：支持任意大小图——NaViT 原生变长 patch 序列 + packing；tile 切分子图分别 encode。token 数 $N=(H/P)(W/P)$ 随分辨率线性变。
-> - **为什么**：文档 / OCR / 图表需高清，固定 224×224 resize 丢小字。但高分辨率 token 数千，LLM $O(N^2)$ 爆，需 resampler 压。
-> - **与 [[projector]] 关系**：动态分辨率解决"看清"，resampler 解决"看清后省 LLM 算力"。前者提清晰度，后者控 token 预算。[[多模态sequence packing]] 处理 batch 内变长视觉 token。
+> - **为什么**：文档 / OCR / 图表需高清，固定分辨率 resize 丢小字；但高分辨率 token 数千，LLM $O(N^2)$ 爆，需 resampler 压（§2.1–2.2）。
+> - **与 [[projector]] 关系**：动态分辨率解决"看清"，resampler 解决"省 LLM 算力"。[[多模态sequence packing]] 处理 batch 内变长视觉 token。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -30,8 +30,8 @@
 ### 2.2 任意分辨率的挑战
 
 支持任意分辨率不是"直接喂任意大图"那么简单：
-1. **token 数变长**：224×224 → 196 token；1024×1024 → 4096 token；4K → 数万 token。变长序列难 batching。
-2. **attention $O(N^2)$ 爆**：$N=4096$ attention 矩阵 $16.7M$ 元素，算力 / 显存爆。
+1. **token 数变长**：随分辨率线性爆——224×224 → 196 token，4K → 3 万余 token（全表见 §3.1），变长序列难 batching。
+2. **attention $O(N^2)$ 爆**：$N=4096$ 时 attention 矩阵 $16.7M$ 元素，算力 / 显存爆（§4.2）。
 3. **位置编码**：1D 固定长度 position embedding 不能直接处理任意长度。
 4. **纵横比任意**：不能强 reshape，要保原比例。
 
@@ -39,26 +39,15 @@ NaViT 与 tile 切分是两种主流解法。
 
 ### 2.3 NaViT 的解法（原生任意分辨率）
 
-NaViT（Dehghani et al. 2023 "Patch n' Pack"）核心思想：**Patch n' Pack**——任意大小图按 patch 切成变长 token 序列，**多张图 pack 进一个固定长度序列**，用 attention mask 隔离不同图。
-
-- patch 大小 $P$ 固定（如 16），但 $H, W$ 任意 → token 数 $N$ 变长。
-- 多图 pack 进一个 batch 序列（如总长 1024），不同图 token 段用 block mask 隔离 attention（图 A 的 token 不 attend 图 B 的）。
-- position embedding 用 **factorized 2D**（行 + 列分开编码）支持任意 $H, W$。
-- 训练时 random resolution / random aspect ratio 数据增强，模型学多尺度。
+NaViT（Dehghani et al. 2023 "Patch n' Pack"）核心思想：**Patch n' Pack**——patch 大小 $P$ 固定（如 16）但 $H, W$ 任意，任意大小图切成**变长 token 序列**，多张图 pack 进一个固定长度序列、用 attention mask 隔离不同图（机制见 §3.2）；position embedding 用 **factorized 2D**（行 + 列分开编码）支持任意 $H, W$（§3.3）；训练时 random resolution / random aspect ratio 数据增强，模型学多尺度（§8.1）。
 
 ### 2.4 tile 切分的解法（子图分别 encode）
 
-InternVL / Qwen-VL 等用 tile 切分：
-- 高分辨率图按固定大小（如 448×448）切成多个 tile。
-- 每 tile 独立过 vision encoder（仍是固定分辨率 ViT），出固定 token 数。
-- 多 tile 的 token 合并（+ 可选 thumbnail 全图 token）。
-- token 数 = $N_{tile} \times N_{per\_tile}$，可控。
-
-tile 切分用"多个固定分辨率子图"近似高分辨率，复用固定 ViT，但 token 数仍多，需 resampler 压。
+InternVL / Qwen-VL 等用 tile 切分：高分辨率图按固定大小（如 448×448）切成多个 tile，每 tile 独立过固定分辨率 ViT 出固定 token 数，多 tile token 合并（+ 可选 thumbnail 全图 token）。token 数 $= N_{tile} \times N_{per\_tile}$，可控（公式与算例见 §3.4 / §4.3）。用"多个固定分辨率子图"近似高分辨率，复用固定 ViT，但 token 数仍多，需 resampler 压。
 
 ### 2.5 token 爆炸 → resampler
 
-无论 NaViT 还是 tile，高分辨率 → token 数百上千 → LLM $O(L^2)$ 爆。需 [[projector]] 的 resampler（Q-Former / Perceiver）压成固定少 token。是 [[projector]] 在高分辨率场景的关键作用。
+无论 NaViT 还是 tile，高分辨率 → token 数百上千 → LLM $O(L^2)$ 爆，需 [[projector]] 的 resampler（Q-Former / Perceiver）压成固定少 token（压缩方法见 §3.6，算力节省量化见 §4.5）。
 
 
 ## 3. 核心概念详解
@@ -95,7 +84,7 @@ attention mask:
 - attention mask 是 block-diagonal（每图一块，块外 mask 掉）。
 
 > [!note] 与 [[多模态sequence packing]] 关系
-> NaViT 的 packing 就是多模态 sequence packing 的视觉版——变长视觉 token pack 进 batch，用 attention mask 隔离。[[多模态sequence packing]] 处理"视觉 + 文本"变长序列的 packing 与 mask。NaViT 是视觉侧 packing，[[多模态sequence packing]] 是视觉 + 文本联合 packing。
+> NaViT 的 packing 是多模态 sequence packing 的视觉版——变长视觉 token pack 进 batch、block mask 隔离；后者处理"视觉 + 文本"联合 packing。
 
 ### 3.3 factorized 2D position embedding
 
@@ -115,9 +104,7 @@ $$N_{tile} = \lceil H/T \rceil \cdot \lceil W/T \rceil$$
 
 $$N_{total} = N_{tile} \cdot N_{per\_tile} + N_{thumb}$$
 
-$N_{thumb}$ 是可选的全图缩略图 token（保全局上下文）。
-
-例：1024×1024 图，$T=448$, $P=14$ → $N_{tile} = 3 \times 3 = 9$，$N_{per\_tile} = 32^2 = 1024$，$N_{total} = 9 \times 1024 + 1024 \approx 10K$ token。需 resampler 压到几百。
+$N_{thumb}$ 是可选的全图缩略图 token（保全局上下文）。算例（1024×1024 图，$T=448$, $P=14$ → 9 tile、$\approx 10K$ token，需 resampler 压到几百）见 §4.3。
 
 ### 3.5 tile vs NaViT 对比
 
@@ -132,7 +119,7 @@ $N_{thumb}$ 是可选的全图缩略图 token（保全局上下文）。
 | **代表** | NaViT / SigLIP2 / Qwen2-VL | InternVL / Qwen-VL / LLaVA-NeXt |
 
 > [!tip] 实践
-> InternVL / Qwen-VL 用 tile 切分（实现简单，复用固定 ViT）。Qwen2-VL 转 NaViT 风格（原生任意分辨率 + packing）。两者效果都强，tile 是工程妥协，NaViT 是原生方案。
+> tile 是工程妥协（实现简单，复用固定 ViT），NaViT 是原生方案；Qwen2-VL 已从 tile 转向 NaViT 风格（§8.3），两者效果都强。
 
 ### 3.6 视觉 token 压缩
 
@@ -339,7 +326,7 @@ print(out.shape)  # torch.Size([2, 256, 4096])  -- 压到 256 喂 LLM
   - **NaViT vs tile 切分**：见 §3.5 对比表。NaViT 原生变长 + packing，tile 复用固定 ViT 切子图。
   - **动态分辨率 vs [[projector]] resampler**：前者解决"看清"（保高清细节），后者解决"省 LLM 算力"（压 token）。两者配合：动态分辨率提清晰度，resampler 压 token 预算。
   - **动态分辨率 vs [[多模态sequence packing]]**：前者是图像侧任意分辨率机制，后者是 batch 内变长序列 packing 机制。NaViT 的 packing 是 sequence packing 的视觉实例。
-  - **tile 切分 vs resize**：tile 切分子图分别 encode（保细节），resize 是缩放整图（丢细节）。tile 是"以多换清晰"。
+  - **tile 切分 vs resize**：tile 子图分别 encode（保细节），resize 整图缩放（丢细节），详见误区 2。
   - **动态分辨率 vs [[新模型接入]]**：推理引擎要支持变长视觉 token + block mask + resampler 的 cross-attn。是接入高分辨率 VLM 的工程考量。
 
 
@@ -394,4 +381,4 @@ LLaVA-NeXt（OneVision）：tile 切分高分辨率 + MLP projector 不压 token
 整理自 NaViT 论文（Dehghani et al. 2023 "Patch n' Pack: NaViT, Vision Transformer for Any Aspect Ratio and Resolution"）、InternVL / Qwen-VL / Qwen2-VL 技术报告、LLaVA-NeXt 论文、SigLIP2 论文。具体 tile 数 / resampler query 数以原论文为准。
 
 ---
-相关: [[VLM架构]]、[[ViT与vision encoder]]、[[projector]]、[[多模态sequence packing]]、[[多模态MoE路由]]、[[image video audio processor]]、[[新模型接入]]
+相关: [[整体目录#99. VLM 架构|VLM架构]]、[[ViT与vision encoder]]、[[projector]]、[[多模态sequence packing]]、[[多模态MoE路由]]、[[image video audio processor]]、[[新模型接入]]

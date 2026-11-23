@@ -1,7 +1,7 @@
 # continuous batching
 
-> **所属章节**: [[推理优化]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#25. 推理优化|推理优化]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: iteration-level batching / continuous batching / 连续批处理 / 迭代级调度
 > **难度**: 中（需懂 [[KV cache management]] + 调度）
 
@@ -316,7 +316,7 @@ def static_batch(requests, batch_size):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[KV cache management]]（按请求独立分配/释放 KV，PagedAttention 是 continuous 的前提）、[[attention]]（decode 每步的算子）。
+- **上游（依赖）**: [[KV cache management]]（按请求独立分配/释放 KV，PagedAttention 是 continuous 的前提）、[[自注意力|attention]]（decode 每步的算子）。
 - **下游（应用）**: [[batching tradeoff]]（batch 大小、prefill/decode 混合的权衡）、[[GPU utilization]]（continuous 提升利用率的目标）、[[sampling throughput]]（RLHF 中 [[rollout worker]] 的采样吞吐直接受 continuous batching 影响）、[[policy deployment (PD)]]（PD 侧服务依赖 continuous batching 提并发）。
 - **对比 / 易混**:
   - **continuous batching vs [[dynamic batching]]**：粒度不同！continuous 是 **token/iteration 级**（每步换人），dynamic 是 **request 级**（攒请求凑批，但仍整批一起跑完）。两者常被混淆，详见 [[dynamic batching]]。
@@ -366,4 +366,4 @@ ORCA（Yu et al., 2022, "Orca: A Distributed Serving System for Transformer-Base
 continuous batching + chunked prefill 的目标是同时优化两者，详见 [[batching tradeoff]]。
 
 ---
-相关: [[推理优化]] | [[KV cache management]] | [[dynamic batching]] | [[batching tradeoff]] | [[GPU utilization]]
+相关: [[整体目录#25. 推理优化|推理优化]] | [[KV cache management]] | [[dynamic batching]] | [[batching tradeoff]] | [[GPU utilization]]

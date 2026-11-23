@@ -1,7 +1,7 @@
 # cache eviction与swap offload
 
-> **所属章节**: [[block manager]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#67. block manager|block manager]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: cache eviction与swap offload / KV 驱逐与换出 / LRU KV / LRU-2 / CPU swap / KV offload / KV 溢出
 > **难度**: 中（需懂 [[KV block manager]] + [[vLLM scheduler]] + OS swap + [[GPU内存层级]]）
 
@@ -253,4 +253,4 @@ vLLM 的 recompute 优化：只重算 prefill（不重算 decode 的已生成 to
 cache eviction 与 swap offload 整理自 vLLM `vllm/core/scheduler.py`（preempt 逻辑）与 `vllm/core/block_manager.py`（swap 操作）源码、vLLM 论文（SOSP 2023）。LRU/LRU-2 见 OS/缓存教材。与 block manager 的分工见 [[KV block manager]]。
 
 ---
-相关: [[block manager]] | [[KV block manager]] | [[vLLM scheduler]] | [[请求生命周期]] | [[KV cache]] | [[KV cache management]] | [[GPU内存层级]] | [[chunked prefill]] | [[Radix Tree prefix cache]] | [[gradient checkpointing]]
+相关: [[KV block manager|block manager]] | [[KV block manager]] | [[vLLM scheduler]] | [[请求生命周期]] | [[KV cache]] | [[KV cache management]] | [[GPU内存层级]] | [[chunked prefill]] | [[Radix Tree prefix cache]] | [[gradient checkpointing]]

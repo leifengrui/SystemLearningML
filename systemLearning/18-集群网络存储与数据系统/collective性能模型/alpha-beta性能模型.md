@@ -1,14 +1,14 @@
 # alpha-beta 性能模型
 
-> **所属章节**: [[collective性能模型]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#92. collective 性能模型|collective性能模型]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: α-β model / linear latency model / Hockney model / 集合通信线性模型 / point-to-point latency model
 > **难度**: 中（需懂 [[all-reduce]] / [[NCCL核心机制]] / [[NVLink与NVSwitch]] / [[InfiniBand]] / [[PCIe]] / [[集群拓扑感知placement]]）
 
 
 ## 1. 一句话定义
 
-**alpha-beta 性能模型**（$\alpha$-$\beta$ model，又称 Hockney 模型）是并行/集合通信最朴素的**线性延迟-带宽模型**——把一次消息大小为 $M$ 字节的点对点通信耗时建模为**固定启动延迟 $\alpha$（与 $M$ 无关，含协议栈/握手/kernel launch 开销）加上带宽项 $\beta\cdot M$（$\beta$ 是每字节传输时间 = 带宽倒数）**，即 $T = \alpha + \beta\cdot M$。它被推广到估计 [[all-reduce]]/[[all-gather]]/[[reduce-scatter]] 等集合通信耗时：**ring all-reduce 每卡通信量 $\frac{2(N-1)}{N}M \to 2M$（与 $N$ 无关）但延迟随 $N$ 线性增长 $2(N-1)$ 步，tree all-reduce 延迟仅 $O(\log N)$ 步但带宽利用率差**——故 **NCCL 大消息选 ring（带宽优）、小消息选 tree（延迟优）**。它是 [[NCCL核心机制]] ring all-reduce 通信量推导、[[NVLink与NVSwitch]]/[[InfiniBand]] 带宽量级直觉、[[集群拓扑感知placement]] 跨链路代价估算的统一数学语言。**模型局限**：忽略网络拥塞、不区分链路带宽异构（ring 上某段慢整环拖慢）、忽略 reduce 计算时间、假设链路独占——是"零阶估算"而非精确预测，但足以做架构选型（TP 必须机内 NVLink、DP 可跨机 IB 的量化依据）。
+**alpha-beta 性能模型**（$\alpha$-$\beta$ model，又称 Hockney 模型）是并行/集合通信最朴素的**线性延迟-带宽模型**——把一次消息大小为 $M$ 字节的点对点通信耗时建模为**固定启动延迟 $\alpha$（与 $M$ 无关，含协议栈/握手/kernel launch 开销）加上带宽项 $\beta\cdot M$（$\beta$ 是每字节传输时间 = 带宽倒数）**，即 $T = \alpha + \beta\cdot M$。它被推广到估计 [[all-reduce]]/[[AllGather|all-gather]]/[[reduce-scatter]] 等集合通信耗时：**ring all-reduce 每卡通信量 $\frac{2(N-1)}{N}M \to 2M$（与 $N$ 无关）但延迟随 $N$ 线性增长，tree all-reduce 延迟仅 $O(\log N)$ 步但带宽利用率差**——故 **NCCL 大消息选 ring（带宽优）、小消息选 tree（延迟优）**。它是 [[NCCL核心机制]] ring all-reduce 通信量推导、[[NVLink与NVSwitch]]/[[InfiniBand]] 带宽量级直觉、[[集群拓扑感知placement]] 跨链路代价估算的统一数学语言。**模型局限**（忽略拥塞/链路异构/reduce 计算/链路独占假设，详见 §8.4）：是"零阶估算"而非精确预测，但足以做架构选型（TP 必须机内 NVLink、DP 可跨机 IB 的量化依据）。
 
 > [!note] 三句话定位
 > - **是什么**：$T = \alpha + \beta M$ 的线性模型，$\alpha$=启动延迟（固定）、$\beta$=带宽倒数（每字节时间）、$M$=消息大小。推广到集合通信估耗时。
@@ -166,31 +166,25 @@ $$
 T_{\text{p2p}} = \alpha + \frac{M}{B} = \alpha + \beta M, \quad \beta = \frac{1}{B}
 $$
 
-### 4.2 ring all-reduce 通信量与时间（再推导）
+### 4.2 ring all-reduce 通信量与时间（结论）
 
-$N$ rank，张量 $M$，分 $N$ 段每段 $M/N$。reduce-scatter 阶段 $N-1$ 步，每步每 rank 发 $M/N$ 给下游、收 $M/N$ 累加；all-gather 阶段 $N-1$ 步，每步每 rank 发 $M/N$ 转发。总：
-
-$$
-C_{\text{per-rank}} = 2(N-1)\cdot\frac{M}{N} = \frac{2(N-1)}{N}M
-$$
-
-时间（每步串行，每步 $\alpha + \frac{M/N}{B}$）：
+$N$ rank，张量 $M$，分 $N$ 段每段 $M/N$；reduce-scatter 与 all-gather 各 $N-1$ 步、每步每 rank 收发 $M/N$（推导过程见 §3.3）：
 
 $$
-T_{\text{ring}} = 2(N-1)\left(\alpha + \frac{M}{NB}\right) = 2(N-1)\alpha + \frac{2(N-1)}{N}\cdot\frac{M}{B}
+C_{\text{per-rank}} = \frac{2(N-1)}{N}M, \qquad T_{\text{ring}} = 2(N-1)\alpha + \frac{2(N-1)}{N}\cdot\frac{M}{B}
 $$
 
-$N\to\infty$：$C\to 2M$（带宽项 $\to 2M/B$，与 $N$ 无关），$T_{\text{latency}}=2(N-1)\alpha\to\infty$（延迟随 $N$ 线性增）。**故 ring 带宽可扩展、延迟不可扩展**。
+$N\to\infty$：$C\to 2M$（带宽项 $\to 2M/B$，与 $N$ 无关），延迟项 $2(N-1)\alpha$ 线性增。**故 ring 带宽可扩展、延迟不可扩展**。
 
 ### 4.3 tree all-reduce 时间
 
-双二叉树，$2\log_2 N$ 步，每步通信量 $M/N_{\text{eff}}$（root 步最大 $\approx M$）。简化（带宽项按 root 打满算）：
+（解释见 §3.4。）双二叉树 $2\log_2 N$ 步，带宽项按 root 打满算：
 
 $$
 T_{\text{tree}} = 2\lceil\log_2 N\rceil\cdot\alpha + \frac{2M}{B_{\text{root}}}
 $$
 
-延迟 $O(\log N)$，带宽利用率取决于 root（root 带宽被打满，非根链路闲置，故 $B_{\text{root}}$ 单卡带宽上限）。
+延迟 $O(\log N)$，带宽利用率取决于 root（root 带宽被打满、非根链路闲置）。
 
 ### 4.4 all-gather / reduce-scatter 时间
 
@@ -355,4 +349,4 @@ DP 跨机 all-reduce 时间 $T_{\text{DP}}\approx \alpha+2M/B_{\text{IB}}$。若
 整理自 Hockney 1994 原始论文、NCCL 官方文档（算法选择/`NCCL_ALGO`/`NCCL_TREE_THRESHOLD`）、[[NCCL核心机制]]/[[NCCL通信拓扑]]/[[all-reduce]] 笔记、各代 NVLink/IB 带宽量级对照 [[NVLink与NVSwitch]]/[[InfiniBand]]。`NCCL_TREE_THRESHOLD`/`NCCL_SINGLE_RING_THRESHOLD` 具体默认值待核实 NCCL 版本。
 
 ---
-相关: [[collective性能模型]] | [[all-reduce]] | [[NCCL核心机制]] | [[NCCL通信拓扑]] | [[NVLink与NVSwitch]] | [[InfiniBand]] | [[RoCE]] | [[PCIe]] | [[RDMA与GPUDirect]] | [[集群拓扑感知placement]] | [[Megatron-LM]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[overlap strategy]] | [[18-集群网络存储与数据系统]]
+相关: [[整体目录#92. collective 性能模型|collective性能模型]] | [[all-reduce]] | [[NCCL核心机制]] | [[NCCL通信拓扑]] | [[NVLink与NVSwitch]] | [[InfiniBand]] | [[RoCE]] | [[PCIe]] | [[RDMA与GPUDirect]] | [[集群拓扑感知placement]] | [[Megatron-LM]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[overlap strategy]] | [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

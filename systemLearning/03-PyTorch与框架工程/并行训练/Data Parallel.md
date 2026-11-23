@@ -1,12 +1,12 @@
 # Data Parallel
 
-> **所属章节**: [[并行训练]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#11. 并行训练|并行训练]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 基础（已被 DDP 取代，作为对比理解）
 
 ## 1. 一句话定义
 
-**`nn.DataParallel`（DP）** 是 PyTorch 早期的**单进程多线程数据并行**方案：在一个进程里开多个线程，把模型**复制**到各 GPU，把一个 batch **按维度 0 切分**到各卡上前向、反向时把各卡梯度**归约回主卡（cuda:0）** 再更新。它因**主卡瓶颈、GIL 与线程开销、不支持跨机、被 DDP 全面取代**而基本退出主流，仅在调试或极小规模偶有使用。
+**`nn.DataParallel`（DP）** 是 PyTorch 早期的**单进程多线程数据并行**方案：在一个进程里开多个线程，把模型**复制**到各 GPU，把一个 batch **按维度 0 切分**到各卡上前向、反向时把各卡梯度**归约回主卡（cuda:0）** 再更新。它因**主卡瓶颈、GIL 与线程开销、不支持跨机、被 DDP 全面取代**而基本退出主流（用法定位见下方 callout）。
 
 > [!note] DP 已弃用
 > PyTorch 官方文档明确推荐用 [[Distributed Data Parallel]]（DDP）替代 DP。DP 仅作为"最简单的多卡一行代码"保留：`model = nn.DataParallel(model)`。但生产/LLM 训练绝不要用 DP。学 DP 的价值是**对比理解 DDP 为什么更好**。
@@ -23,7 +23,7 @@
 - **不支持跨机**：单进程不能跨节点。
 - **与 BN 不兼容**：DP 下各卡只看到自己 batch 的 BN 统计，不是 sync BN，行为与单卡不同。
 
-于是有了 [[DDP]]：多进程、all-reduce 梯度（无主卡瓶颈）、支持跨机、与 sync BN 兼容。DP 退居"原型调试"角色。
+于是有了 [[Distributed Data Parallel|DDP]]：多进程、all-reduce 梯度（无主卡瓶颈）、支持跨机、与 sync BN 兼容。DP 退居"原型调试"角色。
 
 > [!note] 解答：GLI 是什么？（应为 GIL，Python 全局解释器锁）
 >
@@ -281,4 +281,4 @@ torch.save(real_model.state_dict(), "dp.pt")
 DP/DDP 把 effective batch 从单卡的 micro_batch 放大到 `micro_batch × world_size`（再 × accum）。这是大 batch 训练的基础，也带来 [[学习率调度]] 的 linear scaling rule。
 
 ---
-相关: [[并行训练]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[batch与mini-batch]]、[[nn.Module]]、[[3D parallelism]]
+相关: [[整体目录#11. 并行训练|并行训练]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[batch与mini-batch]]、[[nn.Module]]、[[3D parallelism]]

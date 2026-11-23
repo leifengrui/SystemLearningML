@@ -1,14 +1,14 @@
 # Arrow
 
-> **所属章节**: [[数据格式]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#95. 数据格式|数据格式]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: Apache Arrow / Arrow / 内存列存 / 列式内存格式 / Arrow Flight / 零拷贝 IPC
 > **难度**: 中（需懂 [[Parquet]] + 列存 + 进程间通信 + 向量化计算）
 
 
 ## 1. 一句话定义
 
-**Apache Arrow** 是一个**内存列式数据格式标准**——规定了一组**语言无关的列存内存布局规范**（同列数据在内存里连续排列、带类型与元数据），使得数据在**不同进程、不同语言（Python/R/Java/C++/Rust）之间共享内存时无需序列化/反序列化即可零拷贝传递**，并原生支持**向量化计算**（同列连续 → SIMD/批量算子高效）。三大支柱：**列存**（同列连续内存、类型一致、向量化友好）、**零拷贝 IPC**（进程间共享同一段内存，跨语言无需 serde）、**Arrow Flight**（基于 gRPC/Arrow IPC 的高速数据传输 RPC，流式批量传输）。AI 数据管道用 Arrow 的理由：**列存让向量化预处理（ tokenize、过滤、统计）高效**；**跨语言零拷贝**让 Python↔C++↔Rust 组件（如 tokenizer、ray task）无缝传数据；**与 [[Parquet]] 同列存理念**——Parquet 是磁盘列存、Arrow 是内存列存，常"Parquet 读盘 → Arrow 内存 → 计算 → Parquet 写盘"全列式无转换。对比 Pandas：Pandas 默认行存 + 跨进程要 pickle/serialize 开销大；Arrow 是现代数据栈（Pandas 2.0 Arrow backend、Ray Data、Polars、DuckDB）的内存底座。
+**Apache Arrow** 是一个**内存列式数据格式标准**——规定了一组**语言无关的列存内存布局规范**（同列数据在内存里连续排列、带类型与元数据），使得数据在**不同进程、不同语言（Python/R/Java/C++/Rust）之间共享内存时无需序列化/反序列化即可零拷贝传递**，并原生支持**向量化计算**（同列连续 → SIMD/批量算子高效）。三大支柱：**列存**（同列连续内存、类型一致、向量化友好）、**零拷贝 IPC**（进程间共享同一段内存，跨语言无需 serde）、**Arrow Flight**（基于 gRPC/Arrow IPC 的高速数据传输 RPC，流式批量传输）。AI 数据管道用它的理由（动机详见 §2）：**列存向量化预处理高效、跨语言零拷贝传数据、与 [[Parquet]]（磁盘列存）配套**——"Parquet 读盘 → Arrow 内存 → 计算 → Parquet 写盘"全列式无转换。它是现代数据栈（Pandas 2.0 Arrow backend、Ray Data、Polars、DuckDB）的内存底座（与 Pandas 的对比见 §6）。
 
 > [!note] 三句话定位
 > - **是什么**：语言无关的内存列存格式标准，跨进程/语言零拷贝共享 + 向量化计算 + Arrow Flight 高速传输。
@@ -206,4 +206,4 @@ Arrow 原生支持 list/struct/union/dense&sparse list 等嵌套（与 Parquet �
 Apache Arrow 格式规范、IPC/Flight 协议、`pyarrow` API 来自 Arrow 官方文档与 python 库。列存向量化性能对比参考 Polars/DuckDB benchmark（具体倍数标"待核实"，强依赖算子/数据）。Ray Data / Pandas 2.0 用 Arrow 来自各自文档。
 
 ---
-相关: [[数据格式]] | [[Parquet]] | [[WebDataset]] | [[Ray Data]] | [[Spark执行模型]] | [[本地NVMe与对象存储]]
+相关: [[整体目录#95. 数据格式|数据格式]] | [[Parquet]] | [[WebDataset]] | [[Ray Data]] | [[Spark执行模型]] | [[本地NVMe与对象存储]]

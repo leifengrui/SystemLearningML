@@ -1,7 +1,7 @@
 # offloading (CPU-NVMe)
 
-> **所属章节**: [[优化技术]]
-> **所属模块**: [[11-显存与内存系统]]
+> **所属章节**: [[整体目录#35. 优化技术|优化技术]]
+> **所属模块**: [[整体目录#十一、显存与内存系统|11-显存与内存系统]]
 > **别名**: offloading / 卸载 / CPU offload / NVMe offload / ZeRO-Offload / ZeRO-Infinity
 > **难度**: 中（需懂 [[ZeRO (DeepSpeed)]] + 显存层次 + PCIe/NVMe 带宽）
 
@@ -324,4 +324,4 @@ overlap 效率低时 stall 严重，throughput 大降。需 nsys 测传输/计�
 GPU 显存增大（H100 80GB，B200 192GB）+ NVLink C2C（CPU-GPU 互连提带宽）让 offloading 代价降低。但大模型增长更快，offloading 仍是显存不够时的手段。趋势：更大显存 + 更高带宽 + ZeRO/TP 为主，offloading 为辅（极端场景）。
 
 ---
-相关: [[优化技术]] | [[ZeRO (DeepSpeed)]] | [[optimizer state memory]] | [[gradient memory]] | [[activation memory]] | [[gradient checkpointing]] | [[CPU-GPU pipeline stall]] | [[memory bottleneck]] | [[overlap strategy]] | [[Fully Sharded Data Parallel]] | [[混合精度]] | [[GPU memory snapshot]] | [[nsys]]
+相关: [[整体目录#35. 优化技术|优化技术]] | [[ZeRO (DeepSpeed)]] | [[optimizer state memory]] | [[gradient memory]] | [[activation memory]] | [[gradient checkpointing]] | [[CPU-GPU pipeline stall]] | [[memory bottleneck]] | [[overlap strategy]] | [[Fully Sharded Data Parallel]] | [[mixed precision training|混合精度]] | [[GPU memory snapshot]] | [[nsys (Nsight Systems)|nsys]]

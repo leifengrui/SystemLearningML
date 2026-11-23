@@ -1,7 +1,7 @@
 # autoregressive decoding
 
-> **所属章节**: [[推理关键机制]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#7. 推理关键机制|推理关键机制]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级
 
 ## 1. 一句话定义
@@ -184,4 +184,4 @@ decode 阶段不同请求生成步数不同，静态 batch 会因短请求提前
 自回归生成时 $n_0 + n_{\text{gen}}$ 不能超模型支持的最大长度（受 [[位置编码]] 外推与显存限制）。超长需 RoPE 外推工程或 cache 压缩。
 
 ---
-相关: [[推理关键机制]]、[[KV cache]]、[[采样策略]]、[[causal mask]]、[[logits generation]]、[[decoder-only architecture]]
+相关: [[整体目录#7. 推理关键机制|推理关键机制]]、[[KV cache]]、[[采样策略]]、[[causal mask]]、[[logits generation]]、[[decoder-only architecture]]

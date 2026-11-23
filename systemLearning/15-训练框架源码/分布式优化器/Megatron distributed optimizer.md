@@ -1,7 +1,7 @@
 # Megatron distributed optimizer
 
-> **所属章节**: [[分布式优化器]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#61. 分布式优化器|分布式优化器]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: Megatron distributed optimizer / D-optimizer / 分布式优化器 / Megatron ZeRO / flat grad buffer / gradient accumulation bucket / 分布式优化器状态分片
 > **难度**: 高（需懂 [[ZeRO (DeepSpeed)]] + [[Fully Sharded Data Parallel|FSDP]] + [[all-reduce]]/[[reduce-scatter]] + [[optimizer state memory]]）
 
@@ -144,7 +144,7 @@ D-optimizer 沿 **DP group** 切。TP/PP 切 param 本身（不是 optimizer sta
 
 ### 3.9 grad accumulation（微批）
 
-micro-batching 的 grad 累积：多 micro-batch 的 grad 累加到 flat grad buffer（不 step）。攒够 $M$ 个 micro-batch（一个 data-parallel batch）才 step。是 [[micro-batching]] 与 D-optimizer 的配合。grad buffer 支持累加（`+=`）。
+micro-batching 的 grad 累积：多 micro-batch 的 grad 累加到 flat grad buffer（不 step）。攒够 $M$ 个 micro-batch（一个 data-parallel batch）才 step。是 [[batch与mini-batch|micro-batching]] 与 D-optimizer 的配合。grad buffer 支持累加（`+=`）。
 
 ### 3.10 实现的 distrib_optimizer.py
 
@@ -219,7 +219,7 @@ reduce_scatter(grad_flat, dp_group, async_op=True)  # 与下一层 backward over
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[ZeRO (DeepSpeed)]]（理念来源）、[[Fully Sharded Data Parallel|FSDP]]（对比）、[[Distributed Data Parallel|DDP]]（基础）、[[all-reduce]]/[[reduce-scatter]]/[[AllGather]]（通信原语）、[[optimizer state memory]]、[[Megatron Core目录与执行链路]]、[[混合精度训练]]（master weight）。
+- **上游（依赖）**: [[ZeRO (DeepSpeed)]]（理念来源）、[[Fully Sharded Data Parallel|FSDP]]（对比）、[[Distributed Data Parallel|DDP]]（基础）、[[all-reduce]]/[[reduce-scatter]]/[[AllGather]]（通信原语）、[[optimizer state memory]]、[[Megatron Core目录与执行链路]]、[[mixed precision training|混合精度训练]]（master weight）。
 - **下游（应用）**: [[gradient bucket与通信重叠]]（overlap 实现）、[[Megatron-LM]] 的优化器、[[3D parallelism]]（与 TP/PP 组合）、[[Megatron distributed checkpoint]]（存分片 opt state）、[[训练显存估计]]。
 - **对比 / 易混**:
   - **D-optimizer vs [[ZeRO (DeepSpeed)]]**：理念同（ZeRO-1/2），DeepSpeed 是独立框架（`DeepSpeedEngine`），D-optimizer 是 Megatron 手写 flat 化。等价。
@@ -271,4 +271,4 @@ Megatron 的 D-optimizer（手写 flat）与 [[FSDP2]]（DTensor 声明式）理
 Megatron distributed optimizer 整理自 Megatron-LM 论文 v4（"ZeRO"）、`megatron/core/optimizer/distrib_optimizer.py` + `grad_buffer.py` 源码。与 ZeRO/FSDP 的对比见各自笔记与 [[DeepSpeed ZeRO vs FSDP vs Megatron]]。
 
 ---
-相关: [[分布式优化器]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[FSDP2]] | [[Distributed Data Parallel]] | [[gradient bucket与通信重叠]] | [[reduce-scatter]] | [[all-reduce]] | [[AllGather]] | [[optimizer state memory]] | [[混合精度训练]] | [[Megatron Core目录与执行链路]] | [[3D parallelism]] | [[Megatron distributed checkpoint]] | [[训练显存估计]] | [[offloading (CPU-NVMe)]] | [[DeepSpeed ZeRO vs FSDP vs Megatron]] | [[micro-batching]]
+相关: [[整体目录#61. 分布式优化器|分布式优化器]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[FSDP2]] | [[Distributed Data Parallel]] | [[gradient bucket与通信重叠]] | [[reduce-scatter]] | [[all-reduce]] | [[AllGather]] | [[optimizer state memory]] | [[mixed precision training|混合精度训练]] | [[Megatron Core目录与执行链路]] | [[3D parallelism]] | [[Megatron distributed checkpoint]] | [[训练显存估计]] | [[offloading (CPU-NVMe)]] | [[DeepSpeed ZeRO vs FSDP vs Megatron]] | [[batch与mini-batch|micro-batching]]

@@ -1,7 +1,7 @@
 # task queue backlog
 
-> **所属章节**: [[工程问题]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#30. 工程问题|工程问题]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: task queue backlog / 任务队列堆积 / backlog / 队列积压
 > **难度**: 中（需懂 [[scheduling策略]] + 队列论）
 
@@ -37,7 +37,7 @@ backlog 增长的三大根因：
 ### 2.3 后果
 
 - **延迟上升**：task 从提交到执行的等待时间 = backlog / $\mu$。backlog 1000、$\mu$ 8/s → 等 125s。
-- **内存增长**：队列里的 task（含参数）占调度器/[[object store]] 内存。大参数（GB 级）堆积可 OOM。
+- **内存增长**：队列里的 task（含参数）占调度器/object store 内存。大参数（GB 级）堆积可 OOM。
 - **超时雪崩**：backlog 长 → 等待超时 → 重试 → 更多 task → backlog 更长。雪崩。
 
 ### 2.4 RLHF 场景
@@ -198,7 +198,7 @@ print(f'  最终 backlog={backlog}, 已调度={q.scheduled}, 背压丢弃={q.dro
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[scheduling策略]]（调度器吞吐决定消化速率）、[[resource request]]（资源不足导致排队）、[[actor model]]（actor mailbox 也是队列）。
-- **下游（应用）**: [[resource starvation]]（starvation 导致 backlog）、[[actor deadlock]]（deadlock 导致 actor mailbox 堆积）、RLHF 采样批量提交设计、[[object store]] 容量管理。
+- **下游（应用）**: [[resource starvation]]（starvation 导致 backlog）、[[actor deadlock]]（deadlock 导致 actor mailbox 堆积）、RLHF 采样批量提交设计、object store 容量管理。
 - **对比 / 易混**:
   - **backlog vs [[resource starvation]]**：backlog 是**症状**（队列堆积），starvation 是**根因**（某 task 永远轮不到）。starvation 必导致 backlog，但 backlog 不一定是 starvation（可能是吞吐不足）。
   - **backlog vs [[actor deadlock]]**：deadlock 导致 actor 不消费 → mailbox backlog。deadlock 是根因，backlog 是症状。
@@ -223,7 +223,7 @@ print(f'  最终 backlog={backlog}, 已调度={q.scheduled}, 背压丢弃={q.dro
 > backlog 长度需结合消化速率看。backlog 1000 + $\mu$ 1000/s → 等 1s（可接受）；backlog 100 + $\mu$ 1/s → 等 100s（不可接受）。Little's Law：$W = L/\mu$。
 
 > [!warning] 误区 6：忽略 object store 容量
-> backlog 的 task 参数/结果存 [[object store]]，大对象堆积可 OOM object store（即使 CPU/GPU 不紧）。需监控 object store 用量。
+> backlog 的 task 参数/结果存 object store，大对象堆积可 OOM object store（即使 CPU/GPU 不紧）。需监控 object store 用量。
 
 
 ## 8. 延伸细节
@@ -263,4 +263,4 @@ Ray Dashboard 实时显示：pending task 数、调度延迟、object store 用�
 推理服务有 SLO（如 P99 延迟 < 1s）。backlog 增长直接抬高 $W$，破 SLO。需容量规划（$\mu \ge \lambda \cdot \text{SLO 系数}$）+ 自动扩容（backlog 告警 → 加 worker）。
 
 ---
-相关: [[工程问题]] | [[scheduling策略]] | [[resource request]] | [[actor model]] | [[resource starvation]] | [[actor deadlock]] | [[object store]] | [[rollout worker]] | [[continuous batching]] | [[batching tradeoff]]
+相关: [[整体目录#30. 工程问题|工程问题]] | [[scheduling策略]] | [[resource request]] | [[actor model]] | [[resource starvation]] | [[actor deadlock]] | object store | [[rollout worker]] | [[continuous batching]] | [[batching tradeoff]]

@@ -1,7 +1,7 @@
 # PagedAttention
 
-> **所属章节**: [[PagedAttention]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#66. PagedAttention|PagedAttention]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: PagedAttention / 分页注意力 / block-level KV / 非连续 KV cache / 虚拟内存类比 KV / paged KV
 > **难度**: 中（需懂 [[KV cache]] + [[KV cache management]] + OS 虚拟内存 + [[GPU内存层级]]）
 
@@ -35,10 +35,6 @@ PagedAttention：KV cache 按 block（页，如 16 token）分页。每请求的
 ### 2.4 非连续 attention kernel
 
 传统 attention 假设 KV 连续（一指针 + offset 算）。PagedAttention 的 KV 非连续（多 block 散布）。需**改 attention kernel**：block-level 循环，每 block 取 K/V 算 partial attention（partial softmax），累加各 block。是 PagedAttention V1（block 循环 in CUDA）/V2（优化 block 调度）。
-
-### 2.5 显存利用率的提升
-
-传统连续：~20%（碎片浪费 80%）。PagedAttention：~90%（无碎片）。并发请求数 2-4×。是 vLLM 高吞吐的奠基。
 
 
 ## 3. 核心概念详解
@@ -161,7 +157,7 @@ $B$=block_size（16）。碎片仅 $\lceil \rceil$ 的尾部（$< B$ token，最
 > 为什么 PagedAttention 非用 online 不可（动机）：
 > - **物理上 block 不连续** → kernel 本就只能逐 block 循环，天然是流式，不可能"先全局扫一遍求 max"那样廉价地访存连续大张量；
 > - **数值上必须减 max** → 直接算 $e^{s_j}$ 会溢出（$s_j$ 可达几十，$e^{50}\approx 5\times10^{21}$），必须减去当前已知 max 做归一；
-> - **又不能两遍扫** → block 散布、两遍访存代价翻倍且 block table 要遍历两次。于是用 running max 把"求 max"和"加权求和"**合并成同一遍循环**，max 遇到更大的就回头把已累积的 $l,\text{acc}$ 一起 rescale（乘 $e^{m_\text{old}-m_\text{new}}$）修正。这就是下式递推的来历，与 [[Flash Attention]] 同源（FlashAttention 也是为了 tiling 后单遍计算而发明这套 online softmax 的）。
+> - **又不能两遍扫** → block 散布、两遍访存代价翻倍且 block table 要遍历两次。于是用 running max 把"求 max"和"加权求和"**合并成同一遍循环**，max 遇到更大的就回头把已累积的 $l,\text{acc}$ 一起 rescale（乘 $e^{m_\text{old}-m_\text{new}}$）修正。这就是下式递推的来历，与 [[FlashAttention|Flash Attention]] 同源（FlashAttention 也是为了 tiling 后单遍计算而发明这套 online softmax 的）。
 >
 > **小例子：2 个 block、每 block 2 个 score，看 running 量怎么滚**
 > 设 scores $=[2,3]$(block1) $+[1,5]$(block2)，对应 $V=[10,20,30,40]$。$m,l,\text{acc}$ 初始为 $m=-\infty,\;l=0,\;\text{acc}=0$。
@@ -190,7 +186,7 @@ $$m_{\text{new}} = \max(m_{\text{old}}, \max_{j \in \text{block}} s_j), \quad l_
 
 $$\text{acc}_{\text{new}} = e^{m_{\text{old}} - m_{\text{new}}} \text{acc}_{\text{old}} + \sum_{j \in \text{block}} e^{s_j - m_{\text{new}}} V_j$$
 
-最后 $o = \text{acc} / l$。每 block 局部算 max/sum/acc，用 running max 归一。数值稳定（不需先扫全局）。与 [[Flash Attention]] 的 online softmax 同源。
+最后 $o = \text{acc} / l$。每 block 局部算 max/sum/acc，用 running max 归一。数值稳定（不需先扫全局）。与 [[FlashAttention|Flash Attention]] 的 online softmax 同源。
 
 ### 4.4 KV cache 显存
 
@@ -217,11 +213,11 @@ block_table = torch.tensor([
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[KV cache]]（KV 概念）、[[KV cache management]]（ch08 管理策略）、[[KV block manager]]（block 分配/回收，本笔记的计算底座）、[[Flash Attention]]（online softmax 同源）、[[GPU内存层级]]（block 在 HBM）、[[autoregressive decoding]]（decode 增量 KV）。
+- **上游（依赖）**: [[KV cache]]（KV 概念）、[[KV cache management]]（ch08 管理策略）、[[KV block manager]]（block 分配/回收，本笔记的计算底座）、[[FlashAttention|Flash Attention]]（online softmax 同源）、[[GPU内存层级]]（block 在 HBM）、[[autoregressive decoding]]（decode 增量 KV）。
 - **下游（应用）**: vLLM 推理引擎（奠基技术）、[[vLLM scheduler]]（调度 block）、[[cache eviction与swap offload]]（block 换出）、[[Radix Tree prefix cache]]（block sharing）、[[continuous batching的调度实现]]（batch 与 block 协同）。
 - **对比 / 易混**:
   - **PagedAttention vs [[KV cache management]]**：前者是 vLLM 源码实现（分页 + 非连续 kernel），后者是 ch08 概念/策略（为什么管、管什么）。前者落地后者。
-  - **PagedAttention vs [[Flash Attention]]**：前者是 KV cache 分页 + 非连续 attention（管显存碎片），后者是 attention 的 tiling + online softmax（管算力/带宽）。两者都用 online softmax，但目标不同（碎片 vs 算力）。vLLM 的 PagedAttention V2 借鉴 Flash Attention 的 split-K。
+  - **PagedAttention vs [[FlashAttention|Flash Attention]]**：前者是 KV cache 分页 + 非连续 attention（管显存碎片），后者是 attention 的 tiling + online softmax（管算力/带宽）。两者都用 online softmax，但目标不同（碎片 vs 算力）。vLLM 的 PagedAttention V2 借鉴 Flash Attention 的 split-K。
   - **PagedAttention vs [[Radix Tree prefix cache]]**：前者是 block 级分页（管物理显存），后者是 SGLang 的前缀树缓存（管逻辑前缀复用）。前者是底座，后者建其上（SGLang 也有 paged KV）。
   - **PagedAttention V1 vs V2**：V1 block 循环 in CUDA，V2 优化 split-K 调度（长序列并行）。V2 默认。
 
@@ -232,7 +228,7 @@ block_table = torch.tensor([
 > 不是新算法。attention 的数学不变（$QK^T V$ softmax）。PagedAttention 改的是 **KV cache 的存储布局**（分页非连续）+ kernel 适配（block 循环）。是存储/工程优化，不是算法创新。
 
 > [!warning] 误区 2：block 越小越好
-> block 小则碎片少但 kernel 开销大（多 block 循环）。block 大则碎片多但 kernel 高效。vLLM 默认 16（经验最优）。太小会 kernel 慢。
+> block 小碎片少但 kernel 循环开销大，vLLM 默认 16 是经验平衡（详见 8.1）。
 
 > [!warning] 误区 3：PagedAttention = Flash Attention
 > 两者都用 online softmax，但目标不同：PagedAttention 管 KV cache 碎片（分页非连续），Flash Attention 管 attention 算力/带宽（tiling）。vLLM PagedAttention V2 借鉴 Flash Attention 的 split-K，但核心是分页。
@@ -266,7 +262,7 @@ SGLang 也用 paged KV cache（类似 PagedAttention），但加 RadixAttention�
 
 ### 8.4 内容来源
 
-PagedAttention 整理自 vLLM 论文（"Efficient Memory Management for LLM Serving with PagedAttention", SOSP 2023）、vLLM `vllm/attention/` 源码、社区教程。online softmax 见 [[Flash Attention]] 论文。与 ch08 [[KV cache management]] 的关系见该笔记。
+PagedAttention 整理自 vLLM 论文（"Efficient Memory Management for LLM Serving with PagedAttention", SOSP 2023）、vLLM `vllm/attention/` 源码、社区教程。online softmax 见 [[FlashAttention|Flash Attention]] 论文。与 ch08 [[KV cache management]] 的关系见该笔记。
 
 ---
-相关: [[PagedAttention]] | [[KV cache]] | [[KV cache management]] | [[KV block manager]] | [[cache eviction与swap offload]] | [[Flash Attention]] | [[autoregressive decoding]] | [[Radix Tree prefix cache]] | [[continuous batching的调度实现]] | [[vLLM scheduler]] | [[GPU内存层级]]
+相关: [[PagedAttention]] | [[KV cache]] | [[KV cache management]] | [[KV block manager]] | [[cache eviction与swap offload]] | [[FlashAttention|Flash Attention]] | [[autoregressive decoding]] | [[Radix Tree prefix cache]] | [[continuous batching的调度实现]] | [[vLLM scheduler]] | [[GPU内存层级]]

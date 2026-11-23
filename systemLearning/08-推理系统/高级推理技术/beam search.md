@@ -1,7 +1,7 @@
 # beam search
 
-> **所属章节**: [[高级推理技术]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#26. 高级推理技术|高级推理技术]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: beam search / 束搜索 / beam search decoding
 > **难度**: 中（需懂自回归 + 搜索）
 
@@ -283,4 +283,4 @@ RLHF 训练中 [[rollout worker]] 采样多用 **sampling**（temperature > 0）
 vLLM 主要面向采样加速（continuous batching + speculative），beam search 支持有限（因 LLM 时代需求下降）。HuggingFace `generate` 默认支持 beam search。TGI 对 beam 支持也有限。这反映 LLM 时代 beam 的边缘化。
 
 ---
-相关: [[高级推理技术]] | [[speculative decoding]] | [[parallel decoding]] | [[sampling throughput]]
+相关: [[整体目录#26. 高级推理技术|高级推理技术]] | [[speculative decoding]] | [[parallel decoding]] | [[sampling throughput]]

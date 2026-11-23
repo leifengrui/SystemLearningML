@@ -1,7 +1,7 @@
 # DPPO
 
-> **所属章节**: [[GRPO体系]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#79. GRPO 体系|GRPO体系]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §81
 > **别名**: Divergence Proximal Policy Optimization / Binary-KL PPO / Binary-TV PPO / 散度替代 ratio clip
 > **难度**: 高（需懂 [[GSPO]]、[[importance sampling与off-policy correction]]、[[PPO clipped objective]]、[[R3 rollout routing replay]]、trust region / 散度）
@@ -145,4 +145,4 @@ verl 仅实现 Binary-KL（`LOSS_MODE=dppo_kl`）与 Binary-TV（`LOSS_MODE=dppo
 Binary-KL/TV/Top-K 公式、自适应界 $\propto1/\mu$、长尾偏差 bound、mask 定义、Fig.8 DPPO>R3、Fig.4 recompute 崩、TIS 恶化、AlpacaEval 80.90 均来自 arXiv:2602.04879 全文已联网核实。verl/Stable-RL 实现已核实。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[GSPO]] | [[DRPO]] | [[Decoupled PPO]] | [[importance sampling与off-policy correction]] | [[PPO clipped objective]] | [[R3 rollout routing replay]] | [[TRM]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[GSPO]] | [[DRPO]] | [[Decoupled PPO]] | [[importance sampling与off-policy correction]] | [[PPO clipped objective]] | [[R3 rollout routing replay]] | [[TRM]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

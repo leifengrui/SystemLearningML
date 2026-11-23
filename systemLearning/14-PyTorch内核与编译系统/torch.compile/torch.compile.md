@@ -1,14 +1,14 @@
 # torch.compile
 
-> **所属章节**: [[torch.compile]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#51. torch.compile|torch.compile]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: torch.compile / JIT 编译入口 / compile / 编译模式 / reduce-overhead / max-autotune / 编译开销
 > **难度**: 中（需懂 [[Dispatcher]] + eager 模式 + [[kernel launch overhead]]）
 
 
 ## 1. 一句话定义
 
-**`torch.compile`** 是 PyTorch 2.0 引入的 **JIT（即时）编译入口**——`@torch.compile` 装饰函数或 `model.compile()` 后，PyTorch 在**首次调用时**把该函数的 Python 执行**追踪（trace）成静态计算图**，经 [[TorchDynamo]]（Python 字节码追踪 + guard）→ [[AOTAutograd]]（前向+反向 joint 分解）→ [[Inductor]]（codegen 成 [[Triton kernel开发]]/C++ fused kernel）三段编译流水线，生成优化的 fused kernel 跑后续调用。它提供**三种模式**：`default`（基础融合）、`reduce-overhead`（叠加 [[CUDA Graph与graph capture]] 压 launch）、`max-autotune`（叠加 autotune 选最优 tile/config）。收益是**减 [[kernel launch overhead]] + [[fused kernel融合算子]] 减 HBM 往返 + autotune 选最优 config**，代价是**首次编译开销（秒~分钟）+ 编译缓存 + 动态 shape 触发重编译**。它是 2024+ PyTorch 提速的主线 API，取代了 `torch.jit.script`/`torch.jit.trace`（遗留）。
+**`torch.compile`** 是 PyTorch 2.0 引入的 **JIT（即时）编译入口**——`@torch.compile` 装饰函数或 `model.compile()` 后，PyTorch 在**首次调用时**把该函数的 Python 执行**追踪（trace）成静态计算图**，经 [[TorchDynamo]]（Python 字节码追踪 + guard）→ [[AOTAutograd]]（前向+反向 joint 分解）→ [[Inductor]]（codegen 成 [[Triton kernel开发]]/C++ fused kernel）三段编译流水线，生成优化的 fused kernel 跑后续调用。它提供**三种模式**：`default`（基础融合）、`reduce-overhead`（叠加 [[CUDA Graph与graph capture]] 压 launch）、`max-autotune`（叠加 autotune 选最优 tile/config）。收益是**减 [[kernel launch overhead]] + [[fused kernel融合算子]] 减 HBM 往返 + autotune 选最优 config**，代价是**首次编译开销（秒~分钟）+ 编译缓存 + 动态 shape 触发重编译**。它是 2024+ PyTorch 提速的主线 API，取代了 `torch.jit.script`/`torch.jit.trace`（对比见 §2.5）。
 
 > [!note] 三句话定位
 > - **是什么**：JIT 编译入口，把 Python 函数 trace 成图，经 Dynamo→AOTAutograd→Inductor 生成 fused kernel。
@@ -181,11 +181,7 @@ for L in [10, 20, 30]:        # 不同 shape
 
 ### 5.4 编译缓存
 
-```python
-# ~/.cache/torchinductor/<hash>/  存生成的 Triton code
-# 重启后同 shape 复用 (跳 codegen)
-# 清缓存: rm -rf ~/.cache/torchinductor
-```
+见 §3.8：缓存位于 `~/.cache/torchinductor/<hash>/`，同 shape 复用，清缓存 `rm -rf ~/.cache/torchinductor`。
 
 
 ## 6. 与其他知识点的关系

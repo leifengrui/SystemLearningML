@@ -1,7 +1,7 @@
 # batch与mini-batch
 
-> **所属章节**: [[训练工程基础]]
-> **所属模块**: [[01-ML深度学习基础]]
+> **所属章节**: [[整体目录#3. 训练工程基础|训练工程基础]]
+> **所属模块**: [[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 > **难度**: 基础
 
 ## 1. 一句话定义
@@ -87,6 +87,8 @@ for i, (x,y) in enumerate(loader):
 
 > [!warning] grad accum ≠ 真大 batch
 > 数学上梯度期望一致，但：(1) [[layer norm]] 的运行统计、dropout 模式仍按 micro batch 算；(2) 与真大 batch 的噪声结构不同；(3) 多次反向更慢。是显存受限的妥协，不是完美等价。
+
+当各 micro-batch 的有效样本或 token 数不同，按全窗口分母加权。变长样本、短窗口和 DDP 的推导见 [[梯度累积与有效batch]]。
 
 ### 3.4 token batch（LLM 特有）
 
@@ -192,4 +194,4 @@ for i, (x, y) in enumerate(loader_micro):
 激活显存 $\propto$ batch × seq_len × hidden，这是 [[activation memory]] 的主项，也是 gradient checkpointing 要优化的对象。
 
 ---
-相关: [[训练工程基础]]、[[SGD]]、[[epoch与step]]、[[学习率调度]]、[[mixed precision training]]
+相关: [[整体目录#3. 训练工程基础|训练工程基础]]、[[SGD]]、[[epoch与step]]、[[学习率调度]]、[[mixed precision training]]

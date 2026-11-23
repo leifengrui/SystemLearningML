@@ -1,7 +1,7 @@
 # Decoupled PPO
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: Decoupled Proximal Policy Optimization / 解耦 PPO / 三策略 PPO / batch-size-invariant PPO / ppo-ewma
 > **难度**: 高（需懂 [[PPO clipped objective]]、[[importance sampling与off-policy correction]]、[[rollout correction与IS weight]]、[[rollout train reference logprob一致性]]、[[V1 async trainer]]）

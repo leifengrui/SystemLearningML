@@ -1,17 +1,16 @@
 # RL角色拓扑
 
-> **所属章节**: [[角色拓扑]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#80. 角色拓扑|角色拓扑]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: RLHF 角色拓扑 / PPO 多角色 / RL worker 拓扑 / actor-rollout-reference-critic-reward / RLHF 的五个模型
 > **难度**: 高（需懂 [[RLHF (PPO)]]、[[GRPO]]、[[Actor-Critic]]、[[Reward Model]]、[[value network]]、[[训推分离]]、[[weight sync mechanism]]）
 
 
 ## 1. 一句话定义
 
-**RL 角色拓扑** 是 LLM 强化学习（[[RLHF (PPO)]] / [[GRPO]]）中**多个神经网络"角色"如何分工、如何互联、如何部署**的体系——一次 RLHF 训练不是"一个模型自练自"，而是 **actor（被训练的策略网络）、rollout（采样生成 response 的引擎）、reference（冻结的 $\pi_{ref}$，算 KL 防 reward hacking）、critic（value 网络，估 baseline）、reward model（偏好数据训的 $r_\varphi$ 或 rule-based verifier）** 这 5 类角色协同：rollout 用 actor 的当前权重采出 trajectory → reward model 给 outcome/过程 reward → reference 重算 $\log\pi_{ref}$ 供 KL 约束 → critic 估 $V$ 供 advantage（GRPO 去掉 critic，用 group-mean 当 baseline）→ actor 用 advantage + PPO clip + KL 做策略更新。各角色可**同进程同卡 colocate**（verl 的 `actor_rollout_ref`）、可**同机分进程**、可**跨机独立 GPU 池 disaggregate**——拓扑选型直接决定显存/通信/吞吐/稳定性。是 [[17-RL训推一体框架]] 的"骨架"，[[colocated与disaggregated部署]] 与 [[trainer与rollout引擎组合]] 是它在"部署维度"与"引擎维度"的两个正交展开。
+**RL 角色拓扑** 是 LLM 强化学习（[[RLHF (PPO)]] / [[GRPO]]）中**多个神经网络"角色"如何分工、如何互联、如何部署**的体系——一次 RLHF 训练不是"一个模型自练自"，而是 **actor（被训练的策略网络）、rollout（采样生成 response 的引擎）、reference（冻结的 $\pi_{ref}$，算 KL 防 reward hacking）、critic（value 网络，估 baseline）、reward model（偏好数据训的 $r_\varphi$ 或 rule-based verifier）** 这 5 类角色协同：rollout 用 actor 的当前权重采出 trajectory → reward model 给 outcome/过程 reward → reference 重算 $\log\pi_{ref}$ 供 KL 约束 → critic 估 $V$ 供 advantage（GRPO 去掉 critic，用 group-mean 当 baseline）→ actor 用 advantage + PPO clip + KL 做策略更新。各角色可**同进程同卡 colocate**（verl 的 `actor_rollout_ref`）、可**同机分进程**、可**跨机独立 GPU 池 disaggregate**——拓扑选型直接决定显存/通信/吞吐/稳定性。是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 的"骨架"，[[colocated与disaggregated部署]] 与 [[trainer与rollout引擎组合]] 是它在"部署维度"与"引擎维度"的两个正交展开。
 
 > [!note] 三句话定位
-> - **是什么**：RLHF/GRPO 不是单模型，而是 actor / rollout / reference / critic / reward model 五角色的"多模型编排"，每角色有明确输入输出数据流与时序。
 > - **为什么**：策略梯度需要"采样的行为策略"与"更新的目标策略"分离（off-policy + ratio 修正），需要 reference 防 drift hacking，需要 baseline/critic 降方差，需要 RM 把人类偏好转标量——拆成多角色各司其职、可独立并行/部署/扩缩。
 > - **与 [[trainer与rollout引擎组合]] / [[colocated与disaggregated部署]] 关系**：本篇讲"有哪些角色、数据怎么流"；后两篇讲"这些角色用什么引擎跑（训练框架 vs 推理框架）"和"这些角色放同机还是跨机"——三个维度正交，组合出 verl/OpenRLHF/HybridFlow 的具体部署。
 
@@ -354,8 +353,7 @@ for batch in train_dataloader:
     self.checkpoint_manager.update_weights(self.global_steps)
 ```
 
-> [!note] `use_critic` 开关 = PPO/GRPO 拓扑统一
-> 注意步骤 5、7 的 `if self.use_critic:` 守卫——GRPO 配置时整段 critic 分支跳过，**同一套五角色拓扑骨架既跑 PPO 也跑 GRPO**，差异只在 critic 开关 + advantage 估计器。这就是 verl/HybridFlow "统一抽象"的价值：换算法不换拓扑工程。
+（`use_critic` 开关对 PPO/GRPO 拓扑统一的意义见 §3.6 补充。）
 
 ### 5.3 OpenRLHF colocate 模式启动（配置项以官方文档为准）
 
@@ -375,7 +373,7 @@ ray job submit --address=... \
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[RLHF (PPO)]]（PPO 五角色来源）、[[GRPO]]（去 critic 的变体）、[[Actor-Critic]]（actor/critic 拆分原理）、[[Reward Model]]（rm 角色）、[[value network]]（critic 角色）、[[importance sampling与off-policy correction]]（rollout↔actor 的 ratio）、[[KL penalty与KL control]]（reference 角色）、[[Ray与分布式调度]]（多角色编排落地）。
-- **下游（应用）**: [[colocated与disaggregated部署]]（拓扑在部署维度的展开）、[[trainer与rollout引擎组合]]（拓扑在引擎维度的展开）、[[RL权重同步]]/[[weight sync mechanism]]（actor→rollout 的动脉）、[[rollout train reference logprob一致性]]（rollout 与 actor 分离引擎引入的风险）、[[synchronous与asynchronous rollout]]（拓扑同步/异步时序）、[[17-RL训推一体框架]] 全章。
+- **下游（应用）**: [[colocated与disaggregated部署]]（拓扑在部署维度的展开）、[[trainer与rollout引擎组合]]（拓扑在引擎维度的展开）、[[RL权重同步]]/[[weight sync mechanism]]（actor→rollout 的动脉）、[[rollout train reference logprob一致性]]（rollout 与 actor 分离引擎引入的风险）、[[synchronous与asynchronous rollout]]（拓扑同步/异步时序）、[[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 全章。
 - **对比 / 易混**:
   - **RL 角色拓扑 vs [[训推分离]] PT/PD**：前者是 RLHF 训练内部的五角色（actor/rollout/ref/critic/rm 都为训练服务）；后者是部署侧训练↔服务分离（PT 训新版本推 PD 服务）。前者是"训练内多模型"，后者是"训练↔部署"。但 weight sync 机制同构（[[weight sync mechanism]]）。
   - **RL 角色拓扑 vs [[Actor-Critic]]**：后者是 RL 算法层面的"策略+价值"二分；前者是工程层面的"五角色部署"，把 Actor-Critic 的 actor/critic 各自配 rollout/ref/rm 陪跑并定部署。前者是后者的工程化展开。
@@ -391,20 +389,19 @@ ray job submit --address=... \
 > [!warning] 误区 2：rollout 和 actor 是同一个模型
 > 是同一架构同一初始权重，但**是不同时刻的权重**（rollout 用 $\theta_{old}$、actor 用 $\theta$），且常是**不同引擎**（rollout 用 vLLM/SGLang 推理优化、actor 用 FSDP/Megatron 训练）。这正是 off-policy ratio 修正与 weight sync 的由来。详见 [[trainer与rollout引擎组合]]。
 
-> [!warning] 误区 3：GRPO 不需要 reference
-> 错。GRPO 砍的是 **critic**，不是 reference。GRPO 仍有 KL to $\pi_{ref}$。ref 在 PPO/GRPO 都在，防 reward hacking。
-
-> [!warning] 误区 4：reference 就是 reward model
+> [!warning] 误区 3：reference 就是 reward model
 > 不同。reference 是**冻结的 SFT 策略** $\pi_{ref}$，算 logp 供 KL；reward model 是**偏好数据训的打分函数** $r_\varphi$。两者网络来源、用途、数学含义都不同。ref 防漂移、rm 给 reward，正交职责。初学者易混因都"另一个模型"。
 
-> [!warning] 误区 5：critic 与 actor 同权重
+> [!warning] 误区 4：critic 与 actor 同权重
 > 不同。critic 是**独立的 value 网络** $V_\varphi$，与 actor $\pi_\theta$ 是不同网络、不同目标（actor 最大化 reward、critic 拟合 value）。只是同规模、同初始（常从 actor 拷贝初始化）但分开训。GRPO 直接不要它。
 
-> [!warning] 误区 6：weight sync 是一次性
+> [!warning] 误区 5：weight sync 是一次性
 > 错。是**每个 batch 后都做一次**的高频通信（colocate in-process、disaggregate 跨机）。是 RL 训推一体最频繁的跨角色通信，开销决定吞吐。
 
-> [!warning] 误区 7：五角色必须全 disaggregate 才"正确"
+> [!warning] 误区 6：五角色必须全 disaggregate 才"正确"
 > 错。主流恰恰相反——verl/OpenRLHF 默认 **colocate**（actor_rollout_ref 共置省显存）为主、disaggregate 为辅（按需独立 rollout 池）。纯全 disaggregate 通信开销与 staleness 太重。选型看模型大小/资源/reward 性质，见 [[colocated与disaggregated部署]]。
+
+（"GRPO 不需要 reference"误区见 §3.5 的 callout。）
 
 
 ## 8. 延伸细节
@@ -439,4 +436,4 @@ HybridFlow 的另一贡献。actor 角色既训练又（其副本）采样。训
 五角色定义综合自 [[RLHF (PPO)]]（InstructGPT / TRL PPO trainer）、[[GRPO]]（DeepSeekMath arXiv:2402.03300）。verl 角色映射与 fit 时序来自 [[Ray与分布式调度]] §3.5 已核实的代码解答。HybridFlow 统一抽象与 3D-HybridEngine 来自 arXiv:2409.19256。OpenRLHF colocate/sync_backend 来自 OpenRLHF 官方文档（`architecture.html`/`hybrid_engine.rst`/`async_training.html`），具体配置名待以最新文档为准。weight sync 路线来自 [[weight sync mechanism]] 已联网核实的四路线总结。截至 2026-07。
 
 ---
-相关: [[角色拓扑]] | [[colocated与disaggregated部署]] | [[trainer与rollout引擎组合]] | [[RLHF (PPO)]] | [[GRPO]] | [[Actor-Critic]] | [[Reward Model]] | [[value network]] | [[rollout worker]] | [[inference worker]] | [[learner worker split]] | [[训推分离]] | [[RL权重同步]] | [[weight sync mechanism]] | [[rollout train reference logprob一致性]] | [[stale policy problem]] | [[asynchronous training]] | [[Ray与分布式调度]] | [[importance sampling与off-policy correction]] | [[KL penalty与KL control]] | [[GAE]] | [[baseline]] | [[variance reduction]] | [[新模型接入]] | [[17-RL训推一体框架]]
+相关: [[整体目录#80. 角色拓扑|角色拓扑]] | [[colocated与disaggregated部署]] | [[trainer与rollout引擎组合]] | [[RLHF (PPO)]] | [[GRPO]] | [[Actor-Critic]] | [[Reward Model]] | [[value network]] | [[rollout worker]] | [[inference worker]] | [[learner worker split]] | [[训推分离]] | [[RL权重同步]] | [[weight sync mechanism]] | [[rollout train reference logprob一致性]] | [[stale policy problem]] | [[asynchronous training]] | [[Ray与分布式调度]] | [[importance sampling与off-policy correction]] | [[KL penalty与KL control]] | [[GAE]] | [[baseline]] | [[variance reduction]] | [[新模型接入]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

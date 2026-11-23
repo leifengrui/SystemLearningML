@@ -1,7 +1,7 @@
 # AOTAutograd
 
-> **所属章节**: [[Compiler组件]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#52. Compiler 组件|Compiler组件]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: AOTAutograd / AOT-Autograd / 前向分解 / joint graph / ahead-of-time autograd / decomposition / functionalization
 > **难度**: 高（需懂 [[TorchDynamo]] + [[Autograd Engine]] + [[torch.compile]]）
 
@@ -236,4 +236,4 @@ DTensor op（[[DTensor]]）可被 AOTAutograd decomposition（如 `aten.slice` �
 AOTAutograd 整理自 PyTorch dev docs "AOTAutograd"、`torch/_functorch/` 源码、`torch._decomp` decomposition 规则。joint graph/min-cut 见 functorch design doc。与 [[Autograd Engine]]/[[Inductor]] 的分工见 compile 流水文档。
 
 ---
-相关: [[Compiler组件]] | [[torch.compile]] | [[TorchDynamo]] | [[Inductor]] | [[Autograd Engine]] | [[Dispatcher]] | [[ATen与c10]] | [[fused kernel融合算子]] | [[gradient checkpointing]] | [[activation memory]] | [[FLOPs计算]] | [[Custom C++ CUDA Operator]] | [[FSDP2]] | [[DTensor]]
+相关: [[整体目录#52. Compiler 组件|Compiler组件]] | [[torch.compile]] | [[TorchDynamo]] | [[Inductor]] | [[Autograd Engine]] | [[Dispatcher]] | [[ATen与c10]] | [[fused kernel融合算子]] | [[gradient checkpointing]] | [[activation memory]] | [[FLOPs计算]] | [[Custom C++ CUDA Operator]] | [[FSDP2]] | [[DTensor]]

@@ -1,14 +1,14 @@
 # Transformer与新型架构适配
 
-> **所属章节**: [[新型架构适配]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#104. 新型架构适配|新型架构适配]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: 训推框架对 SSM/Mamba 的支持 / SSM 系统适配 / Mamba serving / 新架构引擎改造 / vLLM Mamba / SGLang Mamba
 > **难度**: 高（需懂 [[Mamba]] + [[Hybrid架构]] + [[KV cache]] + [[PagedAttention]] + [[continuous batching的调度实现]] + [[新模型接入]] + [[CUDA stream与event]]）
 
 
 ## 1. 一句话定义
 
-**Transformer 与新型架构适配** 是把为 Transformer（[[自注意力]] + [[autoregressive decoding]] + [[KV cache]]）设计的训推框架（vLLM/SGLang/Megatron/PyTorch）**改造以支持新型架构**（SSM/[[Mamba]]/[[Hybrid架构]]）的工程命题——三大改造点：① **推理**：SSM **无 KV cache 而是固定 state**，引擎的 [[PagedAttention]]/[[continuous batching的调度实现]] 假设基于"每 token 增量 KV"需改（SSM 的 state 管理：固定大小、可预分配、不增长；可变长序列的 scan 调度：变长 batch 的 scan 前缀和）；② **训练**：SSM 的 **selective scan 算子**（[[CUDA stream与event]] 上的融合 kernel）、**序列并行 CP 切 SSM scan**（scan 是顺序依赖，CP 切分需 chunk 间传递 state）、**并行化**（scan 的前缀和并行算法、变长 scan）；③ **框架改动点**：attention 层替换为 SSM 层、**去掉 [[位置编码]]**（SSM 递归有序不需 RoPE）、**cache 接口从 KV 改 state**、CP/TP 的切分点改。**vLLM/SGLang 对 Mamba 的支持现状**：vLLM 已支持 Mamba/Mamba-2/Jamba（via `mamba`/`mamba2` 模型类、state cache 替代 KV cache）、SGLang 有 Mamba 支持；Megatron 训练侧有 selective scan kernel 与 SSM CP。**与 [[新模型接入]]、[[CUDA stream与event]] 的关系**：新模型接入是改 model runner/worker 接口、SSM kernel 走 CUDA stream 调度；本质是 AR 假设（增量 KV、causal、1 token decode）→ SSM 假设（固定 state、递归、全序列 scan）的系统重构。是 [[新型架构适配]] 的系统层落地。
+**Transformer 与新型架构适配** 是把为 Transformer（[[自注意力]] + [[autoregressive decoding]] + [[KV cache]]）设计的训推框架（vLLM/SGLang/Megatron/PyTorch）**改造以支持新型架构**（SSM/[[Mamba]]/[[Hybrid架构]]）的工程命题——三大改造点：① **推理**：SSM **无 KV cache 而是固定 state**，引擎的 [[PagedAttention]]/[[continuous batching的调度实现]] 假设基于"每 token 增量 KV"需改（SSM 的 state 管理：固定大小、可预分配、不增长；可变长序列的 scan 调度：变长 batch 的 scan 前缀和）；② **训练**：SSM 的 **selective scan 算子**（[[CUDA stream与event]] 上的融合 kernel）、**序列并行 CP 切 SSM scan**（scan 是顺序依赖，CP 切分需 chunk 间传递 state）、**并行化**（scan 的前缀和并行算法、变长 scan）；③ **框架改动点**：attention 层替换为 SSM 层、**去掉 [[位置编码]]**（SSM 递归有序不需 RoPE）、**cache 接口从 KV 改 state**、CP/TP 的切分点改。**vLLM/SGLang 对 Mamba 的支持现状**：vLLM 已支持 Mamba/Mamba-2/Jamba（via `mamba`/`mamba2` 模型类、state cache 替代 KV cache）、SGLang 有 Mamba 支持；Megatron 训练侧有 selective scan kernel 与 SSM CP。**与 [[新模型接入]]、[[CUDA stream与event]] 的关系**：新模型接入是改 model runner/worker 接口、SSM kernel 走 CUDA stream 调度；本质是 AR 假设（增量 KV、causal、1 token decode）→ SSM 假设（固定 state、递归、全序列 scan）的系统重构。是 [[整体目录#104. 新型架构适配|新型架构适配]] 的系统层落地。
 
 > [!note] 三句话定位
 > - **是什么**：vLLM/SGLang/Megatron 为 Transformer 设计，新架构（SSM/Mamba/Hybrid）需改——state 替 KV cache、selective scan 算子、去位置编码、CP 切 scan。
@@ -43,7 +43,7 @@ vLLM/SGLang/Megatron/PyTorch 的核心组件都为 Transformer 优化：
 
 ### 2.4 框架必须改造才能支持
 
-不改 → SSM 模型无法在 vLLM/SGLang 跑。改 → 接入新架构、复用 serving 栈（continuous batching、调度）。是 [[新型架构适配]] 的系统层命题。
+不改 → SSM 模型无法在 vLLM/SGLang 跑。改 → 接入新架构、复用 serving 栈（continuous batching、调度）。是 [[整体目录#104. 新型架构适配|新型架构适配]] 的系统层命题。
 
 
 ## 3. 核心概念详解
@@ -270,4 +270,4 @@ Megatron 训 SSM：selective scan kernel 集成（[[CUDA stream与event]] 调度
 整理自 Mamba (arXiv:2312.00752)、Mamba-2 (arXiv:2405.21060)、Jamba (arXiv:2403.19887) 论文及 vLLM/SGLang 的 Mamba/Mamba-2/Jamba 模型注册、Megatron SSM 训练实践。系统组件对照据 [[KV cache]]、[[PagedAttention]]、[[continuous batching的调度实现]]、[[新模型接入]]、[[CUDA stream与event]]。
 
 ---
-相关: [[新型架构适配]] | [[Mamba]] | [[Hybrid架构]] | [[新模型接入]] | [[KV cache]] | [[PagedAttention]] | [[continuous batching的调度实现]] | [[autoregressive decoding]] | [[CUDA stream与event]] | [[位置编码]] | [[RoPE]] | [[FlashAttention]] | [[chunked prefill]]
+相关: [[整体目录#104. 新型架构适配|新型架构适配]] | [[Mamba]] | [[Hybrid架构]] | [[新模型接入]] | [[KV cache]] | [[PagedAttention]] | [[continuous batching的调度实现]] | [[autoregressive decoding]] | [[CUDA stream与event]] | [[位置编码]] | [[RoPE]] | [[FlashAttention]] | [[chunked prefill]]

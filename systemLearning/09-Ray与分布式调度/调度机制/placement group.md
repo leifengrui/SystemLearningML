@@ -1,7 +1,7 @@
 # placement group
 
-> **所属章节**: [[调度机制]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#29. 调度机制|调度机制]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: placement group / PG / 放置组 / 资源放置 / placement
 > **难度**: 中高（需懂 [[resource request]] + 调度基础）
 
@@ -306,7 +306,7 @@ PG 创建后若 worker 挂了，Ray 可重调度 PG 的 bundle 到其他 worker�
 
 ### 8.5 与 object store locality 的协同
 
-PG 的 colocate 让生产-消费 task 同节点，[[object store]] 的 locality 命中（同 worker 零拷贝）。这是 PG + object store 的协同——PG 管"放哪"，object store 管"数据怎么传"，同节点时两者叠加最优。
+PG 的 colocate 让生产-消费 task 同节点，object store 的 locality 命中（同 worker 零拷贝）。这是 PG + object store 的协同——PG 管"放哪"，object store 管"数据怎么传"，同节点时两者叠加最优。
 
 ---
-相关: [[调度机制]] | [[resource request]] | [[scheduling策略]] | [[GPU绑定]] | [[weight sync mechanism]] | [[训推分离]] | [[Tensor Parallel]] | [[NCCL通信拓扑]] | [[policy training (PT)]] | [[rollout worker]] | [[object store]]
+相关: [[整体目录#29. 调度机制|调度机制]] | [[resource request]] | [[scheduling策略]] | [[GPU绑定]] | [[weight sync mechanism]] | [[训推分离]] | [[Tensor Parallel]] | [[NCCL通信拓扑]] | [[policy training (PT)]] | [[rollout worker]] | object store

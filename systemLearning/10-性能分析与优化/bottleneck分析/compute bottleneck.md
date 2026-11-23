@@ -1,7 +1,7 @@
 # compute bottleneck
 
-> **所属章节**: [[bottleneck分析]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#33. bottleneck分析|bottleneck分析]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: compute bottleneck / 计算瓶颈 / compute-bound / 算力瓶颈
 > **难度**: 中（需懂 [[SM utilization]] + [[memory bandwidth]] + roofline）
 
@@ -193,7 +193,7 @@ print(f'4096^3 matmul: {t*1e3:.2f}ms (compute-bound 理论下限)')
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[SM utilization]]（occupancy 决定算力饱和）、[[memory bandwidth]]（roofline 的另一维）、roofline 模型。
-- **下游（应用）**: [[memory bottleneck]]/[[communication bottleneck]]/[[CPU-GPU pipeline stall]]（其他瓶颈类型，对比定位）、[[torch profiler]]/[[nsys]]（测瓶颈类型）、tensor core/混合精度（优化手段）、LLM 训练/prefill（compute-bound 场景）。
+- **下游（应用）**: [[memory bottleneck]]/[[communication bottleneck]]/[[CPU-GPU pipeline stall]]（其他瓶颈类型，对比定位）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（测瓶颈类型）、tensor core/混合精度（优化手段）、LLM 训练/prefill（compute-bound 场景）。
 - **对比 / 易混**:
   - **compute vs [[memory bottleneck]]**：算力限 vs 带宽限。$I$ vs ridge point 判定。优化方向相反（提算力 vs 减数据）。**最核心对比**。
   - **compute vs [[communication bottleneck]]**：单 GPU 算力限 vs 多 GPU 通信限。单卡测 compute，多卡测 communication。
@@ -240,7 +240,7 @@ bf16 计算快但有精度损失（7 bit mantissa）。reduction（如 softmax�
 - A100 单卡 312 TFLOPS → 141ms（理论下限）
 - 实际 ~300ms（含 communication、optimizer、launch）→ compute 占 ~50%
 
-compute 是大头但非全部，通信和 launch 也占。需 [[nsys]] 分解。
+compute 是大头但非全部，通信和 launch 也占。需 [[nsys (Nsight Systems)|nsys]] 分解。
 
 ### 8.4 FlashAttention 与 compute
 
@@ -260,4 +260,4 @@ ncu 的 `sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active`
 多 GPU 训练的 compute-bound 体现在单卡算力饱和（每卡 tensor core 满）。若加卡后 throughput 不升（被 communication 限），则 [[communication bottleneck]] 主导。单卡 compute-bound + 多卡 comm-bound 是常见组合，需 [[overlap strategy]] 平衡。
 
 ---
-相关: [[bottleneck分析]] | [[SM utilization]] | [[memory bandwidth]] | [[memory bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]] | [[torch profiler]] | [[nsys]] | [[overlap strategy]] | [[FlashAttention]] | [[GPU utilization]]
+相关: [[整体目录#33. bottleneck分析|bottleneck分析]] | [[SM utilization]] | [[memory bandwidth]] | [[memory bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]] | [[torch profiler]] | [[nsys (Nsight Systems)|nsys]] | [[overlap strategy]] | [[FlashAttention]] | [[GPU utilization]]

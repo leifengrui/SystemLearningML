@@ -1,9 +1,9 @@
 # early 与 late fusion
 
-> **所属章节**: [[VLM架构]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#99. VLM 架构|VLM架构]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: early fusion / late fusion / cross-attention fusion / 早期融合 / 晚期融合 / 交叉注意力融合 / 模态融合范式 / 视觉语言融合
-> **难度**: 中（需懂 [[ViT与vision encoder]]、[[projector]]、[[自注意力]]、[[多头注意力]]、[[decoder-only architecture]]、[[residual]]）
+> **难度**: 中（需懂 [[ViT与vision encoder]]、[[projector]]、[[自注意力]]、[[多头注意力]]、[[decoder-only architecture]]、[[残差连接|residual]]）
 
 
 ## 1. 一句话定义
@@ -258,7 +258,7 @@ class LateFusionVLM(nn.Module):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[ViT与vision encoder]]（视觉特征源）、[[projector]]（early fusion 的对齐桥）、[[自注意力]]（early fusion 的核心机制）、[[多头注意力]]（cross-attn 也是 MHSA 变体）、[[residual]]（融合层的残差结构）、[[decoder-only architecture]]（early fusion 下游 LLM 形态）、[[FFN]]（融合层内 FFN）。
+- **上游（依赖）**: [[ViT与vision encoder]]（视觉特征源）、[[projector]]（early fusion 的对齐桥）、[[自注意力]]（early fusion 的核心机制）、[[多头注意力]]（cross-attn 也是 MHSA 变体）、[[残差连接|residual]]（融合层的残差结构）、[[decoder-only architecture]]（early fusion 下游 LLM 形态）、[[FFN]]（融合层内 FFN）。
 - **下游（应用）**: [[动态分辨率与视觉token]]（early fusion 高分辨率 token 数控制）、[[多模态sequence packing]]（early fusion 变长视觉 token 的 packing）、LLaVA / Qwen-VL / InternVL（early）、Flamingo / BLIP-2（late）、CogVLM（cross-attn）、[[新模型接入]]（推理引擎支持 early / cross-attn 融合的算子）。
 - **对比 / 易混**:
   - **early vs late vs cross-attn**：见 §3.4 对比表。
@@ -318,4 +318,4 @@ vLLM / SGLang 主要支持 early fusion（标准 LLM 前向，视觉 token 拼�
 整理自 Flamingo / BLIP-2 / LLaVA / LLaVA-1.5 / Qwen-VL / InternVL / CogVLM 论文与代码、多模态融合综述。具体超参与 cross-attn 层数以原论文为准。
 
 ---
-相关: [[VLM架构]]、[[ViT与vision encoder]]、[[projector]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]、[[多模态MoE路由]]、[[新模型接入]]、[[VLM RL与多模态reward]]
+相关: [[整体目录#99. VLM 架构|VLM架构]]、[[ViT与vision encoder]]、[[projector]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]、[[多模态MoE路由]]、[[新模型接入]]、[[VLM RL与多模态reward]]

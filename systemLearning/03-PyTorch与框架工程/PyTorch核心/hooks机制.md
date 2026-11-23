@@ -1,7 +1,7 @@
 # hooks机制
 
-> **所属章节**: [[PyTorch核心]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#9. PyTorch核心|PyTorch核心]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中等（调试与中间件式改造的核心）
 
 ## 1. 一句话定义
@@ -132,7 +132,7 @@ def with_hooks(model, fn):
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[nn.Module]]（hook 是 Module 的方法）、[[forward与backward]]（hook 挂在这两阶段）、[[autograd机制]]（Tensor hook 依赖反向图）。
-- **下游（应用）**: 调试/可视化（torch profiler 底层也用 hook 思路）、WGAN-GP 梯度惩罚（对中间输出求二阶梯度，需 `create_graph=True`）、[[梯度裁剪]]（可在 backward 后读 `.grad` 也可 hook）、[[tensorboard]]/特征图可视化、自定义正则注入。
+- **下游（应用）**: 调试/可视化（torch profiler 底层也用 hook 思路）、WGAN-GP 梯度惩罚（对中间输出求二阶梯度，需 `create_graph=True`）、[[梯度裁剪]]（可在 backward 后读 `.grad` 也可 hook）、tensorboard/特征图可视化、自定义正则注入。
 - **对比 / 易混**:
   - Module hook vs Tensor hook：粒度与 API 不同，见 §3。
   - `forward_hook` vs `forward_pre_hook`：一个在 forward 后改输出，一个在前改输入。
@@ -182,4 +182,4 @@ DDP 在反向时 hook 会触发，但梯度已被 all-reduce（hook 看到的是
 PyTorch 2.x 的 `torch.fx` 图变换、`torch.func.vmap/grad` 函数式变换，能在更结构化的层面做"不改源码改行为"，适合编译/优化场景；hook 更适合临时、动态、调试场景。二者互补。
 
 ---
-相关: [[PyTorch核心]]、[[nn.Module]]、[[forward与backward]]、[[autograd机制]]、[[梯度与Jacobian]]、[[梯度裁剪]]
+相关: [[整体目录#9. PyTorch核心|PyTorch核心]]、[[nn.Module]]、[[forward与backward]]、[[autograd机制]]、[[梯度与Jacobian]]、[[梯度裁剪]]

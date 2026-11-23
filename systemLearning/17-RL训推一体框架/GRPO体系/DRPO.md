@@ -1,7 +1,7 @@
 # DRPO
 
-> **所属章节**: [[GRPO体系]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#79. GRPO 体系|GRPO体系]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §81
 > **别名**: Divergence Regularized Policy Optimization / 平滑散度正则 PPO
 > **难度**: 高（需懂 [[DPPO]]、[[GSPO]]、[[importance sampling与off-policy correction]]、$\ell_2^2$ vs $\chi^2$ 正则）
@@ -119,4 +119,4 @@ def drpo_weight(A, r, mu_a, pi_a, delta=12.5):
 DRPO 目标公式、$w_t\in[1-1/\delta,1+1/\delta]$、$\ell_2^2$ vs $\chi^2$、universal $\delta=12.5$、7.8% 低概率 token、Fig.3 六设置、Mask-DRPO 消融均来自 arXiv:2606.09821 全文已联网核实。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[DPPO]] | [[GSPO]] | [[importance sampling与off-policy correction]] | [[TRM]] | [[PPO clipped objective]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[DPPO]] | [[GSPO]] | [[importance sampling与off-policy correction]] | [[TRM]] | [[PPO clipped objective]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

@@ -1,7 +1,7 @@
 # tokenization
 
-> **所属章节**: [[LLM结构]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#6. LLM结构|LLM结构]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级
 
 ## 1. 一句话定义
@@ -40,7 +40,7 @@
 - **语言无关**：直接在**原始 Unicode 字节流**上工作，不预先按空格切词（空格当普通字符 `▁`）。
 - 支持两种算法：BPE 或 **Unigram**（基于似然的语言模型，删词使语料概率最大）。
 - 任意文本可逆编码/解码（包括中文、emoji）。
-- Llama/Qwen/T5 用 SentencePiece（BPE 或 Unigram 模式）。
+- Llama-1/2、T5 用 SentencePiece；Llama-3、Qwen 已转用 byte-level BPE（见 §7 对照表）。
 
 ### 3.3 byte-level BPE
 
@@ -169,10 +169,10 @@ def train_bpe(corpus, V):
 > 1. **以为按空格切词**：BPE/SentencePiece 不一定按空格，SentencePiece 把空格当普通字符 `▁`，中文无空格也照切。
 > 2. **token = 词**：一个词可能 1 token，也可能拆成多个子词 token；一个 token 也可能跨"词"边界。
 > 3. **不同模型 tokenizer 通用**：词表/规则不同，token id 不能跨模型复用，需用对应 tokenizer。
-> 4. **中文一字一 token**：低频字可能拆成多 token（byte-level），高频词可能整词一 token。中文 token 效率因模型而异（Llama-2 中文差、Qwen 中文好）。
+> 4. **中文一字一 token**：不一定（§3.5）；中文 token 效率因模型词表而异（Llama-2 中文差、Qwen 中文好，§8.6）。
 > 5. **忘了 special token**：`<bos>`/`<eos>` 要计入输入，否则模型不知序列边界；padding 用 `<pad>` 并配合 attention 的 padding mask。
 > 6. **编码不可逆**：标准 tokenizer 编码解码可逆，但若丢空格/normalization（如 NFC/小写）则可能失真，需注意 tokenizer 的 normalization 配置。
-> 7. **词表越大越好**：大词表覆盖好但 embedding 参数多、softmax 算力大；要平衡（[[logits generation]] 8.2）。
+> 7. **词表越大越好**：大词表覆盖好但有 embedding/softmax 成本，要平衡（§8.1、[[logits generation]] 8.2）。
 > 8. **glitch token（异常 token）**：训练语料里罕见但词表里有的 token（如一长串空格、或某些无意义字符串），模型对它们的 embedding 学得差，可能引发重复输出、异常行为或"踩中即崩"。排查方法：遍历 vocab 每个 token 跑模型看输出是否异常，或用 `tiktoken` 反查稀有 token。Llama/GPT 都被发现过 glitch token。
 > 9. **跨 tokenizer 的 perplexity 不可比**：perplexity 依赖词表粒度（字符级 vs 子词级数值差几个数量级），换 tokenizer 后 perplexity 数值不能直接比较；必须换算到 **bits/byte** 或 **nats/char**（按底层字节数归一）才公平。这也是为什么论文报 perplexity 必须说明 tokenizer。
 > [!note] 解答：主流模型用什么 tokenizer？算法公开、词表/规则"专用"
@@ -223,9 +223,9 @@ def train_bpe(corpus, V):
 
 ### 8.2 tokenizer 对模型能力的影响
 
-- 中文 token 效率低 → 同样上下文窗口能塞的中文少，影响长文任务与成本。
+- 中文 token 效率低 → 同样上下文窗口能塞的中文少，影响长文任务与成本（量化见 §8.6）。
 - 代码/数字的 token 化影响推理（如"123"是 1 token 还是 3 token 影响数学能力）。
-- tokenizer 是"训练后冻结"的，换 tokenizer 要重训，故预训练前要定好。
+- tokenizer 预训练前定好、训练中冻结（§8.5）。
 
 ### 8.3 minijoin 与 byte fallback
 
@@ -251,11 +251,11 @@ tokenizer 在预训练前用规则训练好，**预训练中不更新**（embedd
 | Llama-3（128k 词表，扩多语言） | ~1 token | ~1 token | 大幅改善 |
 | Qwen2（152k 词表，中文优先） | ~0.6 token | ~1 token | 中文反而更省 |
 
-这是多语言模型选词表大小时的核心考量：词表越大覆盖越好，但 embedding/softmax 成本线性增长（$Vd$ 参数 + $O(V)$ softmax）。
+这是多语言模型选词表大小时的核心考量（成本权衡见 §8.1）。
 
 ### 8.7 内容来源
 
 本笔记 3.6（预分词）、压缩率公式、glitch token、跨 tokenizer 不可比、8.6（多语言不公平）等内容整理自 CS336 Lecture 1（概览与分词）。
 
 ---
-相关: [[LLM结构]]、[[decoder-only architecture]]、[[logits generation]]、[[采样策略]]、[[autoregressive decoding]]
+相关: [[整体目录#6. LLM结构|LLM结构]]、[[decoder-only architecture]]、[[logits generation]]、[[采样策略]]、[[autoregressive decoding]]

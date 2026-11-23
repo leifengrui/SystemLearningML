@@ -1,22 +1,21 @@
 # trainer与rollout引擎组合
 
-> **所属章节**: [[trainer与rollout]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#81. trainer + rollout|trainer与rollout]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: FSDP/Megatron trainer + vLLM/SGLang rollout / 训推两端引擎组合 / trainer-rollout engine pairing / 训练框架×推理框架组合矩阵 / weight reshard / HybridFlow 统一抽象
 > **难度**: 高（需懂 [[RL角色拓扑]]、[[colocated与disaggregated部署]]、[[weight sync mechanism]]、[[Fully Sharded Data Parallel]]、[[Megatron-LM]]、[[continuous batching的调度实现]]、[[rollout train reference logprob一致性]]）
 
 
 ## 1. 一句话定义
 
-**trainer + rollout 引擎组合** 是 [[17-RL训推一体框架]] 在**引擎维度的两端组合**——训练端（trainer）用 [[Fully Sharded Data Parallel]] / [[Megatron-LM]] / DeepSpeed-ZeRO 这类**训练框架**，管训练态显存（权重 shard + 梯度 + Adam 优化器状态 + 并行：ZeRO/FSDP 切分或 Megatron 3D TP/PP/DP）；采样端（rollout）用 vLLM/SGLang 这类**推理框架**，享推理优化（[[PagedAttention]] KV cache、[[continuous batching的调度实现]]、CUDA Graph、prefix caching）；因为两端是**不同框架、不同权重切分布局**，actor 训练完一个 batch 后必须把 $\theta$ 做**格式转换 + 并行 reshard** 再 `load_weights` 进 rollout 引擎（FSDP 要 all-gather 还原全量、Megatron 要从 TP/PP/DP 训练态 reshard 到推理态 TP）。之所以必须拆两端——训练框架无推理优化（采样吞吐低一个数量级）、推理框架无梯度/优化器/并行训练支持（训不了）；故 RL 训推一体的工程核心就是"两端引擎各自最优 + 中间 weight sync 桥接"。verl 的 FSDP/Megatron trainer + vLLM/SGLang rollout 组合、OpenRLHF 的 DeepSpeed trainer + vLLM rollout 同构、HybridFlow 的统一抽象（control flow 与 distributed execution 解耦，trainer/rollout 后端可插拔）是代表实现。是 [[RL角色拓扑]] 的 actor/rollout 角色在"用什么引擎跑"轴的专篇，与 [[colocated与disaggregated部署]]（同机/跨机轴）正交。
+**trainer + rollout 引擎组合** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 在**引擎维度的两端组合**——训练端（trainer）用 [[Fully Sharded Data Parallel]] / [[Megatron-LM]] / DeepSpeed-ZeRO 这类**训练框架**，管训练态显存（权重 shard + 梯度 + Adam 优化器状态 + 并行：ZeRO/FSDP 切分或 Megatron 3D TP/PP/DP）；采样端（rollout）用 vLLM/SGLang 这类**推理框架**，享推理优化（[[PagedAttention]] KV cache、[[continuous batching的调度实现]]、CUDA Graph、prefix caching）；因为两端是**不同框架、不同权重切分布局**，actor 训练完一个 batch 后必须把 $\theta$ 做**格式转换 + 并行 reshard** 再 `load_weights` 进 rollout 引擎（FSDP 要 all-gather 还原全量、Megatron 要从 TP/PP/DP 训练态 reshard 到推理态 TP）。之所以必须拆两端——训练框架无推理优化（采样吞吐低一个数量级）、推理框架无梯度/优化器/并行训练支持（训不了）；故 RL 训推一体的工程核心就是"两端引擎各自最优 + 中间 weight sync 桥接"。verl 的 FSDP/Megatron trainer + vLLM/SGLang rollout 组合、OpenRLHF 的 DeepSpeed trainer + vLLM rollout 同构、HybridFlow 的统一抽象（control flow 与 distributed execution 解耦，trainer/rollout 后端可插拔）是代表实现。是 [[RL角色拓扑]] 的 actor/rollout 角色在"用什么引擎跑"轴的专篇，与 [[colocated与disaggregated部署]]（同机/跨机轴）正交。
 
 > [!note] 三句话定位
-> - **是什么**：训练用训练框架（FSDP/Megatron/DeepSpeed，管梯度/optim/并行），采样用推理框架（vLLM/SGLang，KV cache/batching/CUDA Graph），两端靠 weight sync（转换+reshard）桥接。
 > - **为什么**：训练框架采样吞吐低（无推理优化）、推理框架训不了（无梯度/optim/并行训练）——两端各有不可替代优势，必须组合 + 中间转换。
 > - **与 [[RL角色拓扑]] / [[colocated与disaggregated部署]] 关系**：本篇是"角色用什么引擎"（引擎轴）；[[RL角色拓扑]] 是"有哪些角色"（角色轴）；[[colocated与disaggregated部署]] 是"角色放哪"（部署轴）。三轴正交组合出具体部署。
 > 
 > > [!note] 文件名说明
-> > 此笔记对应 整体目录.md §81 的 `[[FSDP/Megatron trainer + vLLM/SGLang rollout]]`，因原名含 `/` 作文件名会成路径歧义，故本笔记文件名为 `trainer与rollout引擎组合.md`。主控会更新 整体目录.md 用管道别名 `[[trainer与rollout引擎组合|FSDP/Megatron trainer + vLLM/SGLang rollout]]`。
+> > 此笔记对应 整体目录.md §81 的 `[[trainer与rollout引擎组合|FSDP/Megatron trainer + vLLM/SGLang rollout]]`，因原名含 `/` 作文件名会成路径歧义，故本笔记文件名为 `trainer与rollout引擎组合.md`。主控会更新 整体目录.md 用管道别名 `[[trainer与rollout引擎组合|FSDP/Megatron trainer + vLLM/SGLang rollout]]`。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -79,17 +78,7 @@
 
 ### 3.3 为什么不能直接用训练框架采样 / 推理框架训练
 
-| 维度 | 训练框架（FSDP/Megatron）采样 | 推理框架（vLLM）训练 |
-|---|---|---|
-| KV cache | 无（每 token 重算历史 attention $O(L^2)$） | 有（增量算 $O(L)$） | 
-| continuous batching | 无（静态 batch + padding 浪费） | 有（动态进出，padding-free） |
-| CUDA Graph | 无（kernel launch 开销重） | 有（捕获重放，launch 近零） |
-| backward/autograd | 有（能训） | 无（训不了） |
-| optimizer/状态 | 有（Adam m/v，lr/clip） | 无 |
-| 多机多卡训练并行 | 有（AllReduce/AllGather/TP/PP） | 无 |
-| → 适合 | 训练 | 采样 |
-
-训练框架采样吞吐低 1 个数量级（无 KV/batching/CUDA Graph）；推理框架训不了（无 backward/optim/并行）。故必须拆两端组合。
+训练框架采样在 KV cache / continuous batching / CUDA Graph 三个维度全缺（吞吐低 1 个数量级），但 backward/optimizer/训练并行全有；推理框架正相反。逐项对比见 §2.1、§2.2 的展开——结论：必须拆两端组合。
 
 ### 3.4 权重同步路径：trainer → rollout
 
@@ -320,7 +309,7 @@ def megatron_reshard_to_vllm(megatron_model, vllm_engine, tp_r):
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[RL角色拓扑]]（actor/rollout 角色定义，本篇是其在引擎轴展开）、[[colocated与disaggregated部署]]（部署轴，与本篇正交——引擎组合可跑 colocate 也可 disaggregate）、[[weight sync mechanism]]（两端桥接的机制）、[[Fully Sharded Data Parallel]]/[[Megatron-LM]]（训练端）、[[continuous batching的调度实现]]/[[PagedAttention]]（采样端）。
-- **下游（应用）**: [[17-RL训推一体框架]] 全章、[[RL权重同步]]、[[rollout train reference logprob一致性]]（两端引擎引入的 logp 不一致风险）、[[新模型接入]]（新模型接两端引擎需适配 weight loader/reshard）、[[Ray与分布式调度]]（verl 用 Ray 编排两端 worker）。
+- **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 全章、[[RL权重同步]]、[[rollout train reference logprob一致性]]（两端引擎引入的 logp 不一致风险）、[[新模型接入]]（新模型接两端引擎需适配 weight loader/reshard）、[[Ray与分布式调度]]（verl 用 Ray 编排两端 worker）。
 - **对比 / 易混**:
   - **trainer-rollout 引擎组合 vs [[训推分离]] PT/PD**：前者是 RLHF 训练内部两端引擎（trainer 训 actor、rollout 采样，weight sync 每 batch）；后者是训练↔部署分离（PT 训新版本推 PD 服务）。前者高频每 batch sync，后者低频版本升级。weight sync 机制同构但频率/场景不同。
   - **trainer-rollout 引擎组合 vs 单框架训推一体**：前者两端各自最优 + 桥接；后者一个框架既训又采（PyTorch 原生，吞吐低）。前者主流，后者性能差。
@@ -386,4 +375,4 @@ MoE（Mixture of Experts）模型在两端组合有额外问题：训练态 expe
 两端引擎组合综合自 verl 文档（`actor_rollout worker`/`update_weights`/FSDP/Megatron trainer backend + vLLM/SGLang rollout backend）、OpenRLHF 文档（`--zero_stage`/`--vllm_num_engines`/`--vllm_sync_backend`）、HybridFlow 论文 arXiv:2409.19256（统一抽象 + 3D-HybridEngine）。weight sync 路线与 packed tensor 来自 [[weight sync mechanism]] 已联网核实的四路线总结（vLLM WeightTransferEngine/SGLang checkpoint engine/SGLang /pull_weights/OpenRLHF sync_backend）。logp 一致性风险来自 [[rollout train reference logprob一致性]]。verl fit 时序与 update_weights 来自 [[Ray与分布式调度]] §3.5 已核实代码解答。截至 2026-07。
 
 ---
-相关: [[trainer与rollout]] | [[RL角色拓扑]] | [[colocated与disaggregated部署]] | [[weight sync mechanism]] | [[RL权重同步]] | [[Fully Sharded Data Parallel]] | [[Megatron-LM]] | [[continuous batching的调度实现]] | [[PagedAttention]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[训推分离]] | [[stale policy problem]] | [[asynchronous training]] | [[Ray与分布式调度]] | [[rollout worker]] | [[inference worker]] | [[learner worker split]] | [[新模型接入]] | [[17-RL训推一体框架]]
+相关: [[整体目录#81. trainer + rollout|trainer与rollout]] | [[RL角色拓扑]] | [[colocated与disaggregated部署]] | [[weight sync mechanism]] | [[RL权重同步]] | [[Fully Sharded Data Parallel]] | [[Megatron-LM]] | [[continuous batching的调度实现]] | [[PagedAttention]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[训推分离]] | [[stale policy problem]] | [[asynchronous training]] | [[Ray与分布式调度]] | [[rollout worker]] | [[inference worker]] | [[learner worker split]] | [[新模型接入]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

@@ -1,7 +1,7 @@
 # GPU utilization
 
-> **所属章节**: [[延迟与吞吐优化]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#27. 延迟/吞吐优化|延迟与吞吐优化]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: GPU utilization / GPU 利用率 / 算力利用率 / 带宽利用率
 > **难度**: 中高（需懂 roofline + compute/memory bound）
 
@@ -60,7 +60,7 @@
 > > [!tip] 排错顺序
 > > 报 OOM 别急着降 util，先确认：① 权重是否太大（该上 [[Tensor Parallel]] 而没上）② 是否同卡多实例抢卡 ③ context 长度峰值 ④ `--swap-space`（CPU 换出兜底）有没有开。这几条治完还 OOM，再降 util。详见 [[prefix caching]] QA「一打开很容易把显存打爆」。
 >
-> 关联：[[KV cache management]]（KV 池为何要预分配、PagedAttention 的零存整取）、[[batching tradeoff]]（KV 池大小直接限制 max batch 与 max context）、[[prefix caching]]（命中率低时冷前缀堆积会加剧显存压力）、[[FLOPs计算]] / [[activation memory]]（运行时临时开销的构成）、[[训推不一致]] / [[TP|Tensor Parallel]]（权重太大该拆卡）。
+> 关联：[[KV cache management]]（KV 池为何要预分配、PagedAttention 的零存整取）、[[batching tradeoff]]（KV 池大小直接限制 max batch 与 max context）、[[prefix caching]]（命中率低时冷前缀堆积会加剧显存压力）、[[FLOPs计算]] / [[activation memory]]（运行时临时开销的构成）、[[训推不一致]] / [[Tensor Parallel]]（权重太大该拆卡）。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -146,7 +146,7 @@ A100：$I_{\text{ridge}} = 312\text{T}/1.5\text{T} = 208$ FLOP/Byte。$I < 208$ 
 - **compute utilization** = 实际 FLOPs/s ÷ 峰值 FLOPs/s。
 - **memory bandwidth utilization** = 实际 Bytes/s ÷ 峰值 Bytes/s。
 
-nvidia-smi 的 "GPU-Util" 是 **SM 占用率**（有多少 SM 在跑），不等于算力或带宽利用率！decode 时 SM-Util 可能 100%（所有 SM 都在跑 memory load）但算力利用率 <5%。诊断瓶颈要看 profiler（[[torch profiler]]/[[nsys]]，Chapter 10）的 FLOPs 与带宽计数，不能只看 nvidia-smi。
+nvidia-smi 的 "GPU-Util" 是 **SM 占用率**（有多少 SM 在跑），不等于算力或带宽利用率！decode 时 SM-Util 可能 100%（所有 SM 都在跑 memory load）但算力利用率 <5%。诊断瓶颈要看 profiler（[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]，Chapter 10）的 FLOPs 与带宽计数，不能只看 nvidia-smi。
 
 ### 3.5 提升利用率的策略
 
@@ -154,9 +154,9 @@ nvidia-smi 的 "GPU-Util" 是 **SM 占用率**（有多少 SM 在跑），不等
 |---|---|---|
 | 大 batch（continuous） | 摊薄 KV cache 读，提 $I$ | [[continuous batching]] |
 | speculative/parallel | 一次 forward 多 token，提算力使用 | [[speculative decoding]]/[[parallel decoding]] |
-| KV 量化 | 减小 cache 体积，降访存 | [[KV cache management]]/[[量化]] |
+| KV 量化 | 减小 cache 体积，降访存 | [[KV cache management]]/[[整体目录#75. 量化\|量化]] |
 | kernel 融合 | 减少访存次数 | FlashAttention 等 |
-| GQA/MQA | 减 KV 头数，降 cache | [[attention]] |
+| GQA/MQA | 减 KV 头数，降 cache | [[自注意力\|attention]] |
 
 
 ## 4. 数学原理 / 公式
@@ -255,8 +255,8 @@ for B in [1, 4, 16, 64, 256]:
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[KV cache management]]（decode 访存的主体）、[[attention]]（计算与访存的算子）、[[batching tradeoff]]（batch 影响利用率）。
-- **下游（应用）**: [[continuous batching]]/[[speculative decoding]]/[[parallel decoding]]（提利用率的手段）、[[torch profiler]]/[[nsys]]（Chapter 10，实测利用率的工具）、[[activation memory]]/[[gradient checkpointing]]（Chapter 11，训练侧显存与重算影响利用率）。
+- **上游（依赖）**: [[KV cache management]]（decode 访存的主体）、[[自注意力|attention]]（计算与访存的算子）、[[batching tradeoff]]（batch 影响利用率）。
+- **下游（应用）**: [[continuous batching]]/[[speculative decoding]]/[[parallel decoding]]（提利用率的手段）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（Chapter 10，实测利用率的工具）、[[activation memory]]/[[gradient checkpointing]]（Chapter 11，训练侧显存与重算影响利用率）。
 - **对比 / 易混**:
   - **compute utilization vs memory bandwidth utilization**：两维独立，一个任务通常只卡一个。memory-bound 时算力利用率低但带宽利用率高（接近峰值）。
   - **SM-Util（nvidia-smi）vs 真利用率**：SM-Util 高只代表 SM 在忙（可能在等内存），不等于算力利用率高。诊断瓶颈要看 profiler 的 FLOPs/带宽计数。
@@ -265,7 +265,7 @@ for B in [1, 4, 16, 64, 256]:
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：以为 nvidia-smi 的 GPU-Util 高就是利用率高
-> GPU-Util 是 SM 占用率（多少 SM 在跑），decode 时可能 100% 但算力利用率 <5%（SM 全在等 HBM 数据）。判断瓶颈要用 profiler（[[torch profiler]]/[[nsys]]）看 FLOPs/s 与带宽/s。
+> GPU-Util 是 SM 占用率（多少 SM 在跑），decode 时可能 100% 但算力利用率 <5%（SM 全在等 HBM 数据）。判断瓶颈要用 profiler（[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]）看 FLOPs/s 与带宽/s。
 
 > [!warning] 误区 2：以为利用率高=速度快
 > 不一定。compute-bound 任务利用率高但可能因算力到顶慢；memory-bound 任务带宽利用率高但算力闲置。优化方向取决于卡在哪个峰值。提利用率要提"卡的那个"。
@@ -288,7 +288,7 @@ for B in [1, 4, 16, 64, 256]:
 
 ### 8.2 kernel 融合与 FlashAttention
 
-[[attention]] 的 naive 实现把 $QK^\top$、softmax、$AV$ 分多个 kernel，中间结果写回 HBM → 多次访存、算术强度低。**FlashAttention** 把整个 attention 融合进一个 kernel，中间结果留 SRAM、用 tiling 算，大幅减访存 → 提算术强度 → 提利用率。这是 kernel 融合提利用率的典范。
+[[自注意力|attention]] 的 naive 实现把 $QK^\top$、softmax、$AV$ 分多个 kernel，中间结果写回 HBM → 多次访存、算术强度低。**FlashAttention** 把整个 attention 融合进一个 kernel，中间结果留 SRAM、用 tiling 算，大幅减访存 → 提算术强度 → 提利用率。这是 kernel 融合提利用率的典范。
 
 ### 8.3 MPS（Multi-Process Service）
 
@@ -305,10 +305,10 @@ NVIDIA MPS 让多进程共享 GPU 的 SM，把多个小 batch 的请求合并执
 ### 8.6 profiler 工具（Chapter 10 详）
 
 - [[torch profiler]]：PyTorch 内置，看算子级 FLOPs/访存/耗时。
-- [[nsys]]（NVIDIA Nsight Systems）：系统级 timeline，看 kernel launch、内存传输、CPU/GPU 重叠。
-- [[ncu]]（Nsight Compute）：kernel 级细粒度，看每个 kernel 的 roofline 位置。
+- [[nsys (Nsight Systems)|nsys]]（NVIDIA Nsight Systems）：系统级 timeline，看 kernel launch、内存传输、CPU/GPU 重叠。
+- [[ncu (Nsight Compute)|ncu]]（Nsight Compute）：kernel 级细粒度，看每个 kernel 的 roofline 位置。
 
 这些工具在 Chapter 10（性能分析与优化）展开。
 
 ---
-相关: [[延迟与吞吐优化]] | [[KV cache management]] | [[batching tradeoff]] | [[continuous batching]] | [[speculative decoding]] | [[torch profiler]]
+相关: [[整体目录#27. 延迟/吞吐优化|延迟与吞吐优化]] | [[KV cache management]] | [[batching tradeoff]] | [[continuous batching]] | [[speculative decoding]] | [[torch profiler]]

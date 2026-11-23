@@ -1,7 +1,7 @@
 # ZeRO (DeepSpeed)
 
-> **所属章节**: [[优化技术]]
-> **所属模块**: [[11-显存与内存系统]]
+> **所属章节**: [[整体目录#35. 优化技术|优化技术]]
+> **所属模块**: [[整体目录#十一、显存与内存系统|11-显存与内存系统]]
 > **别名**: ZeRO / Zero Redundancy Optimizer / ZeRO-1/2/3 / DeepSpeed ZeRO
 > **难度**: 中高（需懂 [[optimizer state memory]] + [[gradient memory]] + [[Data Parallel]] + 通信）
 
@@ -112,7 +112,7 @@
 > ### 五、一句话总结
 > > ZeRO 的创新不是"分片"，而是**"指出 DP 的存储冗余、并用通信量不变性证明它可以被无损拆掉"**——把一个全行业忽视了 20 年的 $N\times$ 浪费，用一行 $\frac{2(N-1)}{N}V = 2V$ 的等式证明可以零代价消除。机制（分片+聚合）是老工具，洞察（哪部分冗余、拆了通信会不会爆）是新的。
 >
-> 详见本笔记 §2.3 通信代价的 trade-off、§3.5 通信量对比、§4.2 通信量公式。关联 [[Data Parallel]]、[[Fully Sharded Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[通信量分析]]、[[NCCL通信拓扑]]。
+> 详见本笔记 §2.3 通信代价的 trade-off、§3.5 通信量对比、§4.2 通信量公式。关联 [[Data Parallel]]、[[Fully Sharded Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、通信量分析、[[NCCL通信拓扑]]。
 ## 2. 为什么需要它（动机与背景）
 
 ### 2.1 标准 DP 的冗余
@@ -372,4 +372,4 @@ ZeRO-3 增 all-gather 参数通信。跨节点（IB 带宽低）时易 [[communi
 按互连带宽选阶段。
 
 ---
-相关: [[优化技术]] | [[optimizer state memory]] | [[gradient memory]] | [[activation memory]] | [[Fully Sharded Data Parallel]] | [[Data Parallel]] | [[offloading (CPU-NVMe)]] | [[gradient checkpointing]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[3D parallelism]] | [[overlap strategy]] | [[communication bottleneck]] | [[混合精度]] | [[NCCL通信拓扑]] | [[rank与world size]]
+相关: [[整体目录#35. 优化技术|优化技术]] | [[optimizer state memory]] | [[gradient memory]] | [[activation memory]] | [[Fully Sharded Data Parallel]] | [[Data Parallel]] | [[offloading (CPU-NVMe)]] | [[gradient checkpointing]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[3D parallelism]] | [[overlap strategy]] | [[communication bottleneck]] | [[mixed precision training|混合精度]] | [[NCCL通信拓扑]] | [[rank与world size]]

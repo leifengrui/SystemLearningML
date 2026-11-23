@@ -1,7 +1,7 @@
 # decoder-only architecture
 
-> **所属章节**: [[LLM结构]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#6. LLM结构|LLM结构]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级
 
 ## 1. 一句话定义
@@ -57,11 +57,8 @@ h' → LN → FFN ───────┐ (+残差) → h''
 > 
 > **要点**：
 > 
-> - **Decoder-Only**：输入输出共享同一套嵌入，单向（因果）注意力只能看前文。优点是生成连贯、通用；早期局限被认为"理解弱"，但规模化后理解能力涌现，故成主流。
-> - **Encoder-Only**：双向注意力，能同时关注前后文，上下文理解最充分；用 **MLM** 训练（随机遮盖约 15% 词再预测），泛化强。局限是无法直接自回归生成，故不适合对话/续写。
-> - **Encoder-Decoder**：编码器双向编码输入为上下文表示，解码器单向生成但可 cross-attend 编码器输出。优点是 Seq2Seq 任务强；局限是参数/算力成本高、结构复杂、scaling law 下不如 decoder-only 高效。
-> 
-> **为何 LLM 选 Decoder-Only**：见 [[#3.3 为何 decoder-only 成主流]]——统一（理解+生成）、scaling 友好、in-context learning 涌现、无 cross-attn 参数更集中、训练并行（causal mask 一次算所有位置 loss）。
+> - **Decoder-Only**：输入输出共享同一套嵌入；早期被认为"理解弱"，规模化后理解能力涌现，故成主流（为何成主流的完整论证见 [[#3.3 为何 decoder-only 成主流]]）。
+> - **Encoder-Only**：MLM 随机遮盖约 15% 词再预测，泛化强，但无法自回归生成，故不适合对话/续写。
 
 ### 3.3 为何 decoder-only 成主流
 
@@ -180,7 +177,7 @@ print(m(ids).shape)                                  # (2,128,32000)
 > [!warning] 误区清单
 > 1. **以为 decoder-only 只能生成不能理解**：它也能做理解任务（分类/抽取），靠 next-token 目标 + prompt 涌现理解能力，BERT 式双向不是理解唯一路径。
 > 2. **以为有 encoder**：decoder-only 无 encoder、无 cross-attention，只有 causal self-attention。
-> 3. **以为 lm_head 一定 tied**：tied 是省参数的常见做法（Llama-7B tied，70B 不 tied），非强制。
+> 3. **以为 lm_head 一定 tied**：tied 是省参数的常见做法（Llama-7B tied、70B untied），非强制（见 §8.1）。
 > 4. **Pre/Post-LN 混用**：现代 LLM 必须 Pre-LN + RMSNorm，照抄原版 Post-LN 深网不稳。
 > 5. **以为位置编码加在输入**：现代用 [[RoPE]] 作用 Q/K，输入端不加绝对 PE（[[sinusoidal PE]] 才加输入）。
 > 6. **参数量算漏 FFN**：FFN 占 2/3，只算 attention 会严重低估。
@@ -206,10 +203,10 @@ scaling law 指引下，给定算力偏好"深度与宽度协调增长"，过深
 
 ### 8.5 因果目标的统一性
 
-next-token prediction 把理解、生成、推理都压缩进"预测下一词"，是 decoder-only 通用的根基。in-context learning、CoT 都源自该目标的涌现。
+next-token 目标统一理解/生成/推理、催生 in-context learning 与 CoT 的论证见 §3.3；loss 公式与一次前向并行算所有位置 loss 见 §4「因果目标的统一性」。
 
 ---
-相关: [[LLM结构]]、[[causal mask]]、[[logits generation]]、[[多头注意力]]、[[FFN]]、[[残差连接]]、[[layer norm]]、[[位置编码]]、[[KV cache]]
+相关: [[整体目录#6. LLM结构|LLM结构]]、[[causal mask]]、[[logits generation]]、[[多头注意力]]、[[FFN]]、[[残差连接]]、[[layer norm]]、[[位置编码]]、[[KV cache]]
 
 > [!note] 解答：扩展阅读已整合到正文
 > 原"扩展阅读"（三种架构定义/工作原理/优缺点）与正文 [[#3.2 三种 Transformer 架构对比]] 高度重复，已提炼整合为 3.2 表格后的 callout（补 BERT 的 MLM 训练目标、Seq2Seq 适用场景、各架构优缺点对比），原文删除以免冗余。

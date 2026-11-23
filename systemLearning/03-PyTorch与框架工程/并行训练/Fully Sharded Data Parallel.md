@@ -75,4 +75,4 @@ FSDP 有两类常用状态字典：
 
 > FSDP 是 PyTorch 的全分片数据并行，接近 ZeRO-3：每卡只常驻参数、梯度、优化器状态的一个分片；执行某个 block 时 all-gather 参数，反向后 reduce-scatter 梯度。它将常驻模型状态从 $O(P)$ 降至 $O(P/N)$，代价是更频繁的通信。工程上最关键的是 block 级包裹、activation checkpointing、通信 overlap，以及与检查点格式匹配的保存/加载。
 
-相关：[[Distributed Data Parallel]]、[[ZeRO]]、[[Tensor Parallel]]、[[gradient checkpointing]]、[[3D parallelism]]、[[显存结构]]
+相关：[[Distributed Data Parallel]]、[[ZeRO (DeepSpeed)|ZeRO]]、[[Tensor Parallel]]、[[gradient checkpointing]]、[[3D parallelism]]、[[整体目录#34. 显存结构|显存结构]]

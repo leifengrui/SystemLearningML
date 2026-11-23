@@ -1,14 +1,14 @@
 # Inductor
 
-> **所属章节**: [[Compiler组件]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#52. Compiler 组件|Compiler组件]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: Inductor / torch._inductor / codegen backend / Triton codegen / C++ codegen / fusion / epilogue fusion / autotune
 > **难度**: 高（需懂 [[torch.compile]] + [[AOTAutograd]] + [[Triton kernel开发]] + [[fused kernel融合算子]]）
 
 
 ## 1. 一句话定义
 
-**Inductor** 是 `torch.compile` 流水线的**第三段（最终 codegen 后端）**——接 [[AOTAutograd]] 输出的 **joint FX Graph**（前向+反向，已 decomposition + functionalization），做**融合分析**（把相邻 elementwise/norm/reduction op 分组，同组融合成一个 kernel）、**epilogue 融合**（GEMM 后接 bias/activation 在寄存器接不落 HBM）、**codegen**（GPU 生成 [[Triton kernel开发]] 代码、CPU 生成 C++ 代码）、可选 **autotune**（试多 config 选最优），输出编译后的 fused kernel 供运行时调用。它是 compile 提速的**实际执行者**——Dynamo/AOTAutograd 出图，Inductor 把图变成优化 kernel。`max-autotune` 模式让它试多 tile/config，`reduce-overhead` 模式让它叠加 [[CUDA Graph与graph capture]]。是 PyTorch 2.0+ 自动 [[fused kernel融合算子]] 的核心引擎。
+**Inductor** 是 `torch.compile` 流水线的**第三段（最终 codegen 后端）**——接 [[AOTAutograd]] 输出的 **joint FX Graph**（前向+反向，已 decomposition + functionalization），做**融合分析**（把相邻 elementwise/norm/reduction op 分组，同组融合成一个 kernel）、**epilogue 融合**（GEMM 后接 bias/activation 在寄存器接不落 HBM）、**codegen**（GPU 生成 [[Triton kernel开发]] 代码、CPU 生成 C++ 代码）、可选 **autotune**（试多 config 选最优），输出编译后的 fused kernel 供运行时调用。它是 compile 提速的**实际执行者**——Dynamo/AOTAutograd 出图，Inductor 把图变成优化 kernel。
 
 > [!note] 三句话定位
 > - **是什么**：compile 第三段，接 joint graph 融合 + codegen 成 Triton/C++ kernel。
@@ -28,15 +28,15 @@ eager 模式逐 op 走 dispatcher，相邻 elementwise op 各自 HBM 往返（[[
 
 ### 2.3 Triton 作为 GPU codegen 目标
 
-Inductor 不手写 CUDA，而是生成 [[Triton kernel开发]] 代码。原因：Triton 跨 GPU（生成 PTX/SPIRV）、autotune 原生支持、易扩展（Python DSL）。Inductor 把融合组的 op 翻译成 Triton 的 `@triton.jit` + `tl.load`/`tl.store`/`tl.dot`/`tl.reduce`。用户无需手写 Triton，Inductor 自动生成。
+Inductor 不手写 CUDA，而是生成 [[Triton kernel开发]] 代码。原因：Triton 跨 GPU（生成 PTX/SPIRV）、autotune 原生支持、易扩展（Python DSL）。
 
 ### 2.4 epilogue 融合
 
-GEMM（$AB$）后接 bias/activation，若分开 $AB$ 落 HBM 再读。Inductor 借 [[CUTLASS与GEMM]] 的 epilogue 思想，把 GEMM 后的 elementwise 在寄存器接（$AB$ 在寄存器直接接 epilogue），不落 HBM。是 GEMM 路径的优化。
+GEMM（$AB$）后接 bias/activation，若分开 $AB$ 落 HBM 再读。Inductor 借 [[CUTLASS与GEMM]] 的 epilogue 思想把 GEMM 后的 elementwise 在寄存器接、不落 HBM（机制见 §3.5，$I$ 提升见 §4.2）。
 
 ### 2.5 autotune 与 CUDA Graph 集成
 
-`max-autotune` 模式让 Inductor 对 GEMM/attention 等试多 tile/config（BLOCK_M/N/K、num_warps、num_stages），实测 throughput 选最优（类似 Triton 的 `@triton.autotune`）。`reduce-overhead` 模式叠加 [[CUDA Graph与graph capture]]：把 Inductor 生成的 kernel 序列捕获成 graph，replay 压 launch。是 compile 三模式的后端实现。
+`max-autotune` 模式让 Inductor 对 GEMM/attention 等试多 tile/config（BLOCK_M/N/K、num_warps、num_stages），实测 throughput 选最优（类似 Triton 的 `@triton.autotune`）。`reduce-overhead` 模式叠加 [[CUDA Graph与graph capture]]（见 §3.7）。
 
 
 ## 3. 核心概念详解
@@ -108,7 +108,7 @@ configs = [
 # 类似 triton.autotune, 但 Inductor 自动生成试的代码
 ```
 
-`max-autotune` 模式启用。首次编译很慢（每 config 跑），后续跑最优 config。GEMM/attention 收益大，elementwise 小（tile 不敏感）。
+`max-autotune` 模式启用（编译开销见 §4.3 与误区 3）。GEMM/attention 收益大，elementwise 小（tile 不敏感）。
 
 ### 3.7 CUDA Graph 集成（reduce-overhead）
 
@@ -211,7 +211,7 @@ def f(x): return my_custom_op(x)   # 若未在 Inductor 注册 codegen, 走 disp
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：以为 Inductor 手写 CUDA
-> Inductor 生成 **Triton** 代码（GPU），不手写 CUDA。Triton 跨 GPU、autotune 原生、易扩展。CPU 生成 C++。用户不用碰 Triton，Inductor 自动生成。
+> Inductor 生成 **Triton** 代码（GPU），CPU 生成 C++（§3.4），不手写 CUDA。原因见 §2.3。
 
 > [!warning] 误区 2：以为所有 op 都融合
 > GEMM/attention 走专门 kernel（cuBLAS/FlashAttention），不与 elementwise 融（只 epilogue 融）。reduction 单独留（难与 elementwise 完全融合）。Inductor 融合主要在 elementwise/norm 串。
@@ -255,4 +255,4 @@ FSDP2 的 DTensor op（[[DTensor]]）可被 Inductor codegen（生成 DTensor-aw
 Inductor 整理自 PyTorch dev docs "TorchInductor"、`torch/_inductor/` 源码、Inductor tutorial。融合规则/epilogue/autotune 见 `torch/_inductor/fx_passes/` 与 `torch/_inductor/codegen/`。
 
 ---
-相关: [[Compiler组件]] | [[torch.compile]] | [[TorchDynamo]] | [[AOTAutograd]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[fused kernel融合算子]] | [[Roofline模型]] | [[kernel launch overhead]] | [[CUDA Graph与graph capture]] | [[SM utilization]] | [[MFU与算术强度]] | [[activation memory]] | [[Custom C++ CUDA Operator]] | [[dynamic shape]] | [[训推不一致]] | [[FSDP2]] | [[DTensor]]
+相关: [[整体目录#52. Compiler 组件|Compiler组件]] | [[torch.compile]] | [[TorchDynamo]] | [[AOTAutograd]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[fused kernel融合算子]] | [[Roofline模型]] | [[kernel launch overhead]] | [[CUDA Graph与graph capture]] | [[SM utilization]] | [[MFU与算术强度]] | [[activation memory]] | [[Custom C++ CUDA Operator]] | [[dynamic shape]] | [[训推不一致]] | [[FSDP2]] | [[DTensor]]

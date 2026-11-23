@@ -1,7 +1,7 @@
 # MFU与算术强度
 
-> **所属章节**: [[资源核算]]
-> **所属模块**: [[11-显存与内存系统]]
+> **所属章节**: [[整体目录#36. 资源核算|资源核算]]
+> **所属模块**: [[整体目录#十一、显存与内存系统|11-显存与内存系统]]
 > **别名**: MFU / HFU / arithmetic intensity / 算术强度 / 模型 FLOPs 利用率 / 训练效率
 > **难度**: 中（需懂 [[FLOPs计算]] + GPU 算力/带宽特性）
 
@@ -203,10 +203,10 @@ print(f'A100 ridge point = {ridge:.0f} FLOP/byte; I=200 -> compute_bound={cb}')
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[FLOPs计算]]（$C=6ND$ 是分子）、[[参数量计算]]（$N$）、[[GPU硬件结构]]（峰值/带宽/SMEM 的来源）、[[Roofline模型]]（MFU 上限的推导工具）。
+- **上游（依赖）**: [[FLOPs计算]]（$C=6ND$ 是分子）、[[参数量计算]]（$N$）、[[GPU执行模型|GPU硬件结构]]（峰值/带宽/SMEM 的来源）、[[Roofline模型]]（MFU 上限的推导工具）。
 - **下游（应用）**: 训练时间/成本估算（本笔记核心）、训练框架效率对比（Megatron-LM vs DeepSpeed vs 自研）、[[SM utilization]]（GPU 微观利用率，MFU 是宏观对应）、[[overlap strategy]]（提 MFU 的手段）、[[compute bottleneck]]/[[memory bottleneck]]（MFU 低时的诊断目标）。
 - **对比 / 易混**:
-  - **MFU vs [[SM utilization\|SM utilization]]**：MFU 是"模型有用 FLOP / 峰值"（宏观，模型视角）；SM utilization 是"SM 在活跃的时间占比"（微观，GPU 视角）。SM 高不一定 MFU 高（SM 活跃但算的是低效 kernel），MFU 高一定 SM 高。
+  - **MFU vs [[SM utilization]]**：MFU 是"模型有用 FLOP / 峰值"（宏观，模型视角）；SM utilization 是"SM 在活跃的时间占比"（微观，GPU 视角）。SM 高不一定 MFU 高（SM 活跃但算的是低效 kernel），MFU 高一定 SM 高。
   - **MFU vs HFU**：MFU 只计有用 FLOP（$6ND$），HFU 计 GPU 实际执行的全部 FLOP（含 gradient checkpointing 重算）。用 ckpt 时 HFU > MFU。
   - **MFU vs 硬件利用率**：MFU 是 FLOP 维度，硬件利用率还可含带宽利用率、SM 占用率等多维。MFU 是训练场景最常报的一个数。
 
@@ -238,7 +238,7 @@ print(f'A100 ridge point = {ridge:.0f} FLOP/byte; I=200 -> compute_bound={cb}')
 
 1. **提 batch/序列并行度**：增大 GEMM 尺寸，提算术强度，向 compute-bound 靠。
 2. **[[overlap strategy]]**：反向计算与 allreduce 通信 overlap，藏通信于计算。
-3. **kernel fusion**（见 [[算子融合]]）：把归一化+激活+残差等小算子合成一个 kernel，减 kernel launch 和中间读写。
+3. **kernel fusion**（见 [[fused kernel融合算子|算子融合]]）：把归一化+激活+残差等小算子合成一个 kernel，减 kernel launch 和中间读写。
 4. **[[FlashAttention]]**：减 attention 的 HBM 读写（不改 FLOP，但减 memory-bound 段时间）。
 5. **降低非有用 FLOP**：选择性 gradient checkpointing（只重算大的，不全重算），平衡显存与 HFU。
 6. **Tensor Core 友好的形状**：对齐到 16/8 的倍数，让 GEMM 走 Tensor Core 高效路径。
@@ -270,4 +270,4 @@ H100/B200 支持 fp8（峰值翻倍，如 H100 fp8 1979 TFLOPs），但 fp8 训�
 本笔记核心（算术强度、MFU 公式、训练时间估算、40-60% 业界范围、ridge point）整理自 CS336 Lecture 2（PyTorch 与资源核算），与 Lecture 5（GPU）的 Roofline 内容互补。
 
 ---
-相关: [[资源核算]] | [[参数量计算]] | [[FLOPs计算]] | [[Roofline模型]] | [[GPU硬件结构]] | [[SM utilization]] | [[算子融合]] | [[overlap strategy]] | [[compute bottleneck]] | [[memory bottleneck]] | [[ZeRO (DeepSpeed)]]
+相关: [[整体目录#36. 资源核算|资源核算]] | [[参数量计算]] | [[FLOPs计算]] | [[Roofline模型]] | [[GPU执行模型|GPU硬件结构]] | [[SM utilization]] | [[fused kernel融合算子|算子融合]] | [[overlap strategy]] | [[compute bottleneck]] | [[memory bottleneck]] | [[ZeRO (DeepSpeed)]]

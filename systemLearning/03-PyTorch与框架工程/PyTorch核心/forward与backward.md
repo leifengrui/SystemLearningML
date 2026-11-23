@@ -1,7 +1,7 @@
 # forward与backward
 
-> **所属章节**: [[PyTorch核心]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#9. PyTorch核心|PyTorch核心]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 基础（与 [[autograd机制]] 配对理解）
 
 ## 1. 一句话定义
@@ -102,7 +102,7 @@ print(w.is_leaf, w.grad_fn)             # True, None
 ## 6. 与其他知识点的关系
 
 - **上游**: [[nn.Module]]、[[autograd机制]]、[[计算图]]、[[梯度与Jacobian]]
-- **下游**: [[optimizer state管理]]、[[hooks机制]]、[[SGD]]/[[Adam与AdamW]]、[[DDP]]（反向同步梯度）、[[FSDP]]（反向分片 all-gather）
+- **下游**: [[optimizer state管理]]、[[hooks机制]]、[[SGD]]/[[Adam与AdamW]]、[[Distributed Data Parallel|DDP]]（反向同步梯度）、[[Fully Sharded Data Parallel|FSDP]]（反向分片 all-gather）
 - **易混**: forward 用户写、backward autograd 自动跑，不混、不需手写模型 backward
 
 ## 7. 常见误区与易错点
@@ -127,7 +127,7 @@ print(w.is_leaf, w.grad_fn)             # True, None
 > 训推一致性 = 同模型同输入，训练框架（Megatron/DeepSpeed）与推理框架（vLLM/TRT-LLM）算出的 logp 数值一致（误差 < 阈值），RLHF/PPO 的 reward、advantage、importance sampling 都依赖它。
 > - **比 logp 而非 logits/loss**：logits 词表大范围宽逐点噪声大且推理常 kernel 融合不暴露；loss 把 target 混进去更间接；logp = `log_softmax(logits)[token]` 单 token 一标量逐点可比，是 PPO 直接消费的 $\log\pi_\theta(a\mid s)$，log_softmax 数值稳定。
 > - **为何不管 backward**：forward 一致 + 链式法则 + 局部雅可比数学确定 → backward 必然一致（充分条件）；且 backward 校验要构造 loss、跑反向、逐参数比 `.grad`，大模型上 grad 巨大昂贵。只有改了反向 kernel 才需额外验。
-> - **指标**：逐 token 取训练 logp $a$ 与推理 logp $b$ 算 Pearson $r\in[-1,1]$（衡量共线，对 scale/常数偏移不敏感，贴合 advantage 只看相对序），但 Pearson 高绝对差也可能大，故**双指标**：`Pearson>0.99` 且 `max_abs_diff<1e-3`（[待核实] 阈值为常见工程经验值，非硬标准）。不一致来源：bf16/fp8 舍入路径、RMSNorm eps、RoPE/KV cache 量化、kernel 融合改累加顺序。见 [[数值类型与精度]]、[[mixed precision training]]、[[logits generation]]、[[KL散度]]、[[PPO]]。
+> - **指标**：逐 token 取训练 logp $a$ 与推理 logp $b$ 算 Pearson $r\in[-1,1]$（衡量共线，对 scale/常数偏移不敏感，贴合 advantage 只看相对序），但 Pearson 高绝对差也可能大，故**双指标**：`Pearson>0.99` 且 `max_abs_diff<1e-3`（[待核实] 阈值为常见工程经验值，非硬标准）。不一致来源：bf16/fp8 舍入路径、RMSNorm eps、RoPE/KV cache 量化、kernel 融合改累加顺序。见 [[数值类型与精度]]、[[mixed precision training]]、[[logits generation]]、KL散度、[[整体目录#15. PPO（核心）|PPO]]。
 
 ---
-相关: [[PyTorch核心]]、[[autograd机制]]、[[计算图]]、[[nn.Module]]、[[optimizer state管理]]
+相关: [[整体目录#9. PyTorch核心|PyTorch核心]]、[[autograd机制]]、[[计算图]]、[[nn.Module]]、[[optimizer state管理]]

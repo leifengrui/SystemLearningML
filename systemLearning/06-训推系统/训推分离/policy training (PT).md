@@ -1,7 +1,7 @@
 # policy training (PT)
 
-> **所属章节**: [[训推分离]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#20. 训推分离|训推分离]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（总览性，整合训练架构与 RLHF 流程）
 
 ## 1. 一句话定义
@@ -191,7 +191,7 @@ print("PD 将加载此 checkpoint 部署(见 policy deployment (PD).md)")
 - **显存切分**：FSDP/ZeRO-3 切分 $\theta$/optimizer/grad 到多卡，支持大模型；
 - **通信优化**：梯度 all-reduce/gather-scatter 用 NCCL，IB/NVLink 网络加速；
 - **混合精度**：BF16 训练减显存/加速，A100/H100 原生支持。
-详见 [[3D parallelism]]、[[通信机制]]。
+详见 [[3D parallelism]]、[[整体目录#23. 通信机制|通信机制]]。
 
 ### 8.2 PT 的 checkpoint 策略
 
@@ -227,4 +227,4 @@ PT 侧耗月级，PD 侧持续服务。
 这是 [[asynchronous training]] 在 PT-PD 层的延伸。
 
 ---
-相关: [[训推分离]]、[[policy deployment (PD)]]、[[weight sync mechanism]]、[[stale policy problem]]、[[learner worker split]]、[[rollout worker]]、[[asynchronous training]]、[[SFT]]、[[Reward Model]]、[[PPO optimization]]、[[RLHF (PPO)]]、[[3D parallelism]]、[[通信机制]]、[[activation memory]]
+相关: [[训推分离]]、[[policy deployment (PD)]]、[[weight sync mechanism]]、[[stale policy problem]]、[[learner worker split]]、[[rollout worker]]、[[asynchronous training]]、[[SFT]]、[[Reward Model]]、[[PPO optimization]]、[[RLHF (PPO)]]、[[3D parallelism]]、[[整体目录#23. 通信机制|通信机制]]、[[activation memory]]

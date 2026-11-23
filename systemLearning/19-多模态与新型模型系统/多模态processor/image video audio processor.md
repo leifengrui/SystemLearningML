@@ -1,7 +1,7 @@
 # image video audio processor
 
-> **所属章节**: [[多模态processor]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#100. 多模态 processor|多模态processor]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: image processor / video processor / audio processor / 多模态 processor / 预处理器 / media processor / 媒体前处理 / token 化 / 时序对齐
 > **难度**: 中（需懂 [[ViT与vision encoder]]、[[tokenization]]、[[自注意力]]、[[位置编码]]、[[动态分辨率与视觉token]]）
 
@@ -62,19 +62,7 @@ image processor 把原始图（PIL Image / numpy array）→ ViT 输入 tensor�
 4. **to tensor**：HWC → CHW，$[0, 255] \to [0, 1]$。
 5. **patch 切分**：在 ViT 内部做（Conv2d stride=P），不在 processor。
 
-输出 `pixel_values: (B, 3, H, W)` 喂 ViT。
-
-```python
-from PIL import Image
-import numpy as np
-
-def image_process(img_pil, size=336, mean=(0.48, 0.46, 0.41), std=(0.27, 0.26, 0.28)):
-    img = img_pil.convert("RGB").resize((size, size))  # resize
-    arr = np.array(img, dtype=np.float32) / 255.0       # [0, 1]
-    arr = (arr - np.array(mean)) / np.array(std)        # normalize
-    arr = arr.transpose(2, 0, 1)                         # HWC -> CHW
-    return arr  # (3, H, W)
-```
+输出 `pixel_values: (B, 3, H, W)` 喂 ViT（可运行实现见 §5.1）。
 
 ### 3.2 video processor
 
@@ -101,21 +89,7 @@ audio processor 把音频（WAV）→ 音频 token：
 4. **audio encoder**：mel 谱过 whisper encoder / audio tower → 帧级 audio token。
 5. **时间编码**：每 audio token 带时间戳。
 
-输出 `audio_features: (B, T_audio, D_audio)` 喂 audio encoder。
-
-```python
-import librosa
-import numpy as np
-
-def audio_process(wav_path, sr=16000, n_mels=80, n_fft=400, hop=160):
-    y, _ = librosa.load(wav_path, sr=sr)  # PCM 1D 波形
-    mel = librosa.feature.melspectrogram(
-        y=y, sr=sr, n_fft=n_fft, hop_length=hop, n_mels=n_mels
-    )
-    mel = librosa.power_to_db(mel)  # log mel
-    mel = (mel - mel.mean()) / (mel.std() + 1e-6)  # normalize
-    return mel.T  # (T_audio, n_mels) -> 喂 whisper encoder
-```
+输出 `audio_features: (B, T_audio, D_audio)` 喂 audio encoder（可运行实现见 §5.3）。
 
 ### 3.4 token 化
 
@@ -373,7 +347,7 @@ inputs = processor(
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[ViT与vision encoder]]（image processor 是其前端，输出 patch token）、[[tokenization]]（文本 tokenize，processor 把媒体 tokenize 与文本 tokenize 合一）、[[位置编码]]（时间 / 空间位置 embedding）、[[自注意力]]（token 序列下游）、[[动态分辨率与视觉token]]（image processor 的 resize / tile / NaViT 策略）。
-- **下游（应用）**: [[多模态sequence packing]]（processor 输出变长多模态 token 需 packing）、[[多模态batching]]（processor 输出 batch）、LLaVA / Qwen2-VL / VideoChat / PaliGemma / Whisper-VLM、[[新模型接入]]（推理引擎要支持各模态 processor 的输出格式）、[[VLM RL与多模态reward]]（RL 训练时 rollout 用 processor 处理多模态输入）。
+- **下游（应用）**: [[多模态sequence packing]]（processor 输出变长多模态 token 需 packing）、[[整体目录#101. 多模态 batching|多模态batching]]（processor 输出 batch）、LLaVA / Qwen2-VL / VideoChat / PaliGemma / Whisper-VLM、[[新模型接入]]（推理引擎要支持各模态 processor 的输出格式）、[[VLM RL与多模态reward]]（RL 训练时 rollout 用 processor 处理多模态输入）。
 - **对比 / 易混**:
   - **processor vs tokenizer**：tokenizer 是文本 tokenize（子词 → token id），processor 是多模态前处理（媒体 → tensor + 占位 token）。HF 的 `Processor` = `image_processor + tokenizer` 合一。
   - **image processor vs video processor**：前者 2D 空间，后者 3D（+时间），需抽帧 + 时序编码。
@@ -423,13 +397,9 @@ Whisper（Radford et al. 2022）：PCM → 80 mel bin spectrogram → encoder（
 
 VideoChat / Qwen2-VL video processor：抽 8-32 帧 + 每帧 image process + 时序位置编码 + （可选）每帧 resampler 压 token。长视频（几分钟）需分段 + 关键帧采样 + 时序 pooling。
 
-### 8.5 多模态 sequence packing 与 processor
-
-processor 输出变长多模态 token（不同图分辨率不同 token 数），batching 需 [[多模态sequence packing]]——变长 token pack 进固定 batch，attention mask 隔离。是 processor 输出 → batch 的桥梁。
-
-### 8.6 内容来源
+### 8.5 内容来源
 
 整理自 HF transformers `image_processing` / `video_processing` / `audio_processing` 模块源码、whisper 论文、CLIP / SigLIP / Qwen2-VL / VideoChat 技术报告、librosa 文档。具体 normalize 均值 / mel 配置以模型 card 为准。
 
 ---
-相关: [[多模态processor]]、[[ViT与vision encoder]]、[[tokenization]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]、[[多模态batching]]、[[新模型接入]]、[[VLM RL与多模态reward]]
+相关: [[整体目录#100. 多模态 processor|多模态processor]]、[[ViT与vision encoder]]、[[tokenization]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]、[[整体目录#101. 多模态 batching|多模态batching]]、[[新模型接入]]、[[VLM RL与多模态reward]]

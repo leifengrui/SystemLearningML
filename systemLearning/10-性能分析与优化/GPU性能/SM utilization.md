@@ -1,7 +1,7 @@
 # SM utilization
 
-> **所属章节**: [[GPU性能]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#31. GPU性能|GPU性能]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: SM utilization / SM 占用率 / SM occupancy / streaming multiprocessor utilization
 > **难度**: 中高（需懂 GPU 硬件 + roofline）
 
@@ -180,7 +180,7 @@ print(f'256t/32reg/100smem: occupancy={o3:.0%}, warps={w3}, blocks={b3}')
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: GPU 硬件结构（SM/warp/寄存器/smem）、CUDA 编程模型。
-- **下游（应用）**: [[memory bandwidth]]（memory-bound 时 occupancy 不决定 throughput）、[[compute bottleneck]]/[[memory bottleneck]]（occupancy 帮助判断瓶颈类型）、[[kernel launch overhead]]（小 kernel 占不满 SM）、[[torch profiler]]/[[nsys]]（实测 occupancy）。
+- **下游（应用）**: [[memory bandwidth]]（memory-bound 时 occupancy 不决定 throughput）、[[compute bottleneck]]/[[memory bottleneck]]（occupancy 帮助判断瓶颈类型）、[[kernel launch overhead]]（小 kernel 占不满 SM）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（实测 occupancy）。
 - **对比 / 易混**:
   - **SM utilization vs [[GPU utilization]]**：SM utilization 是空间维（SM 多满），[[GPU utilization]] 是时间维（GPU 多忙）。正交维度，需结合看。SM 满但等内存 → [[GPU utilization]] 高但有效 throughput 低。
   - **theoretical occupancy vs achieved occupancy**：理论 occupancy（资源算出的上界）vs 实测 occupancy（运行时 ncu 测的，≤ 理论）。调优看 achieved。
@@ -236,7 +236,7 @@ ncu --metrics sm__warps_active.avg.pct_of_peak_sustained_active \
     --kernel-name regex:attention ./my_program
 ```
 
-输出 achieved occupancy。详见 [[nsys]]（系统级）vs ncu（kernel 级）。
+输出 achieved occupancy。详见 [[nsys (Nsight Systems)|nsys]]（系统级）vs ncu（kernel 级）。
 
 ---
-相关: [[GPU性能]] | [[GPU utilization]] | [[memory bandwidth]] | [[compute bottleneck]] | [[memory bottleneck]] | [[kernel launch overhead]] | [[torch profiler]] | [[nsys]] | [[attention]] | [[FlashAttention]]
+相关: [[整体目录#31. GPU性能|GPU性能]] | [[GPU utilization]] | [[memory bandwidth]] | [[compute bottleneck]] | [[memory bottleneck]] | [[kernel launch overhead]] | [[torch profiler]] | [[nsys (Nsight Systems)|nsys]] | [[自注意力|attention]] | [[FlashAttention]]

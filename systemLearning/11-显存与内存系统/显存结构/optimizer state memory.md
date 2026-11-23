@@ -1,7 +1,7 @@
 # optimizer state memory
 
-> **所属章节**: [[显存结构]]
-> **所属模块**: [[11-显存与内存系统]]
+> **所属章节**: [[整体目录#34. 显存结构|显存结构]]
+> **所属模块**: [[整体目录#十一、显存与内存系统|11-显存与内存系统]]
 > **别名**: optimizer state memory / 优化器状态显存 / optimizer states / Adam states
 > **难度**: 中（需懂 optimizer 原理 + 训练显存构成）
 
@@ -87,7 +87,7 @@ Adam 的 $m, v$ 用 **fp32** 而非 fp16：
 
 - $v$ 是梯度平方累加，数值易下溢（fp16 最小正数 ~6e-8，平方后更小）。
 - $m$ 的指数移动平均需高精度累加（fp16 累加误差大）。
-- fp32 保精度，防训练不稳定（[[训练稳定性工程]]）。
+- fp32 保精度，防训练不稳定（[[整体目录#十二、训练稳定性工程|训练稳定性工程]]）。
 
 故即使混合精度训练（权重/梯度 fp16），optimizer state 仍 fp32，是显存大头。8-bit Adam 用 int8 量化 state 减显存，但有精度风险。
 
@@ -319,7 +319,7 @@ A100 40GB：无 ZeRO 放不下，ZeRO-1 刚好。H100 80GB：无 ZeRO 也能放�
 
 ### 8.6 optimizer state 与训练稳定性
 
-Adam 的 $m, v$ 数值稳定性影响训练：$v$ 下溢（fp16）致除以 0、$m$ 累加误差致方向偏。fp32 state 保稳定。训练 instability（loss spike）有时与 optimizer state 数值有关，[[训练稳定性工程]] 关注。
+Adam 的 $m, v$ 数值稳定性影响训练：$v$ 下溢（fp16）致除以 0、$m$ 累加误差致方向偏。fp32 state 保稳定。训练 instability（loss spike）有时与 optimizer state 数值有关，[[整体目录#十二、训练稳定性工程|训练稳定性工程]] 关注。
 
 ### 8.7 推理无 optimizer state
 
@@ -330,4 +330,4 @@ Adam 的 $m, v$ 数值稳定性影响训练：$v$ 下溢（fp16）致除以 0、
 [[GPU memory snapshot]] 的显存分类中，optimizer state 是大头（~55%）。snapshot 能定位 optimizer state 占比，确认是否需 ZeRO-1/8-bit/offload 优化。
 
 ---
-相关: [[显存结构]] | [[activation memory]] | [[gradient memory]] | [[训练显存估计]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[offloading (CPU-NVMe)]] | [[混合精度]] | [[训练稳定性工程]] | [[GPU memory snapshot]] | [[Data Parallel]] | [[overlap strategy]]
+相关: [[整体目录#34. 显存结构|显存结构]] | [[activation memory]] | [[gradient memory]] | [[训练显存估计]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[offloading (CPU-NVMe)]] | [[mixed precision training|混合精度]] | [[整体目录#十二、训练稳定性工程|训练稳定性工程]] | [[GPU memory snapshot]] | [[Data Parallel]] | [[overlap strategy]]

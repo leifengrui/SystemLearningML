@@ -1,7 +1,7 @@
 # CPU-GPU pipeline stall
 
-> **所属章节**: [[bottleneck分析]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#33. bottleneck分析|bottleneck分析]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: CPU-GPU pipeline stall / host bound / launch bound / CPU 瓶颈 / GPU 饥饿
 > **难度**: 中（需懂 [[kernel launch overhead]] + CPU/GPU 异步执行模型）
 
@@ -200,7 +200,7 @@ print(f'8 workers:        {t*1e3:.1f}ms/step, {bound}')
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[kernel launch overhead]]（launch bound 的物理基础）、CPU-GPU 异步执行模型、Python GIL。
-- **下游（应用）**: [[compute bottleneck]]/[[memory bottleneck]]/[[communication bottleneck]]（其他瓶颈）、[[torch profiler]]/[[nsys]]（测 idle gap）、CUDA Graph/[[torch.compile]]（减 CPU 开销）、dataloader workers/pinned memory（数据加载优化）、LLM 推理调度器（[[continuous batching]] 的 CPU 侧）、[[GPU utilization]]（host-bound 的指标）。
+- **下游（应用）**: [[compute bottleneck]]/[[memory bottleneck]]/[[communication bottleneck]]（其他瓶颈）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（测 idle gap）、CUDA Graph/[[torch.compile]]（减 CPU 开销）、dataloader workers/pinned memory（数据加载优化）、LLM 推理调度器（[[continuous batching]] 的 CPU 侧）、[[GPU utilization]]（host-bound 的指标）。
 - **对比 / 易混**:
   - **host-bound vs [[compute bottleneck]]**：CPU 喂不快 GPU idle vs GPU 算力满。GPU 利用率低（idle）vs 高（满载）。加 GPU 算力对前者无用、对后者有效。
   - **host-bound vs [[communication bottleneck]]**：CPU 喂不快 vs 通信带宽满。都让 GPU idle，但前者 idle 时 CPU 忙、无 NCCL；后者 idle 时有 NCCL kernel 传输。nsys 时间轴区分。
@@ -281,4 +281,4 @@ CPU 线程的函数栈（Python/C++）定位是 dataloader/sync/Python 哪个慢
 nsys + ncu 综合诊断四类瓶颈。
 
 ---
-相关: [[bottleneck分析]] | [[kernel launch overhead]] | [[compute bottleneck]] | [[memory bottleneck]] | [[communication bottleneck]] | [[torch profiler]] | [[nsys]] | [[GPU utilization]] | [[continuous batching]] | [[torch.compile]] | [[KV cache management]] | [[SM utilization]] | [[overlap strategy]]
+相关: [[整体目录#33. bottleneck分析|bottleneck分析]] | [[kernel launch overhead]] | [[compute bottleneck]] | [[memory bottleneck]] | [[communication bottleneck]] | [[torch profiler]] | [[nsys (Nsight Systems)|nsys]] | [[GPU utilization]] | [[continuous batching]] | [[torch.compile]] | [[KV cache management]] | [[SM utilization]] | [[overlap strategy]]

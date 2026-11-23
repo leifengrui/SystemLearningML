@@ -1,7 +1,7 @@
 # optimizer state管理
 
-> **所属章节**: [[PyTorch核心]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#9. PyTorch核心|PyTorch核心]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中等（断点续训、显存账必懂）
 
 ## 1. 一句话定义
@@ -9,7 +9,7 @@
 **优化器状态（optimizer state）** 是除了模型参数 $\theta$ 与梯度 $g$ 之外、优化器**自己存起来跨 step 复用的中间量**——SGD 无（或仅 momentum buffer），AdamW 为每个参数存**一阶矩 $m$ 与二阶矩 $v$** 两个同形状张量。这些状态随参数一起被 `optimizer.state` 字典管理，是**断点续训必须保存、显存账必须计入**的关键对象。
 > [!note] 解答：优化器到底起什么作用？（最白话版）
 >
-> 上面那段定义偏正式，再用一个**生活类比**讲透。下面这个比喻请先在脑子里过一遍，看完你就懂优化器在干嘛了。
+> 再用一个**生活类比**把优化器讲透。
 >
 > ### 一句话白话
 >
@@ -58,11 +58,7 @@
 >
 > ### 那"优化器状态"和优化器啥关系？
 >
-> 优化器是**算法**，状态是它**记的小本本**。Adam 每挪一步都要看历史 $m,v$，所以每步后把新的 $m,v$ 写回小本本，下步再读。这个小本本就是 `optimizer.state`。**断点续训时这个小本本丢了**，Adam 就"失忆"，从零开始估趋势，loss 会跳——所以续训要把小本本和模型权重一起存。这就是本笔记存在的意义。
->
-> ### 一句话总结
->
-> 优化器 = "替你迈那一步"的算法；它用梯度定方向、用历史状态定步长、把参数真的改掉。它记的历史就是"优化器状态"，是续训和显存账的核心。
+> 优化器是**算法**，状态是它**记的小本本**：Adam 每步把新的 $m,v$ 写回、下步再读，这个小本本就是 `optimizer.state`。**续训丢小本本** → Adam"失忆"、loss 跳，必须与权重一起存（§2、误区 1）。
 >
 > 相关：[[SGD]]、[[Adam与AdamW]]、[[forward与backward]]、[[state_dict与load_state_dict]]、[[损失函数分类]]。
 
@@ -71,21 +67,13 @@
 
 > [!note] 解答：什么是优化器？到底在优化什么？
 > 
-> **什么是优化器（Optimizer）**：训练中**把梯度变成参数更新**的算法组件。它接收梯度 $g$、维护跨 step 的状态（momentum / Adam 的 $m,v$）、按规则算出更新量 $\Delta\theta$ 并改进 $\theta$。PyTorch 里是 `torch.optim.Optimizer` 的子类（[[SGD]] / [[Adam与AdamW]]）。它不"定义目标"——目标（损失）由 loss function 给；优化器只管"怎么用梯度去挪参数"。
+> **什么是优化器（Optimizer）**：训练中**把梯度变成参数更新**的算法组件——接收梯度 $g$、维护跨 step 状态（momentum / Adam 的 $m,v$）、算出更新量 $\Delta\theta$ 并改进 $\theta$，即上所说"替你挪参数的那一步"（它不定义目标、不产生梯度）。PyTorch 里是 `torch.optim.Optimizer` 的子类（[[SGD]] / [[Adam与AdamW]]）。
 > 
 > **在优化什么？** = 优化**模型参数 $\theta$**（权重 $W$、bias、LayerNorm 的 $\gamma/\beta$ 等 `nn.Parameter`），让损失 $\mathcal{L}(\theta)$ 下降。不是优化数据、不是优化 loss 函数本身（loss 函数是固定的），而是**沿 $\nabla_\theta\mathcal{L}$ 的反方向迭代调整 $\theta$**，找让 loss 最小的 $\theta^*$：
 > 
 > $$\theta^*=\arg\min_\theta \mathcal{L}(\theta),\quad \theta_{t+1}=\theta_t-\eta\cdot\text{update}_t\quad(\text{update}_t\text{ 由优化器算})$$
 > 
-> **三类对象的分工**（别混）：
-> 
-> | 对象 | 是什么 | 谁管 |
-> |---|---|---|
-> | 参数 $\theta$ | 被优化的对象（权重） | `nn.Module` 持有，进 `state_dict` |
-> | 梯度 $g=\nabla_\theta\mathcal{L}$ | 告诉参数该往哪挪 | backward 填进 `theta.grad` |
-> | 优化器状态 | 帮优化器用历史梯度算更好更新量 | `optimizer.state`，见本笔记 |
-> 
-> **一句话**：优化器 = 用梯度（+历史状态）算更新量、迭代改进参数 $\theta$ 以最小化 loss 的算法。本笔记讲的就是它**跨 step 持有的状态**（momentum / Adam 矩）。另见 [[SGD]]、[[Adam与AdamW]] 的"优化器优化了什么"。
+> 三类对象（参数 $\theta$ / 梯度 $g$ / 优化器状态）的归属见上方 callout；本笔记讲的就是优化器**跨 step 持有的状态**（momentum / Adam 矩）。
 > 
 > 相关：[[SGD]]、[[Adam与AdamW]]、[[forward与backward]]（backward 产 grad，optimizer 消费）、[[state_dict与load_state_dict]]（续训要存 `optimizer.state_dict()`）。
 ## 2. 为什么需要它（动机与背景）
@@ -97,7 +85,7 @@
 
 这些 buffer 不能每步重建（依赖历史），必须由优化器**长期持有**。于是 `torch.optim.Optimizer` 用 `self.state`（`dict{Parameter: dict}`）来存。这也带来两大工程后果：
 
-1. **显存**：AdamW 的优化器状态 = $2\times P$（fp32），是 LLM 训练显存大头，催生 [[FSDP]]/[[ZeRO]] 分片；
+1. **显存**：AdamW 的优化器状态 = $2\times P$（fp32），是 LLM 训练显存大头，催生 [[Fully Sharded Data Parallel|FSDP]]/[[ZeRO (DeepSpeed)|ZeRO]] 分片；
 2. **续训**：只恢复 `model.state_dict()` 不够，Adam 的 $m$/$v$ 丢了 → 优化器"失忆"，损失曲线跳、要重新 warmup，必须同时存 `optimizer.state_dict()`。
 
 ## 3. 核心概念详解
@@ -145,7 +133,7 @@ opt.state        # defaultdict, 键是 Parameter 对象，值是 dict
 > - 参数 bf16: $2P$（或 fp32 master: $4P$）
 > - 梯度 bf16: $2P$
 > - AdamW 状态 fp32: $8P$（$m$ $4P$ + $v$ $4P$）
-> - 合计 ≈ $12P$ 左右（含 master 与激活则更多）。优化器状态占大头 → [[FSDP]]/[[ZeRO]] 把它分片到多卡。详见 [[显存结构]]/[[ZeRO]]。
+> - 合计 ≈ $12P$ 左右（含 master 与激活则更多）。优化器状态占大头 → [[Fully Sharded Data Parallel|FSDP]]/[[ZeRO (DeepSpeed)|ZeRO]] 把它分片到多卡。详见 [[整体目录#34. 显存结构|显存结构]]/[[ZeRO (DeepSpeed)|ZeRO]]。
 
 ### 3.4 `param_groups` 与分组
 
@@ -199,17 +187,7 @@ $$
 >
 > ### 正确写法（已应用）
 >
-> 用 `$$` 包裹整块，且开/闭 `$$` 各自单独成行，中间放 `aligned` 环境：
->
-> ````markdown
-> $$
-> \begin{aligned}
-> m_t &= \beta_1 m_{t-1} + (1-\beta_1) g_t && \text{(exp_avg)}\\
-> v_t &= \beta_2 v_{t-1} + (1-\beta_2) g_t^2 && \text{(exp_avg_sq)}\\
-> \theta_t &\leftarrow \theta_{t-1} - \eta\,\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon}
-> \end{aligned}
-> $$
-> ````
+> 用 `$$` 包裹整块，且开/闭 `$$` 各自单独成行，中间放 `aligned` 环境——即上方已修正的 AdamW 公式块的写法（下方 SGD 块同此格式）。
 >
 > ### 常见误区
 >
@@ -217,10 +195,6 @@ $$
 > - ❌ `$$` 紧贴文字（如 `文字$$x$$文字`）→ 部分 Markdown 解析器不识别，`$$` 两侧最好留空行或空格；
 > - ❌ 开 `$$` 后紧跟内容、闭 `$$` 前紧跟内容且不换行 → Obsidian 一般容忍，但跨行环境（`aligned/cases`）建议开闭各自一行；
 > - ❌ 把 `\begin{aligned}` 写成 `\begin{align}` → `align` 是顶层环境会自己加公式编号，`aligned` 是嵌套环境不编号，多行对齐用 `aligned`。
->
-> ### 为什么本笔记里 SGD 块就对了
->
-> 紧接着的 SGD+momentum 公式（第 133–135 行）用的是 `$$\n...\n$$`，所以它能正常渲染——这正是本块应参照的写法。本次修正后两块格式一致。
 >
 > 相关：[[state_dict与load_state_dict]]（同样使用 `$$` 块）、Obsidian 官方文档 "Math"。
 
@@ -280,7 +254,7 @@ print("groups:", [(g["lr"], g["weight_decay"]) for g in opt3.param_groups])
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[nn.Module]]（参数来源）、[[forward与backward]]（`.grad` 由 backward 产生）、[[SGD]]/[[Adam与AdamW]]（具体优化器算法）。
-- **下游（应用）**: [[state_dict与load_state_dict]]（续训要存 `optimizer.state_dict()`）、[[FSDP]]/[[ZeRO]]（把 AdamW 的 $m,v$ 分片省显存）、[[学习率调度]]（scheduler 写 `param_groups`）、[[显存结构]]（optimizer state 是显存大头）。
+- **下游（应用）**: [[state_dict与load_state_dict]]（续训要存 `optimizer.state_dict()`）、[[Fully Sharded Data Parallel|FSDP]]/[[ZeRO (DeepSpeed)|ZeRO]]（把 AdamW 的 $m,v$ 分片省显存）、[[学习率调度]]（scheduler 写 `param_groups`）、[[整体目录#34. 显存结构|显存结构]]（optimizer state 是显存大头）。
 - **对比 / 易混**:
   - `optimizer.state`（运行时 dict，键=Parameter）vs `optimizer.state_dict()`（可序列化，键=整数索引）。
   - `model.state_dict()` vs `optimizer.state_dict()`：权重 vs 优化器动量，**续训都要存**。
@@ -311,7 +285,7 @@ print("groups:", [(g["lr"], g["weight_decay"]) for g in opt3.param_groups])
 | Adam $v$ | fp32 | $4P$ |
 | 激活 | bf16 | 与序列长度/层数相关 |
 
-合计 ≈ $16P$ + 激活。优化器状态（$8P$）几乎占一半，这是 [[FSDP]] 优先分片 optimizer state 的原因（对应 ZeRO-1）。
+合计 ≈ $16P$ + 激活。优化器状态（$8P$）几乎占一半，这是 [[Fully Sharded Data Parallel|FSDP]] 优先分片 optimizer state 的原因（对应 ZeRO-1）。
 
 ### 8.2 ZeRO 三级分片
 
@@ -319,7 +293,7 @@ print("groups:", [(g["lr"], g["weight_decay"]) for g in opt3.param_groups])
 - **ZeRO-2**：再分片梯度 → $4P+\frac{4P+8P}{N}$。
 - **ZeRO-3**（≈FSDP）：参数也分片 → $\frac{4P+4P+8P}{N}$。
 
-详见 [[ZeRO]]/[[FSDP]]。
+详见 [[ZeRO (DeepSpeed)|ZeRO]]/[[Fully Sharded Data Parallel|FSDP]]。
 
 ### 8.3 `foreach` / `fused` 优化器
 
@@ -330,4 +304,4 @@ PyTorch 2.x 的 `foreach=True` 把多参数同操作合成一个大 kernel，`fu
 DDP 下梯度已 all-reduce 同步，每 rank 的 `param.grad` 相同，故每 rank 维护的 $m,v$ 也天然相同 → 无需额外同步优化器状态。FSDP 下参数分片，每 rank 只对自己分片参数维护 state，天然分片，无需同步。
 
 ---
-相关: [[PyTorch核心]]、[[Adam与AdamW]]、[[state_dict与load_state_dict]]、[[FSDP]]、[[ZeRO]]、[[显存结构]]、[[forward与backward]]
+相关: [[整体目录#9. PyTorch核心|PyTorch核心]]、[[Adam与AdamW]]、[[state_dict与load_state_dict]]、[[Fully Sharded Data Parallel|FSDP]]、[[ZeRO (DeepSpeed)|ZeRO]]、[[整体目录#34. 显存结构|显存结构]]、[[forward与backward]]

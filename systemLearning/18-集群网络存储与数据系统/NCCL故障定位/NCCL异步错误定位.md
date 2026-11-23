@@ -1,14 +1,14 @@
 # NCCL 异步错误定位
 
-> **所属章节**: [[NCCL故障定位]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#93. NCCL 故障定位|NCCL故障定位]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: NCCL 异步错误 / NCCL async error / NCCL 延迟错误上报 / collective 异步 abort / NCCL watchdog / 异步通信错误滞后 / ECONNRESET / NCCL INTERNAL ERROR
 > **难度**: 高（需懂 [[NCCL核心机制]] / [[NCCL backend]] / [[NCCL通信拓扑]] / [[InfiniBand]] / [[RDMA与GPUDirect]] / [[PCIe]] / [[NCCL hang与timeout]] / [[actor deadlock]]）
 
 
 ## 1. 一句话定义
 
-**NCCL 异步错误定位** 是 GPU 集合通信中**"错误已经发生，但因为 NCCL 默认异步执行、错误异步上报、滞后且混乱"** 这一类故障的定位方法。NCCL 的 collective（all-reduce/all-gather/send-recv）默认是**异步**的——调用 `dist.all_reduce()` 只是往 CUDA stream 提交一个 kernel，**立即返回**，真正的通信和计算在 stream 异步执行，错误也**异步上报**（可能延迟到下一次 `wait()`、下一次 collective、甚至几秒后才 surfacing）。结果是：**rank A 的网络/硬件已经出错（如 `ECONNRESET` 连接重置、IB `INTERNAL ERROR`、GPU ECC 不可纠正错误、NCCL `ERROR_IO_ERROR`），但报错滞后、且可能在另一个 rank 上先 surface，导致日志因果错乱、真凶难辨**。定位要靠 `TORCH_NCCL_ASYNC_ERROR_HANDLING=1`（异步错误转同步 abort，让 watchdog 在出错时立刻 abort collective、抛异常，而不是傻等或滞后报）+ `TORCH_NCCL_BLOCKING_WAIT=1`（让 `wait()` 阻塞到完成或超时，错误更早 surface）+ 全 rank `NCCL_DEBUG=INFO` 日志拼接因果。本篇讲**有错误的"卡住/崩溃"**（async error），与 [[NCCL hang与timeout]]（**无错误**卡死，hang）互补——**hang 是"没报错就卡住"，async error 是"报错了但滞后/混乱"**，两者现象都是"卡住/崩溃"但根因与定位路径不同。
+**NCCL 异步错误定位** 是 GPU 集合通信中**"错误已经发生，但因为 NCCL 默认异步执行、错误异步上报、滞后且混乱"** 这一类故障的定位方法。NCCL 的 collective（all-reduce/all-gather/send-recv）默认是**异步**的——调用 `dist.all_reduce()` 只是往 CUDA stream 提交一个 kernel，**立即返回**，真正的通信和计算在 stream 异步执行，错误也**异步上报**（可能延迟到下一次 `wait()`、下一次 collective、甚至几秒后才 surfacing）。结果是：**rank A 的网络/硬件已经出错（如 `ECONNRESET` 连接重置、IB `INTERNAL ERROR`、GPU ECC 不可纠正错误、NCCL `ERROR_IO_ERROR`），但报错滞后、且可能在另一个 rank 上先 surface，导致日志因果错乱、真凶难辨**。定位要靠 `TORCH_NCCL_ASYNC_ERROR_HANDLING=1`（异步错误转同步 abort，让 watchdog 在出错时立刻 abort collective、抛异常，而不是傻等或滞后报）+ `TORCH_NCCL_BLOCKING_WAIT=1`（让 `wait()` 阻塞到完成或超时，错误更早 surface）+ 全 rank `NCCL_DEBUG=INFO` 日志拼接因果。本篇讲**有错误的"卡住/崩溃"**（async error），与 [[NCCL hang与timeout]]（**无错误**卡死，hang）互补（对比见 §3.6）。
 
 > [!note] 三句话定位
 > - **是什么**：NCCL collective 默认异步执行，错误异步上报、滞后且可能在别的 rank 先 surface，定位要靠"同步 abort + 阻塞 wait + 全 rank log 拼因果"。
@@ -132,14 +132,7 @@ nvidia-smi --query-gpu=index,ecc.errors.uncorrected.volatile.total --format=csv
 
 ### 3.5 真凶 vs 表象
 
-async error 定位的核心心法：**先报错的不一定是真凶**。
-
-- rank A 的 NIC 在 $t_0$ 出错；
-- rank A 的错误异步延迟到 $t_0+\Delta$ 才 surface；
-- rank B 因依赖 A 的数据，在 $t_0+\delta$（$\delta<\Delta$）先报 wait timeout；
-- 日志看 B 先报、A 后报，但**真凶是 A**。
-
-定位靠**全 rank 时间戳拼接 + 找最早 error**，不是看谁先 crash。这也是为什么必须每 rank 单独 `NCCL_DEBUG_FILE`——合并日志会丢时间戳因果。
+async error 定位的核心心法：**先报错的不一定是真凶**——因果错乱的机制见 §2.2 的例子、时间模型见 §4.1。定位靠**全 rank 时间戳拼接 + 找最早 error**，不是看谁先 crash。这也是为什么必须每 rank 单独 `NCCL_DEBUG_FILE`——合并日志会丢时间戳因果。
 
 ### 3.6 与 hang 的边界
 
@@ -300,13 +293,13 @@ dmesg --time-format iso 2>/dev/null | grep -iE "mellanox|mlx|ib|nvidia|xid|ecc" 
 ## 7. 常见误区与易错点
 
 > [!warning] 误区1：用旧名 `NCCL_BLOCKING_WAIT` / `NCCL_ASYNC_ERROR_HANDLING`
-> 这是**旧名**（`NCCL_` 前缀）。PyTorch 2.x 推荐 `TORCH_NCCL_BLOCKING_WAIT` / `TORCH_NCCL_ASYNC_ERROR_HANDLING`（`TORCH_` 前缀），语义更明确。旧名兼容但优先用新名，别混用。
+> 旧名（`NCCL_` 前缀）兼容但 PyTorch 2.x 推荐 `TORCH_` 前缀新名，统一用新名、别混用（详见 §3.3 误区框）。
 
 > [!warning] 误区2：把这俩当 NCCL 库的变量
-> 不是。它们是 **PyTorch `torch.distributed` 的环境变量**，控制 ProcessGroupNCCL 的 Python 层行为。NCCL 库自己的变量是 `NCCL_DEBUG`/`NCCL_IB_*` 等（见 [[NCCL hang与timeout]] §3.4）。两套变量，别混。
+> 它们是 **PyTorch `torch.distributed` 层**的环境变量（详见 §3.3 误区框）；NCCL 库自己的变量是 `NCCL_DEBUG`/`NCCL_IB_*` 等（见 [[NCCL hang与timeout]] §3.4）。两套变量，别混。
 
 > [!warning] 误区3：以为先报错的是真凶
-> 异步 = 因果错乱。rank A 出错但延迟 surface，rank B 因依赖 A 先报 timeout。日志看 B 先报、A 后报，但真凶是 A。定位靠**全 rank 时间戳拼接 + 找最早 error**，不是看谁先 crash。**必须每 rank 单独 `NCCL_DEBUG_FILE`**，合并日志丢因果。
+> 异步 = 因果错乱。定位靠**全 rank 时间戳拼接 + 找最早 error**，不是看谁先 crash（机制与做法见 §3.5）。**必须每 rank 单独 `NCCL_DEBUG_FILE`**，合并日志丢因果。
 
 > [!warning] 误区4：不开 ASYNC_ERROR_HANDLING，让坏数据继续跑
 > 默认不 abort，错误进队列，其他 rank 的 collective 继续在坏连接/坏数据上跑，可能产出**静默 corruption**（训练结果错误但不报错），比 hang 更危险。生产必开 `TORCH_NCCL_ASYNC_ERROR_HANDLING=1`，早 abort 早暴露。
@@ -345,11 +338,11 @@ GPU 显存 ECC 不可纠正错误或 XID 是**异步**的——GPU 硬件在出�
 
 ### 8.4 容错训练与 elastic
 
-开了 `TORCH_NCCL_ASYNC_ERROR_HANDLING=1` 后，任何 rank 出错都会 abort 整个 communicator，所有 rank crash——这是"早暴露"的代价。若要单 rank 错不影响其他（容错训练），须**框架层** elastic/restart（如 `torchrun --rdzv`、Ray train 的 fault tolerance），不是 NCCL 层。NCCL 层只负责"早暴露"，恢复交给上层。见 [[20-可靠性与开源工程]] 的 elastic 训练。
+开了 `TORCH_NCCL_ASYNC_ERROR_HANDLING=1` 后，任何 rank 出错都会 abort 整个 communicator，所有 rank crash——这是"早暴露"的代价。若要单 rank 错不影响其他（容错训练），须**框架层** elastic/restart（如 `torchrun --rdzv`、Ray train 的 fault tolerance），不是 NCCL 层。NCCL 层只负责"早暴露"，恢复交给上层。见 [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]] 的 elastic 训练。
 
 ### 8.5 内容来源
 
-整理自 PyTorch distributed 文档（`TORCH_NCCL_BLOCKING_WAIT`/`TORCH_NCCL_ASYNC_ERROR_HANDLING`/`TORCH_NCCL_TRACE_BUFFER_SIZE` FlightRecorder，已联网核实 2.13 文档）、NCCL 官方文档（`NCCL_IB_RETURN_ASYNC_EVENTS` 默认 1 自 2.23，已联网核实 2.30 文档）、[[NCCL核心机制]]/[[NCCL backend]]/[[NCCL通信拓扑]]/[[InfiniBand]]/[[NCCL hang与timeout]]/[[actor deadlock]] 笔记。`NCCL_BLOCKING_WAIT`/`NCCL_ASYNC_ERROR_HANDLING` 为旧名（`NCCL_` 前缀），PyTorch 2.x 推荐 `TORCH_NCCL_` 前缀新名，旧名兼容但优先新名。
+整理自 PyTorch distributed 文档（`TORCH_NCCL_BLOCKING_WAIT`/`TORCH_NCCL_ASYNC_ERROR_HANDLING`/`TORCH_NCCL_TRACE_BUFFER_SIZE` FlightRecorder，已联网核实 2.13 文档）、NCCL 官方文档（`NCCL_IB_RETURN_ASYNC_EVENTS` 默认 1 自 2.23，已联网核实 2.30 文档）、[[NCCL核心机制]]/[[NCCL backend]]/[[NCCL通信拓扑]]/[[InfiniBand]]/[[NCCL hang与timeout]]/[[actor deadlock]] 笔记。
 
 ---
-相关: [[NCCL故障定位]] | [[NCCL核心机制]] | [[NCCL backend]] | [[NCCL通信拓扑]] | [[NCCL hang与timeout]] | [[InfiniBand]] | [[RDMA与GPUDirect]] | [[PCIe]] | [[NVLink与NVSwitch]] | [[all-reduce]] | [[actor deadlock]] | [[集群拓扑感知placement]] | [[18-集群网络存储与数据系统]]
+相关: [[整体目录#93. NCCL 故障定位|NCCL故障定位]] | [[NCCL核心机制]] | [[NCCL backend]] | [[NCCL通信拓扑]] | [[NCCL hang与timeout]] | [[InfiniBand]] | [[RDMA与GPUDirect]] | [[PCIe]] | [[NVLink与NVSwitch]] | [[all-reduce]] | [[actor deadlock]] | [[集群拓扑感知placement]] | [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

@@ -1,7 +1,7 @@
 # Adam与AdamW
 
-> **所属章节**: [[优化器]]
-> **所属模块**: [[01-ML深度学习基础]]
+> **所属章节**: [[整体目录#2. 优化器|优化器]]
+> **所属模块**: [[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 > **难度**: 中级
 
 ## 1. 一句话定义
@@ -184,7 +184,7 @@ PyTorch 2.x 的 `fused=True` 用单 kernel 跑所有参数的 AdamW，减少 ker
 
 ### 8.2 显存占用：Adam 是 3× 模型
 
-Adam state 要存 $m$ 和 $v$，各与参数同大（fp32 下各 4 字节/参数）。加上参数本身 + 梯度，**fp32 训练 ≈ 12 字节/参数 = 3× 模型权重**。这是 [[ZeRO]]、[[FSDP]] 要分片优化的根因 —— 详见 [[optimizer state memory]]。
+Adam state 要存 $m$ 和 $v$，各与参数同大（fp32 下各 4 字节/参数）。加上参数本身 + 梯度，**fp32 训练 ≈ 12 字节/参数 = 3× 模型权重**。这是 [[ZeRO (DeepSpeed)|ZeRO]]、[[Fully Sharded Data Parallel|FSDP]] 要分片优化的根因 —— 详见 [[optimizer state memory]]。
 
 ### 8.3 8-bit Adam /bnb
 
@@ -196,7 +196,7 @@ Lion 用符号更新省 $v$（显存减半）；Sophia 用对角 Hessian 估计�
 
 ### 8.5 与 PPO 的关系
 
-RLHF 的 PPO 也用 AdamW 更新 policy/value，但因 on-policy + clip，lr 和 clip 参数要协同调，见 [[PPO]]。
+RLHF 的 PPO 也用 AdamW 更新 policy/value，但因 on-policy + clip，lr 和 clip 参数要协同调，见 [[整体目录#15. PPO（核心）|PPO]]。
 
 ---
-相关: [[优化器]]、[[SGD]]、[[Momentum]]、[[学习率调度]]、[[梯度裁剪]]、[[loss scaling]]
+相关: [[整体目录#2. 优化器|优化器]]、[[SGD]]、[[Momentum]]、[[学习率调度]]、[[梯度裁剪]]、[[loss scaling]]

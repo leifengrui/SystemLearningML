@@ -1,10 +1,10 @@
 # GPTQ
 
-> **所属章节**: [[量化]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#75. 量化|量化]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: GPTQ / Hessian-based post-training quantization / 二阶后训练量化 / OBQ-based 量化
 > **难度**: 中高（需懂 [[数值类型与精度]] + 二阶优化/Hessian + 矩阵求逆/Cholesky + 量化基本式 + [[memory bandwidth]]）
-> **关联**: 本笔记讲 GPTQ 这一**基于 Hessian 的逐列误差补偿量化方法**的原理（OBQ → Cholesky 稳定 → 逐列量化 + 剩余列补偿）与工程集成；与 [[AWQ]]（一阶激活感知路线）互为对照，同属 [[量化]] 体系。
+> **关联**: 本笔记讲 GPTQ 这一**基于 Hessian 的逐列误差补偿量化方法**的原理（OBQ → Cholesky 稳定 → 逐列量化 + 剩余列补偿）与工程集成；与 [[AWQ]]（一阶激活感知路线）互为对照，同属 [[整体目录#75. 量化|量化]] 体系。
 
 
 ## 1. 一句话定义
@@ -247,4 +247,4 @@ GPTQ 与 AWQ 的 int4 权重推理最终都走 **Marlin**（vLLM 集成的 unive
 GPTQ 整理自 Frantar et al. "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers"（ICLR 2023）、OBS（Hassibi & Stahl 1993）、OBQ（Frantar et al. 2022 "Optimal Brain Quantization"）、AutoGPTQ GitHub、vLLM `--quantization gptq` 文档与 `vllm/model_executor/layers/quantization/gptq/` 源码、Marlin kernel。与 AWQ 对照见 [[AWQ]]。
 
 ---
-相关: [[量化]] | [[AWQ]] | [[INT8推理]] | [[FP4与低比特]] | [[FP8量化方案]] | [[数值类型与精度]] | [[mixed precision training]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[sampling throughput]] | [[loss scaling]]
+相关: [[整体目录#75. 量化|量化]] | [[AWQ]] | [[INT8推理]] | [[FP4与低比特]] | [[FP8量化方案]] | [[数值类型与精度]] | [[mixed precision training]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[sampling throughput]] | [[loss scaling]]

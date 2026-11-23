@@ -1,7 +1,7 @@
 # activation memory
 
-> **所属章节**: [[显存结构]]
-> **所属模块**: [[11-显存与内存系统]]
+> **所属章节**: [[整体目录#34. 显存结构|显存结构]]
+> **所属模块**: [[整体目录#十一、显存与内存系统|11-显存与内存系统]]
 > **别名**: activation memory / 激活显存 / 激活内存 / forward activations
 > **难度**: 中（需懂前向/反向传播 + Transformer 结构）
 
@@ -134,7 +134,7 @@
 > ### 5. 这条线性关系带来的工程后果
 > 
 > - **大 batch 训练显存压力大的主因就是激活**（FLOPs 也线性，但显存是硬约束）。
-> - 显存不够时常用 [[gradient accumulation]]：把 batch=64 拆成 8 次 batch=8 的前向/反向，梯度累加再更新。**每次只存 batch=8 的激活**（激活减 8×），但梯度照样累到 batch=64 等效（梯度张量大小不变）——这就是"激活减、梯度不变"的等价大 batch 技巧。
+> - 显存不够时常用 [[梯度累积与有效batch|gradient accumulation]]：把 batch=64 拆成 8 次 batch=8 的前向/反向，梯度累加再更新。**每次只存 batch=8 的激活**（激活减 8×），但梯度照样累到 batch=64 等效（梯度张量大小不变）——这就是"激活减、梯度不变"的等价大 batch 技巧。
 > - 长序列时还有 $s^2$ 项（attention 矩阵 $b\cdot n_h\cdot s\cdot s$），既线性于 $b$ 又平方于 $s$，所以**长序列 + 大 batch** 是激活显存爆炸的最坏组合，必须靠 [[FlashAttention]] 和 [[gradient checkpointing]] 治理。
 > 
 > ### 6. 一句话速记
@@ -355,7 +355,7 @@ print(f'7B checkpointing 后: {ckpt/1e9:.1f} GB (vs 全激活 {fa/1e9:.1f}, {fa/
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: 前向传播 / 反向传播（activation 的存在理由，详见 [[forward与backward]]、[[autograd机制]]、[[计算图]]）、[[Transformer]]/attention（激活的来源结构）。
+- **上游（依赖）**: 前向传播 / 反向传播（activation 的存在理由，详见 [[forward与backward]]、[[autograd机制]]、[[计算图]]）、Transformer/attention（激活的来源结构）。
 - **下游（应用）**: [[gradient checkpointing]]（重算换激活显存）、[[FlashAttention]]（减 attention 激活的 $s^2$ 项）、[[ZeRO (DeepSpeed)]]/[[Fully Sharded Data Parallel]]（分片激活）、混合精度（减半激活）、sequence parallelism（切分激活）、[[offloading (CPU-NVMe)]]（激活卸载到 CPU）、[[memory bottleneck]]（激活读带宽是反向 memory-bound 主因）、[[GPU memory snapshot]]（诊断激活占用）、[[训练显存估计]]（激活是训练峰值显存公式 $M\approx 16N+M_{\text{act}}$ 的动态项，与 batch/seq 相关）。
 - **对比 / 易混**:
   - **activation vs [[gradient memory\|gradient]]**：前向中间（供反向用）vs 反向梯度（供 optimizer 用）。前者线性于 batch+$s^2$，后者与 batch 无关。
@@ -421,4 +421,4 @@ Megatron 的 sequence parallelism：把非 attention 部分的激活（LN、drop
 反向传播时读激活算梯度，是 memory-bound（激活读带宽是瓶颈，[[memory bottleneck]]）。减激活（checkpointing/FA）不仅省显存（静态容量），也减带宽（动态读取），提反向 throughput。是显存 + 带宽的双重优化。
 
 ---
-相关: [[显存结构]] | [[gradient memory]] | [[optimizer state memory]] | [[训练显存估计]] | [[gradient checkpointing]] | [[FlashAttention]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[offloading (CPU-NVMe)]] | [[memory bottleneck]] | [[GPU memory snapshot]] | [[KV cache management]] | [[Transformer]] | [[attention]] | [[混合精度]]
+相关: [[整体目录#34. 显存结构|显存结构]] | [[gradient memory]] | [[optimizer state memory]] | [[训练显存估计]] | [[gradient checkpointing]] | [[FlashAttention]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[offloading (CPU-NVMe)]] | [[memory bottleneck]] | [[GPU memory snapshot]] | [[KV cache management]] | Transformer | [[自注意力|attention]] | [[mixed precision training|混合精度]]

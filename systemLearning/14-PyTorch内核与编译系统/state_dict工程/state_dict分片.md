@@ -1,14 +1,14 @@
 # state_dict分片
 
-> **所属章节**: [[state_dict工程]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#56. state_dict 工程|state_dict工程]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: state_dict 分片 / SHARDED_STATE_DICT / FULL_STATE_DICT / LOCAL_STATE_DICT / FSDP state_dict 类型 / 分片 state_dict
 > **难度**: 中（需懂 [[state_dict与load_state_dict]] + [[FSDP2]] + [[distributed checkpoint]]）
 
 
 ## 1. 一句话定义
 
-**state_dict 分片** 是 FSDP（[[Fully Sharded Data Parallel|FSDP1]] 与 [[FSDP2]]）对模型 `state_dict` 的**三种组织格式**选择——**`FULL_STATE_DICT`**（rank 0 先 all-gather 把所有 shard param unshard 成完整 model 再 `torch.save`，内存爆但跨框架通用、是 HF/megatron 互转的中间态）、**`SHARDED_STATE_DICT`**（每 rank 只暴露自己的 local 片 state_dict，用 [[distributed checkpoint|DCP]] 存分片 + metadata，省内存、支持跨拓扑 resharding，是 FSDP2 原生格式）、**`LOCAL_STATE_DICT`**（存 FSDP 内部 pre-shard 的 local param，历史遗留、不推荐）。用户通过 `FSDP.state_dict_type(model, StateDictType.SHARDED_STATE_DICT)` 上下文管理器切换，让 `model.state_dict()` / `model.load_state_dict()` 返回/接受对应格式。它是 checkpoint 流程的**格式选择层**（决定 state_dict 长什么样），底层存取由 DCP（`SHARDED`）或 `torch.save`（`FULL`）实现，上层策略（async/incremental）由 [[checkpointing策略]] 定。
+**state_dict 分片** 是 FSDP（[[Fully Sharded Data Parallel|FSDP1]] 与 [[FSDP2]]）对模型 `state_dict` 的**三种组织格式**选择——**`FULL_STATE_DICT`**（rank 0 先 all-gather 把所有 shard param unshard 成完整 model 再 `torch.save`，内存爆但跨框架通用、是 HF/megatron 互转的中间态）、**`SHARDED_STATE_DICT`**（每 rank 只暴露自己的 local 片 state_dict，用 [[distributed checkpoint|DCP]] 存分片 + metadata，省内存、支持跨拓扑 resharding，是 FSDP2 原生格式）、**`LOCAL_STATE_DICT`**（存 FSDP 内部 pre-shard 的 local param，历史遗留、不推荐）。用户通过 `FSDP.state_dict_type(model, StateDictType.SHARDED_STATE_DICT)` 上下文管理器切换，让 `model.state_dict()` / `model.load_state_dict()` 返回/接受对应格式。它是 checkpoint 流程的**格式选择层**（决定 state_dict 长什么样），底层存取由 DCP（`SHARDED`）或 `torch.save`（`FULL`）实现，上层策略（async/incremental）由 [[gradient checkpointing|checkpointing策略]] 定。
 
 > [!note] 三句话定位
 > - **是什么**：FSDP state_dict 的三种格式（FULL=聚合完整/SHARDED=per-rank 分片/LOCAL=pre-shard 遗留），用上下文管理器切换。
@@ -30,7 +30,7 @@ FSDP（1/2）的 param 是 shard 的（每 rank 只存片）。直接 `model.sta
 
 ### 2.3 格式选择的解耦
 
-state_dict 分片是**格式选择层**：决定 `state_dict()` 返回什么。底层存取（DCP 或 torch.save）与上层策略（async/incremental，见 [[checkpointing策略]]）解耦。用户只选格式，DCP/torch.save 透明。
+state_dict 分片是**格式选择层**：决定 `state_dict()` 返回什么。底层存取（DCP 或 torch.save）与上层策略（async/incremental，见 [[gradient checkpointing|checkpointing策略]]）解耦。用户只选格式，DCP/torch.save 透明。
 
 ### 2.4 跨框架互转的枢纽
 
@@ -199,7 +199,7 @@ with FSDP.state_dict_type(model, StateDictType.SHARDED_STATE_DICT):
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[state_dict与load_state_dict]]（state_dict 抽象）、[[FSDP2]]/[[Fully Sharded Data Parallel|FSDP1]]（param 是 shard 的，需选格式）、[[distributed checkpoint]]（SHARDED 的实现）。
-- **下游（应用）**: [[checkpoint转换]]（FULL 作互转中间态）、[[checkpointing策略]]（async/incremental 的格式基础）、[[optimizer state memory]]（optimizer state 分片）、HF/megatron 互转。
+- **下游（应用）**: [[checkpoint转换]]（FULL 作互转中间态）、[[gradient checkpointing|checkpointing策略]]（async/incremental 的格式基础）、[[optimizer state memory]]（optimizer state 分片）、HF/megatron 互转。
 - **对比 / 易混**:
   - **SHARDED vs FULL vs LOCAL**：见 3.1，per-rank 分片+DCP vs rank 0 聚合+torch.save vs pre-shard 遗留。
   - **state_dict 分片 vs [[distributed checkpoint]]**：state_dict 分片是格式选择层（决定 state_dict 长什么样），DCP 是 SHARDED 的底层实现（per-rank 文件+metadata+resharding）。前者是 API 选择，后者是机制。
@@ -237,7 +237,7 @@ with FSDP.state_dict_type(model, StateDictType.SHARDED_STATE_DICT):
 
 FSDP 提供 `FSDP.optim_state_dict(model, opt)` / `FSDP.optim_state_to_load` 把 optimizer state 也按格式分片/聚合。SHARDED 存分片 optimizer state（省），FULL 聚合（爆）。是 optimizer state memory 的配套。详见 [[optimizer state memory]]。
 
-### 8.2 与 [[checkpointing策略]] 的协同
+### 8.2 与 [[gradient checkpointing|checkpointing策略]] 的协同
 
 state_dict 分片是格式层，checkpointing 策略是策略层（何时存、async/incremental）。如 async checkpoint 用 SHARDED（DCP thread mode）+ 策略定何时触发。incremental 用 SHARDED 选 param 存。两者解耦。
 
@@ -250,4 +250,4 @@ FULL 只 rank 0 存（其他 rank state_dict 空）。存时 `if rank == 0: torc
 state_dict 分片整理自 PyTorch dev docs "FSDP state_dict type"、`torch/distributed/fsdp/` 源码、FSDP state_dict RFC。三种格式的对比见 FSDP 文档。与 DCP/checkpoint 转换的关系见 [[distributed checkpoint]]/[[checkpoint转换]]。
 
 ---
-相关: [[state_dict工程]] | [[state_dict与load_state_dict]] | [[FSDP2]] | [[Fully Sharded Data Parallel]] | [[distributed checkpoint]] | [[checkpoint转换]] | [[checkpointing策略]] | [[optimizer state memory]] | [[gradient checkpointing]]
+相关: [[整体目录#56. state_dict 工程|state_dict工程]] | [[state_dict与load_state_dict]] | [[FSDP2]] | [[Fully Sharded Data Parallel]] | [[distributed checkpoint]] | [[checkpoint转换]] | [[gradient checkpointing|checkpointing策略]] | [[optimizer state memory]] | [[gradient checkpointing]]

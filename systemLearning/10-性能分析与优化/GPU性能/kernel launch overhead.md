@@ -1,7 +1,7 @@
 # kernel launch overhead
 
-> **所属章节**: [[GPU性能]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#31. GPU性能|GPU性能]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: kernel launch overhead / kernel 启动开销 / launch latency / CPU dispatch overhead
 > **难度**: 中（需懂 CUDA stream + CPU-GPU 异步）
 
@@ -196,7 +196,7 @@ print(f'CUDA graph: {(exec_total+graph_launch)/1e3:.2f}ms, launch 占比 {graph_
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: CUDA stream/异步模型、CPU-GPU 协同。
-- **下游（应用）**: [[CPU-GPU pipeline stall]]（launch 瓶颈的下游表现）、[[SM utilization]]（launch-bound 时 SM 空闲）、[[memory bandwidth]]（fusion 同时优化 launch 和带宽）、[[torch profiler]]/[[nsys]]（测 launch 开销）。
+- **下游（应用）**: [[CPU-GPU pipeline stall]]（launch 瓶颈的下游表现）、[[SM utilization]]（launch-bound 时 SM 空闲）、[[memory bandwidth]]（fusion 同时优化 launch 和带宽）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（测 launch 开销）。
 - **对比 / 易混**:
   - **launch overhead vs [[memory bandwidth]] 瓶颈**：launch 是 CPU 提交开销（CPU-bound，GPU 空闲），bandwidth 是数据供给不足（memory-bound，GPU 有 kernel 但等数据）。两者都让 GPU 慢，但根因和解法不同。
   - **launch overhead vs [[kernel launch overhead]]**（自身，无对比）。
@@ -221,7 +221,7 @@ print(f'CUDA graph: {(exec_total+graph_launch)/1e3:.2f}ms, launch 占比 {graph_
 > fusion 减 launch，但更大收益是**减中间结果写回 HBM**（[[memory bandwidth]] 优化）。如 elementwise+activation 融合，中间结果留 register/smem，不写 HBM。launch 是次要收益。
 
 > [!warning] 误区 5：混淆 launch-bound 与 memory-bound
-> launch-bound：GPU 完全空闲（没 kernel 执行），因 CPU 提交慢。memory-bound：GPU 有 kernel 但等数据。都让 [[GPU utilization]] 低，但解法不同（graph vs 带宽优化）。需 [[nsys]] trace 区分。
+> launch-bound：GPU 完全空闲（没 kernel 执行），因 CPU 提交慢。memory-bound：GPU 有 kernel 但等数据。都让 [[GPU utilization]] 低，但解法不同（graph vs 带宽优化）。需 [[nsys (Nsight Systems)|nsys]] trace 区分。
 
 
 ## 8. 延伸细节
@@ -249,7 +249,7 @@ nsys profile -t cuda ./my_program
 # 大 gap = launch overhead 暴露 = CPU-bound
 ```
 
-[[nsys]] 的 timeline 直观显示 kernel 间空隙（GPU 空闲等 CPU）。
+[[nsys (Nsight Systems)|nsys]] 的 timeline 直观显示 kernel 间空隙（GPU 空闲等 CPU）。
 
 ### 8.5 multi-stream 并发
 
@@ -260,4 +260,4 @@ nsys profile -t cuda ./my_program
 除 launch，CPU 端还有 Python 开销（PyTorch 的 dispatcher、autograd、Python 调用栈）。LLM 推理的 Python 端每 token 可能花 ms 级（远超 launch）。torch.compile 的 graph capture 把 Python 端也摊掉。生产 LLM 推理必走 compiled/graph 模式，避免 Python+launch 双重开销。
 
 ---
-相关: [[GPU性能]] | [[CPU-GPU pipeline stall]] | [[SM utilization]] | [[memory bandwidth]] | [[GPU utilization]] | [[torch profiler]] | [[nsys]] | [[torch.compile]] | [[FlashAttention]] | [[continuous batching]]
+相关: [[整体目录#31. GPU性能|GPU性能]] | [[CPU-GPU pipeline stall]] | [[SM utilization]] | [[memory bandwidth]] | [[GPU utilization]] | [[torch profiler]] | [[nsys (Nsight Systems)|nsys]] | [[torch.compile]] | [[FlashAttention]] | [[continuous batching]]

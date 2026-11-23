@@ -1,14 +1,14 @@
 # WebDataset
 
-> **所属章节**: [[数据格式]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#95. 数据格式|数据格式]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: WebDataset / tar shard / shard / 顺序读 / 大规模训练数据加载 / wds
 > **难度**: 中（需懂 [[本地NVMe与对象存储]] + 顺序 vs 随机读 + 分布式数据并行 + [[batch与mini-batch]]）
 
 
 ## 1. 一句话定义
 
-**WebDataset** 是面向**大规模训练**的**数据加载格式与库**——把大量样本（图/文/音/任意二进制）打包成**大 tar 文件（称为 shard）**，每个 tar 内含按样本分组的多个文件（如 `sample-000001.jpg`、`sample-000001.txt`、`sample-000001.cls`），训练时**顺序流式读 tar**（不解压到磁盘、不需随机 seek），**对每个 shard 内顺序读、跨 shard 分布式分配**（不同 worker 读不同 shard），把"百万小文件随机读慢"变成"少量大 shard 顺序读吞吐高"，**特别契合对象存储**（对象存储顺序 GET 大对象高效、随机 GET 小文件慢且 LIST 慢）。三大要素：**shard**（tar 分片，64 MB–1 GB，分布式读单元）、**顺序读**（流式 tar，无随机访问，对象存储友好）、**shuffle**（shard 内可随机乱序 buffer、跨 shard 顺序保留）。大规模训练必须用 WebDataset 的理由：百万小文件随机读——对象存储每 GET 10–100 ms、LIST 1000/页慢、本地盘随机 IOPS 也撑不住，**打包成大 shard 顺序读**把单盘/单对象带宽（GB/s 级）吃满，吞吐比小文件随机读高几十倍；同时 tar 是流式格式，可直接 `pipe:` 从 `aws s3 cp -` 流式拉，不落本地盘。与 [[Parquet]] 对比：Parquet 是**列存结构化表格**（文本+标签+特征，列裁剪压缩），WebDataset 是**行式媒体流**（图/音/任意二进制样本流式）；与 [[Arrow]] 对比：Arrow 是内存列存，WebDataset 是磁盘 tar 流。常配套：媒体样本用 WebDataset shard，元数据/特征用 Parquet，内存用 Arrow。
+**WebDataset** 是面向**大规模训练**的**数据加载格式与库**——把大量样本（图/文/音/任意二进制）打包成**大 tar 文件（称为 shard）**，每个 tar 内含按样本分组的多个文件（如 `sample-000001.jpg`、`sample-000001.txt`、`sample-000001.cls`），训练时**顺序流式读 tar**（不解压到磁盘、不需随机 seek），**对每个 shard 内顺序读、跨 shard 分布式分配**（不同 worker 读不同 shard），把"百万小文件随机读慢"变成"少量大 shard 顺序读吞吐高"（动机与量化见 §2 / §4），**特别契合对象存储**（顺序 GET 大对象高效；tar 是流式格式，可直接 `pipe:` 从 `aws s3 cp -` 流式拉，不落本地盘）。三大要素：**shard**（tar 分片，64 MB–1 GB，分布式读单元）、**顺序读**（流式 tar，无随机访问，对象存储友好）、**shuffle**（shard 内缓冲乱序、跨 shard 交错）。与 [[Parquet]]（列存结构化表格）、[[Arrow]]（内存列存）的分工对比见 §3.6——常配套：媒体样本用 WebDataset shard，元数据/特征用 Parquet，内存用 Arrow。
 
 > [!note] 三句话定位
 > - **是什么**：样本打包成大 tar shard，顺序流式读 + 按 shard 分布式分配，变随机小文件读为顺序大对象读。
@@ -201,7 +201,7 @@ ds = (wds.WebDataset("train-{000000..000999}.tar",
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：shard 内能高效随机跳读
-> 不能。tar 是顺序流，跳读要 seek 整 tar。随机靠缓冲 shuffle 或跨 shard 交错。要真随机需离线打乱打包。
+> 不能（机制见 §2.4 误区框）。随机靠缓冲 shuffle 或跨 shard 交错，真随机需离线打乱打包。
 
 > [!warning] 误区 2：shuffle(1000) = 全局随机
 > 只是 1000-local 缓冲随机。要更强随机需跨 shard 交错 + shard 顺序随机化，或离线打乱。
@@ -210,7 +210,7 @@ ds = (wds.WebDataset("train-{000000..000999}.tar",
 > 大 shard 顺序带宽好但缓冲内存大、单 shard 坏损失大。64 MB–1 GB 折中，常见 ~256–500 MB。
 
 > [!warning] 误区 4：WebDataset 只读对象存储
-> 本地 NVMe、[[并行文件系统]]、HTTP 流都行。`pipe:` / `http://` / 本地路径皆可。只是顺序流天然契合对象存储。
+> 本地 NVMe、[[并行文件系统]]、HTTP 流都行（见 §2.4 误区框）。只是顺序流天然契合对象存储。
 
 > [!warning] 误区 5：用 wds 就不用再想数据本地性
 > 跨节点读对象存储仍有网络/出口费。大规模训练把当前 epoch shard 预取到本地 NVMe 或就近的 [[并行文件系统]] 更稳。
@@ -241,4 +241,4 @@ WebDataset 按**扩展名**自动解码（`.jpg`→PIL、`.txt`→str、`.cls`�
 WebDataset 概念、shard/shuffle/decode API、`pipe:` 流式来自 tmbdev/WebDataset 官方文档与 Paddle webdataset 对照。shard 大小 64 MB–1 GB、吞吐对比为典型经验值，强依赖数据/硬件，关键数量级（顺序 vs 随机几十倍、GB/s 顺序带宽）稳定。`tarstreaming` 来自 MLCommons 文档。
 
 ---
-相关: [[数据格式]] | [[Parquet]] | [[Arrow]] | [[本地NVMe与对象存储]] | [[并行文件系统]] | [[Ray Data]] | [[Spark执行模型]] | [[batch与mini-batch]] | [[FLOPs计算]]
+相关: [[整体目录#95. 数据格式|数据格式]] | [[Parquet]] | [[Arrow]] | [[本地NVMe与对象存储]] | [[并行文件系统]] | [[Ray Data]] | [[Spark执行模型]] | [[batch与mini-batch]] | [[FLOPs计算]]

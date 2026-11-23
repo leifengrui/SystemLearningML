@@ -1,14 +1,14 @@
 # NCCL hang 与 timeout
 
-> **所属章节**: [[NCCL故障定位]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#93. NCCL 故障定位|NCCL故障定位]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: NCCL 卡住 / NCCL 挂起 / NCCL 死等 / collective hang / NCCL timeout / watchdog timeout / 集合通信死锁
 > **难度**: 中高（需懂 [[NCCL核心机制]] / [[NCCL backend]] / [[NCCL通信拓扑]] / [[InfiniBand]] / [[RDMA与GPUDirect]] / [[PCIe]] / [[actor deadlock]]）
 
 
 ## 1. 一句话定义
 
-**NCCL hang 与 timeout** 是 GPU 集合通信最常见的**"卡住不动"类故障**的总称——**hang** 指某个集合通信（all-reduce/all-gather/send-recv）**有 rank 没有参与**（crash/未到调用点/网络断了），导致**已到达的 rank 在 NCCL 的 wait 里无限阻塞**，进程不报错也不前进；**timeout** 指这个阻塞**超过阈值后被打破**（PyTorch NCCL 后端默认 **10 分钟**超时，由 `init_process_group(timeout=...)` 控制；超时后 collective 被异步 abort、进程 crash），或 IB 层的 `NCCL_IB_TIMEOUT`（默认 20，约 4.3s/重试 ×7 ≈ 30s）先报网络错误。原因五花八门——**rank crash/OOM、collective 顺序不一致死锁、网络中断、IB 子网 SM 故障、PFC 暂停风暴、防火墙挡端口、GPU ECC 错误、某 rank 落后/挂起**。定位靠一套 **NCCL debug 环境变量**（`NCCL_DEBUG=INFO`、`NCCL_DEBUG_SUBSYS`、`NCCL_DEBUG_FILE`、`NCCL_TOPO_DUMP_FILE`、`NCCL_P2P_DISABLE`、`NCCL_IB_DISABLE`、`NCCL_SHM_DISABLE`）+ 硬件体检（`nvidia-smi`/`ibstat`）+ 看哪个 rank 卡在哪步。本篇讲 **hang/timeout（无错误卡死型）**，与 [[NCCL异步错误定位]]（有错误但异步上报滞后型）互补——**hang 是"没报错就卡住"，async error 是"报错了但滞后/混乱"**，两者现象都是"卡住"但根因与定位路径不同。
+**NCCL hang 与 timeout** 是 GPU 集合通信最常见的**"卡住不动"类故障**的总称——**hang** 指某个集合通信（all-reduce/all-gather/send-recv）**有 rank 没有参与**（crash/未到调用点/网络断了），导致**已到达的 rank 在 NCCL 的 wait 里无限阻塞**，进程不报错也不前进；**timeout** 指这个阻塞**超过阈值后被打破**（PyTorch NCCL 后端默认 **10 分钟**超时，由 `init_process_group(timeout=...)` 控制；超时后 collective 被异步 abort、进程 crash），或 IB 层的 `NCCL_IB_TIMEOUT`（默认 20，约 4.3s/重试 ×7 ≈ 30s）先报网络错误。原因五花八门——**rank crash/OOM、collective 顺序不一致死锁、网络中断、IB 子网 SM 故障、PFC 暂停风暴、防火墙挡端口、GPU ECC 错误、某 rank 落后/挂起**。定位靠一套 **NCCL debug 环境变量**（`NCCL_DEBUG=INFO`、`NCCL_DEBUG_SUBSYS`、`NCCL_DEBUG_FILE`、`NCCL_TOPO_DUMP_FILE`、`NCCL_P2P_DISABLE`、`NCCL_IB_DISABLE`、`NCCL_SHM_DISABLE`）+ 硬件体检（`nvidia-smi`/`ibstat`）+ 看哪个 rank 卡在哪步。本篇讲 **hang/timeout（无错误卡死型）**，与 [[NCCL异步错误定位]]（有错误但异步上报滞后型）互补（对比见 §6）。
 
 > [!note] 三句话定位
 > - **是什么**：集合通信某 rank 没参与，其他 rank 在 NCCL wait 里无限阻塞（hang）；阻塞超 10 分钟被 PyTorch watchdog abort（timeout），或 IB 层 30s 报网络错误。
@@ -20,7 +20,7 @@
 
 ### 2.1 集合通信是"全员到齐"语义
 
-[[all-reduce]]/[[all-gather]] 等集合通信要求**所有参与 rank 都到达调用点**，否则无法完成（reduce 要凑齐所有输入）。这是隐式 barrier——一个 rank 没到，其他 rank 都在 NCCL 的 wait 里阻塞等待。这与点对点 send/recv 不同（send/recv 一方没到另一方可阻塞或报错，但不牵连全局）。
+[[all-reduce]]/[[AllGather|all-gather]] 等集合通信要求**所有参与 rank 都到达调用点**，否则无法完成（reduce 要凑齐所有输入）。这是隐式 barrier——一个 rank 没到，其他 rank 都在 NCCL 的 wait 里阻塞等待。这与点对点 send/recv 不同（send/recv 一方没到另一方可阻塞或报错，但不牵连全局）。
 
 ### 2.2 一个 rank 出问题，全体卡死
 
@@ -275,7 +275,7 @@ dmesg --time-format iso 2>/dev/null | grep -iE "nvidia|mellanox|mlx|ib|ecc|xid" 
 ## 7. 常见误区与易错点
 
 > [!warning] 误区1：以为有 `NCCL_TIMEOUT` 环境变量
-> 没有。PyTorch NCCL 超时是 `init_process_group(timeout=...)` 参数（默认 10min NCCL / 30min gloo）。NCCL 自己管的是 `NCCL_IB_TIMEOUT`（IB RC，默认 20）。别把 PyTorch timeout 和 IB timeout 混为一谈。
+> 没有（详解见 §3.2 误区框）——PyTorch 超时是 `init_process_group(timeout=...)` 参数，NCCL 自己只有网络层的 `NCCL_IB_TIMEOUT`。别混为一谈。
 
 > [!warning] 误区2：以为 hang 会很快报错
 > 不会。纯 hang（机内/逻辑死锁）要等满 10 分钟 PyTorch timeout。跨机 hang 可能 30s 报 IB 错（先于 timeout）。故生产**必开 `TORCH_NCCL_ASYNC_ERROR_HANDLING=1` + 调短 timeout + watchdog 监控**，别傻等。
@@ -328,4 +328,4 @@ PyTorch 2.x 起，`TORCH_NCCL_TRACE_BUFFER_SIZE` 开启 NCCL 通信的 flight re
 整理自 NCCL 官方文档（`NCCL_DEBUG`/`NCCL_DEBUG_FILE`/`NCCL_DEBUG_SUBSYS`/`NCCL_TOPO_DUMP_FILE`/`NCCL_P2P_DISABLE`/`NCCL_SHM_DISABLE`/`NCCL_IB_DISABLE`/`NCCL_IB_TIMEOUT`/`NCCL_IB_RETRY_CNT`/`NCCL_IB_RETURN_ASYNC_EVENTS`/`NCCL_TOPO_FILE`，已联网核实 2.30 文档）、PyTorch distributed 文档（`init_process_group` timeout 默认 10min NCCL/30min 其他，`TORCH_NCCL_BLOCKING_WAIT`/`TORCH_NCCL_ASYNC_ERROR_HANDLING`/`TORCH_NCCL_TRACE_BUFFER_SIZE` FlightRecorder，已联网核实 2.13 文档）、[[NCCL核心机制]]/[[NCCL backend]]/[[InfiniBand]]/[[actor deadlock]] 笔记。`NCCL_DESC_ORDER` 环境变量未在官方文档找到，语义待核实；channel/算法调整用 `NCCL_MAX/MIN_NCHANNELS`/`NCCL_ALGO` 替代。
 
 ---
-相关: [[NCCL故障定位]] | [[NCCL核心机制]] | [[NCCL backend]] | [[NCCL通信拓扑]] | [[NCCL异步错误定位]] | [[InfiniBand]] | [[RoCE]] | [[RDMA与GPUDirect]] | [[PCIe]] | [[NVLink与NVSwitch]] | [[actor deadlock]] | [[集群拓扑感知placement]] | [[18-集群网络存储与数据系统]]
+相关: [[整体目录#93. NCCL 故障定位|NCCL故障定位]] | [[NCCL核心机制]] | [[NCCL backend]] | [[NCCL通信拓扑]] | [[NCCL异步错误定位]] | [[InfiniBand]] | [[RoCE]] | [[RDMA与GPUDirect]] | [[PCIe]] | [[NVLink与NVSwitch]] | [[actor deadlock]] | [[集群拓扑感知placement]] | [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

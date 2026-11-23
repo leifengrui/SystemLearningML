@@ -1,14 +1,14 @@
 # gradient explosion and vanishing
 
-> **所属章节**: [[数值稳定]]
-> **所属模块**: [[12-训练稳定性工程]]
+> **所属章节**: [[整体目录#37. 数值稳定|数值稳定]]
+> **所属模块**: [[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]
 > **别名**: gradient explosion / vanishing / 梯度爆炸 / 梯度消失 / vanishing/exploding gradients
 > **难度**: 中（需懂反向传播 + 链式法则 + 激活函数导数）
 
 
 ## 1. 一句话定义
 
-**gradient explosion（梯度爆炸）** 是反向传播中梯度数值**指数放大至 inf/NaN**（连乘 $>1$），**gradient vanishing（梯度消失）** 是梯度**指数缩小至 0**（连乘 $<1$），两者都让训练失败（权重不更新或 NaN）。根因是**链式法则的连乘**：$\frac{\partial L}{\partial x} = \prod_i W_i \cdot \sigma'(\cdot)$，乘积 $>1$ 爆炸、$<1$ 消失。深层网络（层数多）、RNN（时间步连乘）、不当初始化（$W$ 过大/小）、不当激活函数（sigmoid 导数 $<1$）是主因。对策：残差连接（+1 让连乘不缩）、[[normalization]]（控尺度）、Xavier/He 初始化（保方差）、ReLU/GELU 激活（导数不过小）、gradient clipping（爆炸硬限）、[[warmup]]（前期稳）。LLM 训练常见 loss spike（爆炸的瞬时表现）。
+**gradient explosion（梯度爆炸）** 是反向传播中梯度数值**指数放大至 inf/NaN**（连乘 $>1$），**gradient vanishing（梯度消失）** 是梯度**指数缩小至 0**（连乘 $<1$），两者都让训练失败（权重不更新或 NaN）。根因是**链式法则的连乘**：$\frac{\partial L}{\partial x} = \prod_i W_i \cdot \sigma'(\cdot)$，乘积 $>1$ 爆炸、$<1$ 消失。深层网络（层数多）、RNN（时间步连乘）、不当初始化（$W$ 过大/小）、不当激活函数（sigmoid 导数 $<1$）是主因。对策：残差连接（+1 让连乘不缩）、normalization（控尺度）、Xavier/He 初始化（保方差）、ReLU/GELU 激活（导数不过小）、gradient clipping（爆炸硬限）、[[warmup]]（前期稳）。LLM 训练常见 loss spike（爆炸的瞬时表现）。
 
 > [!note] 三句话定位
 > - **是什么**：连乘 $>1$ 爆炸至 inf，$<1$ 消失至 0，训练失败。
@@ -43,7 +43,7 @@ LLM 训练（大模型 + 大数据 + 大 lr）常出现 **loss spike**：loss �
 | 消失 | He 初始化 | $W$ 方差 $\sim 2/n$，保前向方差 |
 | 爆炸 | Xavier 初始化 | $W$ 方差 $\sim 1/n$，控尺度 |
 | 爆炸 | gradient clipping | $\|g\| \to \min(\|g\|, c)$，硬限 |
-| 两者 | [[normalization]] | 控每层激活尺度，防漂移 |
+| 两者 | normalization | 控每层激活尺度，防漂移 |
 | 两者 | [[warmup]] | 前期小 lr，防早期不稳 |
 
 
@@ -92,7 +92,7 @@ $$
 
 ### 3.5 normalization 的作用
 
-[[normalization]]（LayerNorm/BatchNorm）控每层激活尺度到 $\sim N(0,1)$，防激活漂移到大/小。间接稳梯度（激活不过大/小，导数不过大/小）。Transformer 用 LayerNorm（per-token），LLM 用 RMSNorm（LayerNorm 简化）。
+normalization（LayerNorm/BatchNorm）控每层激活尺度到 $\sim N(0,1)$，防激活漂移到大/小。间接稳梯度（激活不过大/小，导数不过大/小）。Transformer 用 LayerNorm（per-token），LLM 用 RMSNorm（LayerNorm 简化）。
 
 ### 3.6 gradient clipping
 
@@ -191,7 +191,7 @@ print(f'原梯度 norm={orig_norm:.2f} (>1), clip 后 norm={clipped_norm:.2f}')
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: 反向传播/链式法则（连乘的来源）、激活函数（导数大小）、权重初始化（Xavier/He）。
-- **下游（应用）**: [[loss spike handling]]（爆炸的瞬时表现）、[[clipping strategies]]（爆炸硬限）、[[warmup]]（前期稳）、[[normalization]]（控尺度）、residual 连接（消失缓解）、[[混合精度]]（fp16 易溢出/下溢，bf16 缓解）、[[optimizer state memory]]/Adam（$v$ 下溢与数值稳定）、RNN/LSTM（消失的经典场景）、LLM 训练稳定性。
+- **下游（应用）**: [[loss spike handling]]（爆炸的瞬时表现）、[[clipping strategies]]（爆炸硬限）、[[warmup]]（前期稳）、normalization（控尺度）、residual 连接（消失缓解）、[[mixed precision training|混合精度]]（fp16 易溢出/下溢，bf16 缓解）、[[optimizer state memory]]/Adam（$v$ 下溢与数值稳定）、RNN/LSTM（消失的经典场景）、LLM 训练稳定性。
 - **对比 / 易混**:
   - **explosion vs vanishing**：连乘 $>1$ 爆炸 vs $<1$ 消失。前者 NaN，后者不学。对策部分相反（clip 爆炸，residual/He 消失）。
   - **vanishing vs 死神经元**：消失是梯度连乘小（整体），死神经元是 ReLU 负区导数 0（个别）。不同问题，对策不同。
@@ -226,7 +226,7 @@ print(f'原梯度 norm={orig_norm:.2f} (>1), clip 后 norm={clipped_norm:.2f}')
 
 ### 8.1 LLM 训练的稳定性挑战
 
-LLM（大模型 + 大 batch + 大 lr + 长序列）训练易 loss spike。根因复杂：梯度爆炸（某层突大）、attention 数值不稳（softmax 大 logit）、bf16 精度损失、大 lr。对策栈：gradient clip + warmup + lower lr + bf16 + [[normalization]] + QK-norm（attention 的 QK 归一化）。[[loss spike handling]] 系统化此问题。
+LLM（大模型 + 大 batch + 大 lr + 长序列）训练易 loss spike。根因复杂：梯度爆炸（某层突大）、attention 数值不稳（softmax 大 logit）、bf16 精度损失、大 lr。对策栈：gradient clip + warmup + lower lr + bf16 + normalization + QK-norm（attention 的 QK 归一化）。[[loss spike handling]] 系统化此问题。
 
 ### 8.2 RNN/LSTM 的消失
 
@@ -244,7 +244,7 @@ fp16 易溢出（max 65504）和下溢（min ~6e-8）。梯度稍大溢出 inf�
 - gradient scaling（反向前 scale up 防 fp16 下溢，反向后 unscale）。
 - fp32 累加（reduction/optimizer 用 fp32）。
 
-[[混合精度]] 的数值管理是稳定性的重要一环。
+[[mixed precision training|混合精度]] 的数值管理是稳定性的重要一环。
 
 ### 8.5 gradient clipping 的实现
 
@@ -264,4 +264,4 @@ PyTorch：`torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)`。�
 LLM 层数多（32-100），连乘次数多，稳定性挑战大。但 residual + LayerNorm + 初始化让深可训。极深（100+）仍需精细调（如更多 residual、smaller lr）。Gemma 2 等用多层 + 残差 + QK-norm 稳定。
 
 ---
-相关: [[数值稳定]] | [[loss spike handling]] | [[clipping strategies]] | [[warmup]] | [[normalization]] | [[混合精度]] | [[optimizer state memory]] | [[KL divergence control]] | [[reward normalization]] | [[entropy regularization]] | [[attention]] | [[Transformer]] | [[torch profiler]]
+相关: [[整体目录#37. 数值稳定|数值稳定]] | [[loss spike handling]] | [[clipping strategies]] | [[warmup]] | normalization | [[mixed precision training|混合精度]] | [[optimizer state memory]] | [[KL divergence control]] | [[reward normalization]] | [[entropy regularization]] | [[自注意力|attention]] | Transformer | [[torch profiler]]

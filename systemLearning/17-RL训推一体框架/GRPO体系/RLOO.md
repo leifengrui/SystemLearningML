@@ -1,7 +1,7 @@
 # RLOO
 
-> **所属章节**: [[GRPO体系]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#79. GRPO 体系|GRPO体系]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: REINFORCE Leave-One-Out / 留一基线 / LOO baseline / Jackknife baseline
 > **难度**: 中高（需懂 [[REINFORCE]]、[[baseline]]、[[variance reduction]]、[[GRPO]]、[[advantage function]]）
 
@@ -13,7 +13,7 @@
 > [!note] 三句话定位
 > - **是什么**：同 prompt 采 $G$ 条，advantage $=r_i-\frac1{G-1}\sum_{j\ne i}r_j$（留一均值当 baseline）。整条 response 当 action、reward 是 sequence-level，建模成 bandit。
 > - **为什么**：PPO 的 critic/clip/GAE 在 LLM-RL 场景"动机不再紧迫"（LLM 的 clip 边界、value 估计都难，且多 epoch 复用收益不如游戏 RL）——LOO baseline 是经典 REINFORCE 的方差降低标准件，无 critic、无 clip 也能稳，更简单更省。
-> - **与 [[GRPO]] 关系**：兄弟算法。GRPO baseline 含自身（$\bar r$）有 $(1-1/G)$ 偏差，RLOO 用 leave-one-out 精确无偏。$G\to\infty$ 两者等价。RLOO 是 [[GRPO体系]] 里"精确无偏 baseline"那条线。
+> - **与 [[GRPO]] 关系**：兄弟算法。GRPO baseline 含自身（$\bar r$）有 $(1-1/G)$ 偏差，RLOO 用 leave-one-out 精确无偏。$G\to\infty$ 两者等价。RLOO 是 [[整体目录#79. GRPO 体系|GRPO体系]] 里"精确无偏 baseline"那条线。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -237,7 +237,7 @@ print(f"RLOO adv var : {adv_rloo.var():.4f}  (理论 σ²·G/(G-1) = {0.25*G/(G-
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[REINFORCE]]（RLOO = REINFORCE + LOO baseline）、[[baseline]] / [[variance reduction]]（LOO 是经典 baseline 技巧）、[[advantage function]]、[[contextual bandit]] / [[MDP]]（RLOO 显式建模 bandit）、统计学的 [[Jackknife]] / leave-one-out 估计、[[GRPO]]（兄弟算法，baseline 含/不含自身之别）。
+- **上游（依赖）**: [[REINFORCE]]（RLOO = REINFORCE + LOO baseline）、[[baseline]] / [[variance reduction]]（LOO 是经典 baseline 技巧）、[[advantage function]]、contextual bandit / [[MDP]]（RLOO 显式建模 bandit）、统计学的 Jackknife / leave-one-out 估计、[[GRPO]]（兄弟算法，baseline 含/不含自身之别）。
 - **下游（应用）**: LLM-RL 的轻量化基线（Cohere 实测与 PPO 相当更省）、REINFORCE++（带 clip 的 RLOO 工业版）、verl/TRL 的 `RLOOTrainer`。
 - **对比 / 易混**:
   - **RLOO vs [[GRPO]]**：见 §4.5 表。核心差在 baseline 含/不含自身：GRPO $(1-1/G)$ 偏差、advantage 方差 $\sigma^2(G-1)/G$；RLOO 精确无偏、方差 $\sigma^2 G/(G-1)$。渐近等价。
@@ -289,4 +289,4 @@ RLOO 在多项 LLM-RL benchmark 上与 PPO 相当甚至更好，且省 critic、
 arXiv:2402.14740《Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs》（Ahmadian et al., Cohere, 2024-02）。Leave-one-out / Jackknife baseline 的无偏性与方差推导见 REINFORCE variance reduction 经典文献（Williams 1992 REINFORCE；baseline 理论）。$(1-1/G)$ 偏差因子见 [[GRPO]] §4.3。与 GRPO/DrGRPO/DAPO 的关系见各自笔记。
 
 ---
-相关: [[GRPO体系]] | [[REINFORCE]] | [[baseline]] | [[variance reduction]] | [[advantage function]] | [[GRPO]] | [[DrGRPO]] | [[DAPO]] | [[PPO clipped objective]] | [[value network]] | [[contextual bandit]] | [[MDP]] | [[importance sampling与off-policy correction]] | [[RLHF (PPO)]] | [[token-level与sequence-level objective]]
+相关: [[整体目录#79. GRPO 体系|GRPO体系]] | [[REINFORCE]] | [[baseline]] | [[variance reduction]] | [[advantage function]] | [[GRPO]] | [[DrGRPO]] | [[DAPO]] | [[PPO clipped objective]] | [[value network]] | contextual bandit | [[MDP]] | [[importance sampling与off-policy correction]] | [[RLHF (PPO)]] | [[token-level与sequence-level objective]]

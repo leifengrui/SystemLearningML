@@ -1,7 +1,7 @@
 # dynamic batching
 
-> **所属章节**: [[推理优化]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#25. 推理优化|推理优化]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: dynamic batching / 动态批处理 / 请求级动态凑批
 > **难度**: 中（需懂调度 + 与 [[continuous batching]] 区分）
 
@@ -323,4 +323,4 @@ LLM 生成的输出长度随机（20–2000 token 不等）。dynamic 凑批后�
 [[rollout worker]] 采样时，若用第三方推理服务（Triton 部署的模型）做生成，dynamic batching 决定请求如何凑批进引擎；引擎内若是 LLM 专用（vLLM），则 continuous 接管。两层共同决定 [[sampling throughput]]。在 [[policy deployment (PD)]] 架构里，PD 服务侧的这两层调度直接影响 RLHF 训练的采样瓶颈。
 
 ---
-相关: [[推理优化]] | [[continuous batching]] | [[batching tradeoff]] | [[GPU utilization]]
+相关: [[整体目录#25. 推理优化|推理优化]] | [[continuous batching]] | [[batching tradeoff]] | [[GPU utilization]]

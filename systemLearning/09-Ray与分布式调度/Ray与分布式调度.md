@@ -1,7 +1,7 @@
 # Ray与分布式调度
 
-> **所属章节**: [[09-Ray与分布式调度]]（章索引）
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]（章索引）
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **难度**: 中（通用分布式调度框架，RL 训推系统基石）
 > **别名**: Ray、分布式调度
 
@@ -401,4 +401,4 @@ verl、OpenRLHF 等 RL 训推系统把 PT/RM/Rollout/PD 各做成 Ray actor grou
 - **`ray timeline`**：可视化 task 调度时序，找排队/搬运瓶颈；
 - **`ray.get` 超时**：加 `ray.get(ref, timeout=...)` 防死等。
 ---
-相关: [[09-Ray与分布式调度]]、[[torch.distributed]]、[[NCCL backend]]、[[rollout worker]]、[[policy deployment (PD)]]、[[policy training (PT)]]、[[weight sync mechanism]]、[[asynchronous training]]、[[RPC]]、[[3D parallelism]]
+相关: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]、[[torch.distributed]]、[[NCCL backend]]、[[rollout worker]]、[[policy deployment (PD)]]、[[policy training (PT)]]、[[weight sync mechanism]]、[[asynchronous training]]、[[RPC]]、[[3D parallelism]]

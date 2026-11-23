@@ -1,7 +1,7 @@
 # GPU memory snapshot
 
-> **所属章节**: [[profiling工具]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#32. profiling工具|profiling工具]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: GPU memory snapshot / 显存快照 / memory snapshot / memory history
 > **难度**: 中（需懂显存管理 + caching allocator）
 
@@ -52,7 +52,7 @@ OOM 可能是碎片（总空闲够但无连续大块），不是真不够。snap
 
 ### 2.4 与 trace 的分工
 
-- **[[torch profiler]]/[[nsys]] trace**：时间维，看 kernel/算子/通信事件流。性能调优用。
+- **[[torch profiler]]/[[nsys (Nsight Systems)|nsys]] trace**：时间维，看 kernel/算子/通信事件流。性能调优用。
 - **memory snapshot**：空间维，看显存占用分布。OOM 调试用。
 
 OOM 问题时先 snapshot 定位显存分布，再决定优化方向（[[gradient checkpointing]]/ZeRO/FSDP）。
@@ -270,4 +270,4 @@ snapshot 看 KV cache 占比，验证 [[continuous batching]]/[[prefix caching]]
 DDP/FSDP 下显存分布变（FSDP 分片权重/optimizer）。snapshot 在每 rank 独立看，需结合分布式策略解释。详见 [[Fully Sharded Data Parallel]]/[[ZeRO (DeepSpeed)]]。
 
 ---
-相关: [[profiling工具]] | [[torch profiler]] | [[nsys (Nsight Systems)]] | [[activation memory]] | [[gradient memory]] | [[optimizer state memory]] | [[gradient checkpointing]] | [[ZeRO (DeepSpeed)]] | [[offloading (CPU-NVMe)]] | [[KV cache management]] | [[continuous batching]] | [[Fully Sharded Data Parallel]]
+相关: [[整体目录#32. profiling工具|profiling工具]] | [[torch profiler]] | [[nsys (Nsight Systems)]] | [[activation memory]] | [[gradient memory]] | [[optimizer state memory]] | [[gradient checkpointing]] | [[ZeRO (DeepSpeed)]] | [[offloading (CPU-NVMe)]] | [[KV cache management]] | [[continuous batching]] | [[Fully Sharded Data Parallel]]

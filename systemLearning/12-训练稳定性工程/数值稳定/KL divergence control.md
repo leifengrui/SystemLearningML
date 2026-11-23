@@ -1,9 +1,9 @@
 # KL divergence control
 
-> **所属章节**: [[数值稳定]]
-> **所属模块**: [[12-训练稳定性工程]]
+> **所属章节**: [[整体目录#37. 数值稳定|数值稳定]]
+> **所属模块**: [[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]
 > **别名**: KL divergence control / KL 控制 / KL penalty / KL controller / KL 约束
-> **难度**: 中（需懂 PPO + [[reward model]] + KL 散度）
+> **难度**: 中（需懂 PPO + [[Reward Model|reward model]] + KL 散度）
 
 
 ## 1. 一句话定义
@@ -20,7 +20,7 @@
 
 ### 2.1 reward model 的不完美
 
-RLHF 的 [[reward model]] 从人类偏好训练，但偏好数据有限、reward model 泛化有限。policy 可能找到 reward model 给高分但实际语义崩坏的解（**reward hacking**）：如重复输出、乱码、 exploiting reward model 的 blind spot。无约束时 policy 会追求这些"虚高 reward"，输出质量崩。
+RLHF 的 [[Reward Model|reward model]] 从人类偏好训练，但偏好数据有限、reward model 泛化有限。policy 可能找到 reward model 给高分但实际语义崩坏的解（**reward hacking**）：如重复输出、乱码、 exploiting reward model 的 blind spot。无约束时 policy 会追求这些"虚高 reward"，输出质量崩。
 
 ### 2.2 KL 约束的作用
 
@@ -68,7 +68,7 @@ $$
 L = \mathbb{E}\left[\min(r_t A_t, \text{clip}(r_t, 1-\epsilon, 1+\epsilon) A_t)\right] - \beta \cdot D_{\text{KL}}(\pi_\theta \| \pi_{\text{ref}})
 $$
 
-$r_t = \pi_\theta(y_t|x) / \pi_{\text{old}}(y_t|x)$ 是 importance ratio。KL 项约束 $\pi_\theta$ 不偏离 $\pi_{\text{ref}}$（SFT），与 PPO 的 clip（约束不偏离 $\pi_{\text{old}}$）正交。详见 [[PPO]]。
+$r_t = \pi_\theta(y_t|x) / \pi_{\text{old}}(y_t|x)$ 是 importance ratio。KL 项约束 $\pi_\theta$ 不偏离 $\pi_{\text{ref}}$（SFT），与 PPO 的 clip（约束不偏离 $\pi_{\text{old}}$）正交。详见 [[整体目录#15. PPO（核心）|PPO]]。
 
 ### 3.3 fixed vs adaptive $\beta$
 
@@ -173,7 +173,7 @@ for kl in [3.0, 6.0, 8.0, 13.0, 15.0]:
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: PPO/RLHF（KL control 的场景）、[[reward model]]（被约束的 reward）、KL 散度（数学基础）、[[gradient explosion and vanishing]]（训练稳定性的数值维度）。
+- **上游（依赖）**: PPO/RLHF（KL control 的场景）、[[Reward Model|reward model]]（被约束的 reward）、KL 散度（数学基础）、[[gradient explosion and vanishing]]（训练稳定性的数值维度）。
 - **下游（应用）**: [[reward normalization]]（RLHF 稳定性组合）、[[entropy regularization]]（鼓励探索 vs KL 约束的 balance）、[[clipping strategies]]（PPO clip 是 KL 之外的约束）、[[loss spike handling]]（KL 失控→policy 崩→loss spike）、DPO（隐式 KL）、RLHF 训练 pipeline。
 - **对比 / 易混**:
   - **KL penalty vs PPO clip**：KL 约束 $\pi_\theta$ 不偏离 $\pi_{\text{ref}}$（全局，SFT 参考），clip 约束不偏离 $\pi_{\text{old}}$（局部，上一迭代）。两者正交，PPO 同时用。
@@ -255,4 +255,4 @@ DPO 无 adaptive controller（无显式 KL），但 $\beta$ 调节类似。典�
 KL controller 失效时（$\beta$ 过小/调节不及），policy 快速偏离 → reward hacking → 梯度不稳 → [[loss spike handling|loss spike]]。KL control 是 RLHF 训练稳定性的第一道防线，失控直接致 spike。诊断 loss spike 时查 KL 曲线（是否突增）。
 
 ---
-相关: [[数值稳定]] | [[gradient explosion and vanishing]] | [[loss spike handling]] | [[reward normalization]] | [[entropy regularization]] | [[clipping strategies]] | [[warmup]] | [[PPO]] | [[reward model]] | [[DPO]] | [[RLHF]] | [[混合精度]]
+相关: [[整体目录#37. 数值稳定|数值稳定]] | [[gradient explosion and vanishing]] | [[loss spike handling]] | [[reward normalization]] | [[entropy regularization]] | [[clipping strategies]] | [[warmup]] | [[整体目录#15. PPO（核心）|PPO]] | [[Reward Model|reward model]] | [[DPO]] | [[RLHF (PPO)|RLHF]] | [[mixed precision training|混合精度]]

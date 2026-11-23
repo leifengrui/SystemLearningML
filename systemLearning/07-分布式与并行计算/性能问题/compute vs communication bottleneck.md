@@ -1,12 +1,12 @@
 # compute vs communication bottleneck
 
-> **所属章节**: [[性能问题]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#24. 性能问题|性能问题]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中（需懂算力/带宽 + 瓶颈分析）
 
 ## 1. 一句话定义
 
-**compute vs communication bottleneck（计算-通信瓶颈分析）** 是分析分布式训练中**计算时间与通信时间占比**，判断训练是 **compute-bound（计算瓶颈）** 还是 **communication-bound（通信瓶颈）** 的性能分析方法。计算时间 $T_{\text{comp}}$（前向+反向 FLOPS）与通信时间 $T_{\text{comm}}$（[[all-reduce]]/[[AllGather]] 等）的比例决定瓶颈：$T_{\text{comm}}/T_{\text{comp}}$ 高则 comm-bound（小 batch/跨节点慢互联/TP 过大），低则 compute-bound（大 batch/大模型）。诊断用 **roofline 模型** + **profiler**（[[torch profiler]]/[[nsys]]）。选并行策略的依据——compute-bound 偏 [[Data Parallel|DP]]（增计算占比），comm-bound 偏减通信（[[overlap strategy]]/增 batch/优化拓扑）。[[overlap strategy]] 是缓解 comm-bound 的核心手段。
+**compute vs communication bottleneck（计算-通信瓶颈分析）** 是分析分布式训练中**计算时间与通信时间占比**，判断训练是 **compute-bound（计算瓶颈）** 还是 **communication-bound（通信瓶颈）** 的性能分析方法。计算时间 $T_{\text{comp}}$（前向+反向 FLOPS）与通信时间 $T_{\text{comm}}$（[[all-reduce]]/[[AllGather]] 等）的比例决定瓶颈：$T_{\text{comm}}/T_{\text{comp}}$ 高则 comm-bound，低则 compute-bound（两类瓶颈的典型场景见下方 callout）。诊断用 **roofline 模型** + **profiler**（[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]）。选并行策略的依据——compute-bound 偏 [[Data Parallel|DP]]（增计算占比），comm-bound 偏减通信（[[overlap strategy]]/增 batch/优化拓扑）。
 
 > [!note] 两类瓶颈
 > - **compute-bound**：计算是瓶颈，$T_{\text{comp}}\gg T_{\text{comm}}$。大 batch/大模型/慢通信优化时常见。提效靠提算力（GPU 数/精度）。
@@ -21,8 +21,6 @@
 4. **优化 ROI**：瓶颈在哪优化哪最有效（compute-bound 优化算力白费，需优化通信）；
 5. **诊断训练慢**：profiler 查 $T_{\text{comp}}$ vs $T_{\text{comm}}$，定位瓶颈；
 6. **3D 配置**：按瓶颈调 DP/TP/PP 比例（TP 节点内 NVLink 减 comm-bound）。
-
-理解 compute vs communication 是分布式训练性能优化的第一步。
 
 ## 3. 核心概念详解
 
@@ -80,7 +78,7 @@ $$
 ### 3.6 诊断工具
 
 - **[[torch profiler]]**：trace 计算/通信时间占比；
-- **[[nsys]]（Nsight Systems）**：详细 NCCL 调用 trace，查通信占比；
+- **[[nsys (Nsight Systems)|nsys]]（Nsight Systems）**：详细 NCCL 调用 trace，查通信占比；
 - **roofline 模型**：算 arithmetic intensity（FLOPS/byte），查是否在算力或带宽区；
 - **nccl-test**：基准测通信带宽/延迟；
 - **GPU 利用率**：< 80% 多半 comm-bound（GPU 等通信）。
@@ -184,7 +182,6 @@ print("  解法: overlap strategy / 增 batch / 提互联 / 调并行策略")
 ```
 
 > [!tip] 实际工程
-> - **profiler**：[[torch profiler]]/[[nsys]] trace $T_{\text{comp}}$/$T_{\text{comm}}$；
 > - **GPU 利用率**：`nvidia-smi dmon`，< 80% 多半 comm-bound；
 > - **nccl-test**：测 all-reduce 实际带宽；
 > - **调优**：comm-bound → overlap/增 batch/NVLink；compute-bound → 增 GPU/精度。
@@ -192,7 +189,7 @@ print("  解法: overlap strategy / 增 batch / 提互联 / 调并行策略")
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[all-reduce]]/[[AllGather]]/[[reduce-scatter]]（通信开销）、[[NCCL通信拓扑]]（带宽/延迟）、[[Data Parallel]]/[[Tensor Parallel]]/[[Pipeline Parallel]]/[[3D parallelism]]（各策略瓶颈）、GPU 算力/带宽。
-- **下游（应用）**: [[overlap strategy]]（comm-bound 解法）、并行策略选择、batch size 调优、互联选型（NVLink/IB）、[[torch profiler]]/[[nsys]] 诊断。
+- **下游（应用）**: [[overlap strategy]]（comm-bound 解法）、并行策略选择、batch size 调优、互联选型（NVLink/IB）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]] 诊断。
 - **对比 / 易混**:
   - **compute vs communication（本篇）vs [[overlap strategy]]**：前者分析瓶颈（诊断），后者是缓解 comm-bound 的手段（解法）。互补。
   - **compute-bound vs comm-bound**：见 §1 note。两类瓶颈，解法不同。
@@ -222,12 +219,14 @@ print("  解法: overlap strategy / 增 batch / 提互联 / 调并行策略")
 
 ### 8.2 各并行策略的 AI
 
-| 策略 | AI | 瓶颈倾向 |
+| 策略 | AI（推导见 §4.2/§4.3） | 备注 |
 |---|---|---|
-| DP | $3B$ | $B$ 大 compute-bound，$B$ 小 comm-bound |
-| TP | $d/N$ | $d$ 大 compute-bound，$N$ 大 comm-bound |
-| PP | 高（通信稀疏） | 多 compute-bound，但气泡 |
-| ZeRO-3 | 中（权重通信） | 易 comm-bound |
+| DP | $3B$ | 分界由 $B$ 定 |
+| TP | $d/N$ | $N$ 大 AI 降 |
+| PP | 高（通信稀疏） | 但有气泡 |
+| ZeRO-3 | 中（权重通信） | — |
+
+（各策略的通信类型与瓶颈倾向见 §3.5。）
 
 ### 8.3 comm-bound 的解法
 
@@ -248,13 +247,13 @@ print("  解法: overlap strategy / 增 batch / 提互联 / 调并行策略")
 ### 8.5 profiler 实测
 
 - **[[torch profiler]]**：`torch.profiler.profile`，trace 计算/通信事件；
-- **[[nsys]]**：`nsys profile`，详细 NCCL 调用 + CUDA kernel；
+- **[[nsys (Nsight Systems)|nsys]]**：`nsys profile`，详细 NCCL 调用 + CUDA kernel；
 - **关键指标**：
   - $T_{\text{comp}}$（CUDA kernel 时间）；
   - $T_{\text{comm}}$（NCCL 调用时间）；
   - GPU idle（空等，comm-bound 信号）；
   - 通信占比 $T_{\text{comm}}/(T_{\text{comp}}+T_{\text{comm}})$；
-- 详见 [[torch profiler]]/[[nsys]]（Chapter 10）。
+- 详见 [[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（Chapter 10）。
 
 ### 8.6 3D parallelism 的瓶颈平衡
 
@@ -272,4 +271,4 @@ print("  解法: overlap strategy / 增 batch / 提互联 / 调并行策略")
 - 详见 [[sampling throughput]]（Chapter 6）/[[weight sync mechanism]]。
 
 ---
-相关: [[性能问题]]、[[overlap strategy]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[Fully Sharded Data Parallel]]、[[torch profiler]]、[[nsys]]、[[mixed precision training]]、[[sampling throughput]]、[[weight sync mechanism]]
+相关: [[整体目录#24. 性能问题|性能问题]]、[[overlap strategy]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[Fully Sharded Data Parallel]]、[[torch profiler]]、[[nsys (Nsight Systems)|nsys]]、[[mixed precision training]]、[[sampling throughput]]、[[weight sync mechanism]]

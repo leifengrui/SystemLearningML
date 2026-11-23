@@ -1,7 +1,7 @@
 # rollout correction与IS weight
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: verl rollout correction / IS-RS correction framework / 三策略 off-policy 修正 / decoupled PPO
 > **难度**: 高（需懂 [[importance sampling与off-policy correction]]、[[TIS]]、[[rollout train reference logprob一致性]]、[[PPO clipped objective]]、[[训推不一致]]、[[训练推理不一致TIM技术综述]]）
@@ -129,8 +129,7 @@ $$\text{IS\_weight}=\exp(\text{clamp}(\text{log\_ratio},\ -\text{SAFETY\_BOUND},
 
 ### 4.2 K1/K2/K3 散度估计
 $$K_1=-\log\rho,\quad K_2=\frac12(\log\rho)^2,\quad K_3=e^{\log\rho}-1-\log\rho=\rho-\log\rho-1$$
-- $K_3$ 期望 $=\text{KL}(\pi_{\text{rollout}}\|\pi_{\text{old}})$（因 $\mathbb{E}_{\pi_r}[\rho]=1$，$\mathbb{E}_{\pi_r}[\log\rho]=-\text{KL}$）
-- 小漂移 $K_3\approx\frac12\text{Var}(\log\rho)\approx K_2$
+固定前缀，设 token 采自 $q=\pi_{\text{rollout}}$，并令 $\rho=p(a)/q(a)$，其中 $p=\pi_{\text{old}}$。在两分布支持集相同、比率未经截断的条件下，$\mathbb{E}_q[\rho]=\sum_a q(a)p(a)/q(a)=1$，于是 $\mathbb{E}_q[K_1]=\mathbb{E}_q[K_3]=D_{\text{KL}}(q\Vert p)$。逐 token 的 $K_1$ 可正可负，$K_3$ 由 $e^x\geq 1+x$ 保证非负。对 $x=\log\rho$ 很小的 token，展开 $e^x=1+x+x^2/2+O(x^3)$，便得到 $K_3\approx K_2$。截断比率、掩码和筛样会改变统计口径。 [verl 数学说明](https://verl.readthedocs.io/en/latest/algo/rollout_corr_math.html)
 
 ### 4.3 stopgrad 理论（§3.2.2）
 目标 $J(\theta)=\mathbb{E}_{\tau\sim\pi_\theta}[\sum_t A_t]$，off-policy 下：
@@ -202,6 +201,8 @@ actor_rollout_ref:
 
 ## 6. 与其他知识点的关系
 
+- 字段来源、PPO clip 分支和 reference KL 见 [[rollout train reference logprob一致性]]。
+
 - **上游（依赖）**: [[importance sampling与off-policy correction]]（IS 理论、ratio、V-trace——本笔记是其 verl 实现底座）、[[TIS]]（本笔记 IS 权重的默认截断模式 $w=\min(\rho,C)$）、[[PPO clipped objective]]（Drift 2 的 clip 修正）、[[rollout train reference logprob一致性]]（bypass/recompute 的 TIM 治理上下文）、[[训推不一致]]（off-policy 来源①的实现差机理）、[[训练推理不一致TIM技术综述]]（本笔记是综述里版本/staleness 层 + 引擎层 IS 兜底的统一框架）、[[IcePop]]（`rollout_is_threshold="lo_hi"` 即 IcePop 模式）、[[TRM]]（arXiv:2512.23075，本框架 K3-RS 的长程理论延伸）
 - **下游（应用）**: verl 生产 RL 训练（`ray_trainer.py` + `core_algos.py`）、[[V1 async trainer]]（异步 staleness 的 IS 兜底）、[[R3 rollout routing replay]]（MoE 路由 TIM，与本框架正交：R3 治引擎层路由差，本框架治 off-policy 分布差）
 - **对比 / 易混**:
@@ -229,7 +230,7 @@ actor_rollout_ref:
 > 错。rollout 用 vLLM BF16 与训练 FP32 不等（[[训推不一致]]），$\pi_{\text{rollout}}\ne\pi_{\text{old}}$。"When Speed Kills Stability" 把这列为 LLM-RL 崩溃主因。必须三策略解耦或 bypass 显式承认。
 
 > [!warning] 误区 6：K1/K2/K3 是三种不同散度
-> 是同一 log_ratio 的三种变换：K1=$-\log\rho$（对称 ratio）、K2=$\frac12(\log\rho)^2$（二次）、K3=$\rho-\log\rho-1$（=反 KL，$\ge0$）。期望都关联 $\text{KL}(\pi_r\|\pi_{\text{old}})$，但数值稳定性不同：K3 per-token 非负最稳，K1 对称可判方向，K2 近似方差。
+> K1、K2、K3 都从同一个 log-ratio 计算。KL 的方向由取期望时的采样分布决定。K1 和 K3 在 §4.2 的条件下估计同一个有向 KL，K2 是小 log-ratio 时的二阶近似。
 
 ## 8. 延伸细节
 
@@ -266,4 +267,4 @@ actor_rollout_ref:
 API、公式、三策略框架、bypass/decoupled 调用点（ray_trainer.py:1570-1660）、K1/K2/K3 定义、stopgrad 推导、preset 表、Length Trap、metrics 清单均来自 verl 源码与 `docs/algo/rollout_corr.md`/`rollout_corr_math.md` 全文已读核实。Decoupled PPO 理论源于 Hilton et al. arXiv:2110.00641。REINFORCE 源于 Williams 1992。截至 2026-09。
 
 ---
-相关: [[importance sampling与off-policy correction]] | [[TIS]] | [[IcePop]] | [[TRM]] | [[rollout train reference logprob一致性]] | [[PPO clipped objective]] | [[训推不一致]] | [[训练推理不一致TIM技术综述]] | [[V1 async trainer]] | [[R3 rollout routing replay]] | [[17-RL训推一体框架]]
+相关: [[importance sampling与off-policy correction]] | [[TIS]] | [[IcePop]] | [[TRM]] | [[rollout train reference logprob一致性]] | [[PPO clipped objective]] | [[训推不一致]] | [[训练推理不一致TIM技术综述]] | [[V1 async trainer]] | [[R3 rollout routing replay]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

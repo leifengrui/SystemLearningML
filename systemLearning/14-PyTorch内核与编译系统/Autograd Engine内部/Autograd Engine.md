@@ -1,7 +1,7 @@
 # Autograd Engine
 
-> **所属章节**: [[Autograd Engine内部]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#49. Autograd Engine 内部|Autograd Engine内部]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: Autograd Engine / autograd 引擎 / Engine / grad_fn / Node / backward 执行器 / 拓扑排序反向遍历
 > **难度**: 高（需懂 [[autograd机制]] + [[计算图]] + [[Dispatcher]]）
 
@@ -250,4 +250,4 @@ PyTorch 有 `torch._C._compiled_autograd` 实验：把 grad_fn 图编译成 fuse
 Autograd Engine 整理自 PyTorch `torch/csrc/autograd/engine.cpp`、`torch/csrc/autograd/function.h`（`Node`），以及 dev blog "Autograd Internals"。拓扑排序 + 引用计数调度见 `Engine::execute_with_graph_task`。
 
 ---
-相关: [[Autograd Engine内部]] | [[autograd机制]] | [[计算图]] | [[forward与backward]] | [[Dispatcher]] | [[ATen与c10]] | [[hooks机制]] | [[gradient checkpointing]] | [[Fully Sharded Data Parallel]] | [[FSDP2]] | [[torch.compile]] | [[AOTAutograd]] | [[activation memory]] | [[训推不一致]]
+相关: [[整体目录#49. Autograd Engine 内部|Autograd Engine内部]] | [[autograd机制]] | [[计算图]] | [[forward与backward]] | [[Dispatcher]] | [[ATen与c10]] | [[hooks机制]] | [[gradient checkpointing]] | [[Fully Sharded Data Parallel]] | [[FSDP2]] | [[torch.compile]] | [[AOTAutograd]] | [[activation memory]] | [[训推不一致]]

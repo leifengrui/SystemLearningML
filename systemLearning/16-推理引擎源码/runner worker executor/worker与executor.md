@@ -1,7 +1,7 @@
 # worker 与 executor
 
-> **所属章节**: [[runner worker executor]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#72. runner / worker / executor|runner worker executor]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: worker 与 executor / Worker / WorkerWrapperBase / Executor / 进程级执行壳 / TP/PP worker / model executor
 > **难度**: 中高（需懂 [[model runner]] + [[Tensor Parallel]] + [[Pipeline Parallel]] + [[vLLM scheduler]] + [[推理 CUDA Graph]]）
 
@@ -111,7 +111,7 @@ class UniProcExecutor(Executor):
 ```
 
 > [!note] 补充：collective_rpc 是 executor 的统一调用入口
-> engine 不直接调 worker 方法，全经 `collective_rpc(method_name, ...)`。单进程 = 直接调；多进程/Ray = RPC 广播到所有 worker 并 gather。`non_block=True` 让 engine 不等结果即返回 Future，实现 async scheduling（scheduler 决策 N+1 时 worker 在跑 N）。
+> engine 不直接调 worker 方法，全经 `collective_rpc(method_name, ...)`。单进程 = 直接调；多进程/Ray = RPC 广播到所有 worker 并 gather。`non_block=True` 让 engine 不等结果即返回 Future，实现 async scheduling。
 
 ### 3.3 Worker（进程级执行壳 + 通信）
 
@@ -330,7 +330,7 @@ class ColumnParallelLinear:
 > TP 每 all-reduce 通信量正比 batch×hidden 且每层多次；PP 只 stage 间传一次激活，量小但有流水线 bubble。两者通信模式完全不同，别混。
 
 > [!warning] 误区4：单 GPU 也要开多进程
-> 单 GPU 用 `UniProcExecutor`，worker 本进程直调（colocate），无 RPC 开销。多进程是为多 GPU + async 隔离 GIL，单 GPU 开多进程反而浪费。
+> 单 GPU 用 `UniProcExecutor`，worker 本进程直调无 RPC 开销（见 3.7 colocate）。多进程是为多 GPU + async 隔离 GIL。
 
 > [!warning] 误区5：async scheduling 必须多进程
 > 不必须。`UniProcExecutor.supports_async_scheduling=True`，靠 `non_block=True` 返回 Future 在单进程内也能 async（但 GIL 仍可能限制 overlap）。真 overlap 最好 non-colocate。
@@ -344,7 +344,7 @@ class ColumnParallelLinear:
 
 ## 8. 延伸细节
 
-- **在线权重更新（RL/PD）**：`start_weight_update`/`update_weights`/`finish_weight_update` 支持训练侧把新权重流式送推理 worker，免重启换权重——是 [[17-RL训推一体框架]] 的权重同步基础。`init_weight_transfer_engine` 可用 NCCL/RDMA 传权重。
+- **在线权重更新（RL/PD）**：`start_weight_update`/`update_weights`/`finish_weight_update` 支持训练侧把新权重流式送推理 worker，免重启换权重——是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 的权重同步基础。`init_weight_transfer_engine` 可用 NCCL/RDMA 传权重。
 - **disaggregated prefill**：`get_kv_connector_handshake_metadata` + KV transfer connector（NIXL/mooncake/lmcache 等，见 `vllm/distributed/kv_transfer/`）让 prefill 与 decode 分到不同 worker 集群、跨节点传 KV，是 PD 分离架构的执行层支撑。
 - **elastic EP / 专家并行**：`VLLM_ELASTIC_EP_SCALE_UP_LAUNCH`、`elastic_ep_execute("load_model")` 支持 MoE 专家并行的弹性扩缩，worker 持部分专家。
 - **driver worker 概念**：executor 的 `driver_worker` 是 rank 0（末 stage）worker，executor 直接持有它（单进程时即本进程对象），最终结果从它取；其他 rank worker 经 RPC/IPC。这是 vLLM "driver + workers" 模型。
@@ -352,4 +352,4 @@ class ColumnParallelLinear:
 - **SGLang 的 breakable cuda graph 与 worker**：SGLang worker 的 `ModelRunner` 配 `runner_backend`（full/breakable/piecewise cuda graph backend），worker 进程内执行含 graph 的 forward，通信与 graph 回放在同进程内协调。
 
 ---
-相关: [[runner worker executor]]、[[model runner]]、[[vLLM scheduler]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[PagedAttention]]、[[KV block manager]]、[[推理 CUDA Graph]]、[[TTFT与TPOT]]
+相关: [[整体目录#72. runner / worker / executor|runner worker executor]]、[[model runner]]、[[vLLM scheduler]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[PagedAttention]]、[[KV block manager]]、[[推理 CUDA Graph]]、[[TTFT与TPOT]]

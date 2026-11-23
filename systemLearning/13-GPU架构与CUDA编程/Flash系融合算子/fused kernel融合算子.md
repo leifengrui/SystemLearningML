@@ -1,7 +1,7 @@
 # fused kernel
 
-> **所属章节**: [[Flash系融合算子]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#46. Flash 系融合算子|Flash系融合算子]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: fused kernel / 算子融合 / kernel fusion / fused RMSNorm / fused Adam / fused AdamW
 > **难度**: 中（需懂 [[Roofline模型]] + [[kernel launch overhead]]）
 
@@ -251,4 +251,4 @@ fp8 训练需 amax 跟踪 + scale 更新 + 量化，这些若不融合每步多�
 fusion 的 IO 收益模型见 [[Roofline模型]] 与 CUDA Best Practices 的 Kernel Fusion 章节，fused Adam 见 PyTorch `torch.optim` 的 fused 实现，torch.compile 融合见 [[Inductor]] 文档。
 
 ---
-相关: [[Flash系融合算子]] | [[GPU内存层级]] | [[Roofline模型]] | [[kernel launch overhead]] | [[torch.compile]] | [[Inductor]] | [[CUTLASS与GEMM]] | [[Triton kernel开发]] | [[FlashAttention]] | [[MFU与算术强度]] | [[overlap strategy]] | [[gradient checkpointing]] | [[Adam与AdamW]] | [[FP8量化方案]] | [[推理 CUDA Graph]]
+相关: [[整体目录#46. Flash 系融合算子|Flash系融合算子]] | [[GPU内存层级]] | [[Roofline模型]] | [[kernel launch overhead]] | [[torch.compile]] | [[Inductor]] | [[CUTLASS与GEMM]] | [[Triton kernel开发]] | [[FlashAttention]] | [[MFU与算术强度]] | [[overlap strategy]] | [[gradient checkpointing]] | [[Adam与AdamW]] | [[FP8量化方案]] | [[推理 CUDA Graph]]

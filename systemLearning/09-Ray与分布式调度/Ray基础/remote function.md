@@ -1,7 +1,7 @@
 # remote function
 
-> **所属章节**: [[Ray基础]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#28. Ray基础|Ray基础]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: remote function / @ray.remote / 远程函数 / remote 装饰器
 > **难度**: 中（需懂 [[task model]] + [[actor model]]）
 
@@ -260,11 +260,11 @@ cloudpickle（Ray 默认序列化）能序列化 lambda、闭包、动态定义�
 
 ### 8.4 与 RLHF 的关系
 
-verl/OpenRLHF 用 `@ray.remote` 定义 [[rollout worker]]（采样 task 或 PolicyServer actor）、[[policy training (PT)]] 的 Learner actor、[[replay buffer]] actor。remote function 是这些组件的统一创建入口。`num_gpus` 声明让 Ray 把 GPU task/actor 调度到 GPU 节点（[[placement group]] 精细化放置）。
+verl/OpenRLHF 用 `@ray.remote` 定义 [[rollout worker]]（采样 task 或 PolicyServer actor）、[[policy training (PT)]] 的 Learner actor、replay buffer actor。remote function 是这些组件的统一创建入口。`num_gpus` 声明让 Ray 把 GPU task/actor 调度到 GPU 节点（[[placement group]] 精细化放置）。
 
 ### 8.5 Ray 的 object store 与 locality
 
 `.remote()` 的参数与返回值经 object store。Ray 调度器优先把消费方 task 调度到生产方同 worker（locality 命中，零拷贝）。大对象（权重、大 batch）受益明显。[[placement group]] 的 colocate 策略强化这点。
 
 ---
-相关: [[Ray基础]] | [[task model]] | [[actor model]] | [[resource request]] | [[placement group]] | [[policy training (PT)]] | [[rollout worker]]
+相关: [[整体目录#28. Ray基础|Ray基础]] | [[task model]] | [[actor model]] | [[resource request]] | [[placement group]] | [[policy training (PT)]] | [[rollout worker]]

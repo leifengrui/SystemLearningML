@@ -1,7 +1,7 @@
 # TorchDynamo
 
-> **所属章节**: [[Compiler组件]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#52. Compiler 组件|Compiler组件]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: TorchDynamo / Dynamo / dynamo / Python 字节码追踪 / guard / frame analysis / FX graph / PEP 657
 > **难度**: 高（需懂 Python 字节码 + [[torch.compile]] + [[Dispatcher]]）
 
@@ -231,4 +231,4 @@ Dynamo trace 时若调另一被 compile 的函数，会递归 trace（嵌套图�
 Dynamo 整理自 PyTorch dev docs "TorchDynamo"、PEP 657（frame evaluation hook）、`torch/_dynamo/` 源码与 design doc。guard/graph break 见 [[graph break]] 与 [[dynamic shape]]。
 
 ---
-相关: [[Compiler组件]] | [[torch.compile]] | [[AOTAutograd]] | [[Inductor]] | [[graph break]] | [[dynamic shape]] | [[Dispatcher]] | [[Custom C++ CUDA Operator]] | [[计算图]] | [[训推不一致]] | [[torch profiler]]
+相关: [[整体目录#52. Compiler 组件|Compiler组件]] | [[torch.compile]] | [[AOTAutograd]] | [[Inductor]] | [[graph break]] | [[dynamic shape]] | [[Dispatcher]] | [[Custom C++ CUDA Operator]] | [[计算图]] | [[训推不一致]] | [[torch profiler]]

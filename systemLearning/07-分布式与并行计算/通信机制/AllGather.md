@@ -1,7 +1,7 @@
 # AllGather
 
-> **所属章节**: [[通信机制]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#23. 通信机制|通信机制]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中（需懂集合通信 + ring 拓扑）
 
 ## 1. 一句话定义
@@ -219,4 +219,4 @@ PyTorch 新 API（`dist.all_gather_into_tensor`）：
 - AllGather 通信量 $\sim V$，all-to-all $\sim V$（但模式不同）。
 
 ---
-相关: [[通信机制]]、[[all-reduce]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[weight sync mechanism]]、[[Fully Sharded Data Parallel]]、[[Tensor Parallel]]、[[policy deployment (PD)]]、[[rollout worker]]、[[overlap strategy]]
+相关: [[整体目录#23. 通信机制|通信机制]]、[[all-reduce]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[weight sync mechanism]]、[[Fully Sharded Data Parallel]]、[[Tensor Parallel]]、[[policy deployment (PD)]]、[[rollout worker]]、[[overlap strategy]]

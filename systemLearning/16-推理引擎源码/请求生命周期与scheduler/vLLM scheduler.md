@@ -1,7 +1,7 @@
 # vLLM scheduler
 
-> **所属章节**: [[请求生命周期与scheduler]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#68. 请求生命周期与 scheduler|请求生命周期与scheduler]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: vLLM scheduler / iteration 调度 / running 与 waiting 队列 / 调度器 / vLLM 调度循环
 > **难度**: 中高（需懂 [[请求生命周期]] + [[KV block manager]] + [[continuous batching]] + [[chunked prefill]] + [[cache eviction与swap offload]]）
 
@@ -264,4 +264,4 @@ vLLM 支持 async scheduling（调度与 forward 异步，调度下一 batch 同
 vLLM scheduler 整理自 vLLM `vllm/core/scheduler.py` 源码、vLLM 论文（SOSP 2023）。与请求生命周期的关系见 [[请求生命周期]]。与 continuous batching 的关系见 [[continuous batching的调度实现]]。
 
 ---
-相关: [[请求生命周期与scheduler]] | [[请求生命周期]] | [[KV block manager]] | [[continuous batching]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[cache eviction与swap offload]] | [[autoregressive decoding]] | [[worker与executor]] | [[model runner]] | [[dynamic batching]] | [[Radix Tree prefix cache]]
+相关: [[整体目录#68. 请求生命周期与 scheduler|请求生命周期与scheduler]] | [[请求生命周期]] | [[KV block manager]] | [[continuous batching]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[cache eviction与swap offload]] | [[autoregressive decoding]] | [[worker与executor]] | [[model runner]] | [[dynamic batching]] | [[Radix Tree prefix cache]]

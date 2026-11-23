@@ -1,14 +1,14 @@
 # Spark shuffle 与 partition
 
-> **所属章节**: [[Spark]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#96. Spark|Spark]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: Spark shuffle / Spark partition / shuffle write & read / spill to disk / 数据倾斜 skew
 > **难度**: 中-高（需懂 [[Spark执行模型]] 的 stage/task/partition 概念，shuffle 是 stage 切分根因）
 
 
 ## 1. 一句话定义
 
-**Spark shuffle** 是 stage 之间数据**按 key 重分布**的过程——上游 stage 的 task 把自己 partition 的数据**按 key hash 分桶写本地磁盘**（shuffle write），下游 stage 的 task 跨网络**拉属于自己桶的数据**（shuffle read），是 [[Spark执行模型]] 切 stage 的边界、也是 Spark 性能大头（**网络 + 磁盘 IO**）；**partition** 是数据切片，决定并行度（partition 数 = task 数 = 同 stage 并行度）；**spill to disk** 是 shuffle write 时内存不够、数据**溢写磁盘**（默认 sort-based shuffle，先内存排序后写盘，最后 merge）；**skew（数据倾斜）** 是某 key 数据量极大、对应单个下游 task 慢成**长尾**。shuffle 慢的根因是"**必跨网络 + 必落盘**"——网络带宽和磁盘 IO 是硬开销，无法靠 stage 内流水消除，只能靠减少 shuffle 量（`repartition` 改 partition 数、`coalesce` 合并、skew 治理）、调优 partition 数（太少并行低、太多 overhead 大、shuffle 后 partition 数 = 上游 partition × 下游 partition 在 worst case 下）来缓解。
+**Spark shuffle** 是 stage 之间数据**按 key 重分布**的过程——上游 stage 的 task 把自己 partition 的数据**按 key hash 分桶写本地磁盘**（shuffle write），下游 stage 的 task 跨网络**拉属于自己桶的数据**（shuffle read），是 [[Spark执行模型]] 切 stage 的边界、也是 Spark 性能大头（**网络 + 磁盘 IO**，必跨网络 + 必落盘、无法靠 stage 内流水消除）；**partition** 是数据切片，决定并行度（partition 数 = task 数 = 同 stage 并行度）；**spill to disk** 是 shuffle write 时内存不够、数据**溢写磁盘**（默认 sort-based shuffle，先内存排序后写盘，最后 merge）；**skew（数据倾斜）** 是某 key 数据量极大、对应单个下游 task 慢成**长尾**。缓解靠减少 shuffle 量、调 partition 数与 skew 治理（见 §3.4 / §3.6）。
 
 > [!note] 三句话定位
 > - **是什么**：shuffle = stage 间按 key 重分布；partition = 数据切片（决定并行度）；spill = 内存不够溢写盘；skew = 某 key 倾斜致长尾。
@@ -302,7 +302,7 @@ partitioned = rdd.partitionBy(SkewAwarePartitioner(64, {"hot_key"}))
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：shuffle 在内存里
-> 默认不在。shuffle write 写盘 + read 读盘，是磁盘 IO 大头。可通过增大 buffer 减少 spill 次数，但本质是磁盘。
+> 默认不在（见 §2.4 误区框）。可通过增大 buffer 减少 spill 次数，但本质是磁盘 IO。
 
 > [!warning] 误区 2：partition 越多越快
 > 不一定。过多 → 调度 overhead 大、小文件多、每 task 数据少（启动开销占主导）。最优 partition ≈ 核数 × 2-4。

@@ -1,19 +1,19 @@
 # Docker 与 Kubernetes
 
-> **所属章节**: [[部署与容错]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#107. 部署与容错|部署与容错]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: Docker / Kubernetes / K8s / 容器编排 / Pod / 容器化 / 镜像分层 / GPU 调度 / Kubeflow / Training-Operator / CRD
 > **难度**: 中（需懂 Linux namespace/cgroup、GPU 资源模型、[[torch.distributed]]、[[rank与world size]]、[[Python multiprocessing与GIL]] 进程模型）
 
 
 ## 1. 一句话定义
 
-**Docker** 是把"应用 + 依赖（库/运行时/系统文件）"打包成**镜像（image）**再跑成**容器（container）**的引擎——靠 Linux **namespace**（隔离视图：pid/net/mnt/uts/ipc/user）+ **cgroup**（限制资源：cpu/mem/blkio）实现进程级隔离，解决"我机器能跑、你机器不能"的环境一致性问题；**Kubernetes（K8s）** 是**容器编排系统**——在集群上自动调度、扩缩容、滚动更新、自愈容器，把"单机跑容器"升级成"几千台机器上跑几万个容器并保活"。在 ML 场景里，Docker 用于固化训练/推理镜像（CUDA + PyTorch + 依赖版本锁死），K8s 用于调度 GPU 节点上的训练 Job（通过 **nvidia.com/gpu** 资源 + **NVIDIA Device Plugin** 暴露 GPU）和推理服务（Deployment + Service + HPA）；训练任务通常不直接写 Pod，而是用 **Operator**（Kubeflow **Training-Operator** 的 `PyTorchJob`/`MPIJob` CRD、Volcano 的 gang scheduling）声明式提交。注意 K8s 调度 GPU **不能像 CPU 那样切片/超卖**——GPU 是**整数设备**，`nvidia.com/gpu: 1` 必须是整数，请求 1 卡就独占 1 卡，没有 fractional GPU（除非用 **MIG** 或 **time-slicing**，但 time-slicing 是自愿共享非隔离、官方明确说不适合强隔离 ML 训练）。
+**Docker** 是把"应用 + 依赖（库/运行时/系统文件）"打包成**镜像（image）**再跑成**容器（container）**的引擎——靠 Linux **namespace**（隔离视图：pid/net/mnt/uts/ipc/user）+ **cgroup**（限制资源：cpu/mem/blkio）实现进程级隔离，解决"我机器能跑、你机器不能"的环境一致性问题；**Kubernetes（K8s）** 是**容器编排系统**——在集群上自动调度、扩缩容、滚动更新、自愈容器，把"单机跑容器"升级成"几千台机器上跑几万个容器并保活"。在 ML 场景里，Docker 用于固化训练/推理镜像（CUDA + PyTorch + 依赖版本锁死），K8s 用于调度 GPU 节点上的训练 Job（通过 **nvidia.com/gpu** 资源 + **NVIDIA Device Plugin** 暴露 GPU）和推理服务（Deployment + Service + HPA）；训练任务通常不直接写 Pod，而是用 **Operator**（Kubeflow **Training-Operator** 的 `PyTorchJob`/`MPIJob` CRD、Volcano 的 gang scheduling）声明式提交。注意 K8s 调度 GPU **不能像 CPU 那样切片/超卖**——`nvidia.com/gpu: 1` 必须是整数、请求即独占（fractional 需 MIG 硬件切片或 time-slicing，后者非隔离，见 §3.4、§4.1）。
 
 > [!note] 三句话定位
 > - **Docker**：镜像分层（base + layers，Union FS）+ 运行时隔离（namespace + cgroup），让"环境"变成可复制的不可变制品。
 > - **K8s**：Pod（最小调度单位，1+ 容器共享网络/存储）+ Deployment（副本数 + 滚动更新）+ Service（负载均衡 + 稳定 IP/DNS）+ Scheduler（按 resource request 调度到节点）。
-> - **ML 上的角色**：固化 CUDA/PyTorch 版本镜像；用 `nvidia.com/gpu` 资源 + device plugin 调度 GPU；用 Training-Operator 的 `PyTorchJob` CRD 跑分布式训练；与 [[SLURM]] 互补——K8s 通用/弹性/服务化，SLURM 批 HPC 更强。
+> - **ML 上的角色**：固化 CUDA/PyTorch 版本镜像；用 `nvidia.com/gpu` 资源 + device plugin 调度 GPU；用 Training-Operator 的 `PyTorchJob` CRD 跑分布式训练；与 SLURM 互补——K8s 通用/弹性/服务化，SLURM 批 HPC 更强。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -123,8 +123,7 @@ CMD ["python3", "train.py"]
 - **MIG（Multi-Instance GPU）**：A100/H100 支持把一卡硬件切成最多 7 个实例（`mig-instance`），每个实例独立显存/SM，可分给不同容器。这是**硬件级切片**（不是软件超卖），需节点预先配 MIG 策略，device plugin 暴露成 `nvidia.com/mig-1g.10gb` 这种 fractional 资源。适合"小模型推理多租"。
 - **time-slicing**：NVIDIA Device Plugin 支持**时间片共享**（一卡多 Pod 轮转），但**无内存隔离、无算力隔离**（一个 Pod OOM 可能拖垮另一 Pod），官方明确**不建议用于强隔离生产训练**，只适合"开发/低优推理"。
 
-> [!warning] 误区：GPU 像 CPU 一样能 request 0.5
-> 不能。GPU 是设备资源，K8s extended resource 只接受整数，且不允许超卖。要 fractional 用 MIG（硬件切片）或 MPS（软件共享，仍是共享非隔离），time-slicing 是裸轮转不隔离。把 K8s 的 CPU 模型套到 GPU 是初学者最常踩的坑。
+（"GPU 能不能 request 0.5"这个最常见误区见 §7 误区 1 与 §4.1 的数学推导。）
 
 ### 3.5 训练任务：Job CRD + Operator
 
@@ -410,25 +409,25 @@ spec:
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：GPU 能像 CPU 一样 request 0.5 卡
-> 不能。`nvidia.com/gpu` 是 extended resource，只接受整数且 request=limit 强制、禁止超卖。要 fractional 用 MIG（硬件切片）或 MPS（软件共享）。详见 §4.1。
+> 不能。`nvidia.com/gpu` 是 extended resource，只接受整数且 request=limit 强制、禁止超卖；把 K8s 的 CPU 模型套到 GPU 是初学者最常踩的坑。要 fractional 用 MIG（硬件切片）或 MPS（软件共享，仍是共享非隔离），time-slicing 是裸轮转不隔离。详见 §4.1。
 
 > [!warning] 误区 2：K8s 默认 `/dev/shm` 够大
-> 不够。默认 `emptyDir` 给 64MB。PyTorch DataLoader 多 worker 用共享内存传 batch，64MB 必爆 `Bus error`。必须显式挂 `medium: Memory` 的 emptyDir 并设 `sizeLimit`（如 64Gi）。
+> 不够。默认 `emptyDir` 给 64MB，DataLoader 多 worker 传 batch 必爆 `Bus error`。解法见 §5.2 的 warning（挂 `medium: Memory` 的 emptyDir 并设 `sizeLimit`）。
 
 > [!warning] 误区 3：用 Deployment 跑训练
 > 错。Deployment 是"常驻副本对等服务"，训练是"跑完退出 + 强同步多 worker"。训练用 `Job` 或 `PyTorchJob` CRD。Deployment 跑训练会：job 跑完 Pod 被 controller 又起一遍（违反"跑完退出"）、worker 挂了整 job 不重起对等替换。
 
 > [!warning] 误区 4：分布式训练裸 Pod 手动配 SSH 就行
-> 能跑但脆弱。Training-Operator 的 `PyTorchJob` CRD 自动注入 `MASTER_ADDR`/`WORLD_SIZE`/`RANK`，比手写 SSH 互信 + rank 分配脚本干净、不易错。生产用 Operator。
+> 能跑但脆弱——手写 Pod 互找、SSH 互信、rank 分配脚本易错（见 §3.5）。生产用 Training-Operator 的 `PyTorchJob` CRD（自动注入 `MASTER_ADDR`/`WORLD_SIZE`/`RANK`）。
 
 > [!warning] 误区 5：time-slicing 适合多租训练
-> 不适合。time-slicing 是裸轮转，无显存/算力隔离，一 Pod OOM 拖垮同卡他人。官方明确只建议开发/低优。强隔离多租用 MIG 或单卡独占。
+> 不适合。time-slicing 裸轮转无显存/算力隔离（见 §3.4）。强隔离多租用 MIG 或单卡独占。
 
 > [!warning] 误区 6：K8s 能直接跑大模型训练（像跑推理）
 > 理论能，实践坑多。K8s 默认逐 Pod 调度会"半截卡死"（4 worker 只调度 3 个），需 Volcano gang；IB/RDMA 拓扑感知调度弱，P2P allreduce 性能可能掉；checkpoint 到 PVC 有 IO 瓶颈。很多大厂仍用 SLURM 跑训练 + K8s 跑推理，混用而非纯 K8s。
 
 > [!warning] 误区 7：Pod 挂了原地重启
-> 不。Pod 是临时的，挂了 controller 起新 Pod（新 Pod 新 IP 新名）。要"稳定 IP"用 Service。要"稳定身份 + 顺序"用 StatefulSet（推理很少用，训练几乎不用，因训练 worker 无状态可乱序）。
+> 不。Pod 是临时的（见 §3.3），挂了 controller 起新 Pod（新 IP 新名）。要"稳定 IP"用 Service；要"稳定身份 + 顺序"用 StatefulSet（训练几乎不用，worker 无状态可乱序）。
 
 > [!warning] 误区 8：镜像越大越好（一次装齐）
 > 反。镜像越大拉取越慢（几千节点并发拉会打爆 registry），启动越慢。用 multi-stage build（builder 阶段编译，runtime 阶段只拷产物 + 运行时），runtime 镜像精简。ML 镜像仍偏大（CUDA + PyTorch 几 GB），但应避免再塞无关文件。
@@ -461,4 +460,4 @@ GitHub Actions / GitLab CI 的 runner 常是 K8s Pod。[[GitHub issue到PR流程
 K8s 概念整理自 K8s 官方文档（Pod/Deployment/Service/Scheduler/Device Plugin/Extended Resource）、NVIDIA GPU Operator 与 device plugin 官方文档、Kubeflow Training-Operator README 与 `PyTorchJob` spec、Volcano gang scheduling 文档、`nvidia/cuda` 官方镜像 tag 说明。MIG/time-slicing 隔离强度按 NVIDIA Data Center GPU 文档。与 SLURM 的分工与混用参考大厂工程实践。CDI 与 K8s 1.29+ 集成待核实最新状态。关联见 [[elastic training]]、[[故障检测与恢复]]、[[NCCL hang与timeout]]、[[Python multiprocessing与GIL]]、[[Ray与分布式调度]]、[[OpenAI API server]]。
 
 ---
-相关: [[部署与容错]] | [[elastic training]] | [[故障检测与恢复]] | [[metrics logging tracing]] | [[Python multiprocessing与GIL]] | [[rank与world size]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[NCCL hang与timeout]] | [[Ray与分布式调度]] | [[OpenAI API server]] | [[GitHub issue到PR流程]]
+相关: [[整体目录#107. 部署与容错|部署与容错]] | [[elastic training]] | [[故障检测与恢复]] | [[metrics logging tracing]] | [[Python multiprocessing与GIL]] | [[rank与world size]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[NCCL hang与timeout]] | [[Ray与分布式调度]] | [[OpenAI API server]] | [[GitHub issue到PR流程]]

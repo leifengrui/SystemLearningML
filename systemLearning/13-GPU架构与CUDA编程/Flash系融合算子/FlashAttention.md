@@ -1,14 +1,14 @@
 # FlashAttention
 
-> **所属章节**: [[Flash系融合算子]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#46. Flash 系融合算子|Flash系融合算子]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: FlashAttention / Flash-Attn / FA / IO-aware attention / online softmax attention
 > **难度**: 高（需懂 [[GPU内存层级]] + [[Roofline模型]] + attention 数学）
 
 
 ## 1. 一句话定义
 
-**FlashAttention** 是 Dao-AILab/Stanford 提出的 **IO-aware 精确（mathematically exact）注意力**算法——通过 **tiling**（把 $Q,K,V$ 切块分批载入 shared memory）+ **online softmax**（边累加边修正归一化因子，不需先算完整 $N\times N$ 的 $S=QK^T$）+ **kernel fusion**（$QK^T \to \text{softmax} \to PV$ 三步在单 kernel 内、中间结果不落 HBM），把 attention 的 HBM 读写从 $O(N^2)$ 降到 $O(N)$，**数值上与标准 attention 完全一致**（不是近似），但快 2-4×、省显存（不存 $N\times N$ 的 $S,P$）。它是 2022 年后 LLM 训练/推理 attention 的事实标准，几乎所有主流框架（PyTorch、Megatron、vLLM、SGLang）的 attention 路径都基于 FlashAttention-2/3，是 [[Roofline模型]]"减 HBM 访问提 $I$"的教科书级典范。
+**FlashAttention** 是 Dao-AILab/Stanford 提出的 **IO-aware 精确（mathematically exact）注意力**算法——通过 **tiling**（把 $Q,K,V$ 切块分批载入 shared memory）+ **online softmax**（边累加边修正归一化因子，不需先算完整 $N\times N$ 的 $S=QK^T$）+ **kernel fusion**（$QK^T \to \text{softmax} \to PV$ 三步在单 kernel 内、中间结果不落 HBM），把 attention 的 HBM 读写从 $O(N^2)$ 降到 $O(N)$，**数值上与标准 attention 完全一致**（不是近似），但快 2-4×、省显存（不存 $N\times N$ 的 $S,P$）。它是 2022 年后 LLM 训练/推理 attention 的事实标准，几乎所有主流框架（PyTorch、Megatron、vLLM、SGLang）的 attention 路径都基于 FlashAttention-2/3。
 
 > [!note] 三句话定位
 > - **是什么**：tiling + online softmax + 三步融合，attention 的 HBM IO 从 $O(N^2)$ 降到 $O(N)$，数值精确。
@@ -23,7 +23,7 @@
 标准 attention：$S = QK^T \in \mathbb{R}^{N\times N}$，$P = \text{softmax}(S)$，$O = PV$。
 
 - FLOP：$4N^2 d$（$QK^T$ $2N^2d$ + $PV$ $2N^2d$），随 $N$ 平方增长。
-- HBM 访问：$S$ 写回 HBM（$N^2$）→ 读回算 softmax → 写 $P$（$N^2$）→ 读回算 $PV$。**多次 $N^2$ 级 HBM 往返**。
+- HBM 访问：$S,P$ 多次 $N^2$ 级往返（明细与实测估算见 §3.1）。
 
 按 [[Roofline模型]]，attention 的 $I$ 低（FLOP/byte 比 ~$\sqrt{}$ 级，远 < ridge point），**强 memory-bound**——算单元等数据。$N$ 大（长上下文）时 HBM 读写爆炸，显存（$N^2$ 的 $S,P$）也爆炸。这是长序列训练/推理慢且爆显存的根因。
 
@@ -37,13 +37,13 @@ $Q,K,V$ 切块进 shared memory（小、快），一个 block 在 smem 内算完
 
 ### 2.4 数值精确，不是近似
 
-FlashAttention 不是 sparse attention、不是 linear attention、不是低秩近似——它与标准 attention **数值一致**（除浮点累加顺序误差外）。快是因为减 IO，不是减计算。这点常被误读。
+FlashAttention 不是 sparse/linear/低秩近似——快是因为减 IO，不是减计算。数值一致性的浮点误差分析见 §4.5，典型误读见误区 1。
 
 ### 2.5 版本演进
 
 - **FA1**（2022）：奠基 tiling + online softmax，HBM IO $O(N^2)\to O(N)$。
-- **FA2**（2023）：减 non-matmul FLOP（softmax 的 exp/sum 用更少）、重排 warp 减少 sync、提 occupancy。比 FA1 又快 ~2×。
-- **FA3**（2024，Hopper 专属）：用 TMA（硬件异步 global→smem）、warp specialization（producer/consumer warp）、FP8 support。H100 上比 FA2 快 1.5-2×。
+- **FA2**（2023）：减 non-matmul FLOP、重排 warp/循环、提 occupancy，比 FA1 又快 ~2×（细节见 §3.7）。
+- **FA3**（2024，Hopper 专属）：TMA、warp specialization、FP8，H100 上比 FA2 快 1.5-2×（细节见 §3.8）。
 - **FlashAttention-3** 与 [[FlashInfer]] 都面向新一代，但 FA3 重 Hopper 极致，FlashInfer 重可变长/稀疏的工程化。
 
 
@@ -211,8 +211,8 @@ o = flash_attn_func(q, k, v, causal=True)        # 数值精确, 比 naive 快 2
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[GPU内存层级]]（smem tiling/register）、[[Roofline模型]]（memory-bound → compute-bound）、[[多头注意力]]/[[自注意力]]（attention 数学）、[[softmax]] 的 online 归一化。
-- **下游（应用）**: [[FlashInfer]]（变长/稀疏扩展）、[[PagedAttention]]（decode 的 KV block，吸收 Flash tiling）、[[KV cache]]（Flash 减 attention 读写也减 KV cache 压力）、[[gradient checkpointing]]（backward 重算思想同源）、[[长上下文]]（Flash 让长序列可训）、[[MFU与算术强度]]（提 $I$ 升 MFU）。
+- **上游（依赖）**: [[GPU内存层级]]（smem tiling/register）、[[Roofline模型]]（memory-bound → compute-bound）、[[多头注意力]]/[[自注意力]]（attention 数学）、softmax 的 online 归一化。
+- **下游（应用）**: [[FlashInfer]]（变长/稀疏扩展）、[[PagedAttention]]（decode 的 KV block，吸收 Flash tiling）、[[KV cache]]（Flash 减 attention 读写也减 KV cache 压力）、[[gradient checkpointing]]（backward 重算思想同源）、长上下文（Flash 让长序列可训）、[[MFU与算术强度]]（提 $I$ 升 MFU）。
 - **对比 / 易混**:
   - **FlashAttention vs sparse/linear attention**：Flash 是精确（数值一致），sparse/linear 是近似（减计算或改模型）。Flash 不改数学只改 IO。
   - **FlashAttention vs [[PagedAttention]]**：Flash 是 attention 算法（减 IO）；PagedAttention 是 KV 显存管理（块表映射）。vLLM 的 decode attention 常两者结合。
@@ -268,4 +268,4 @@ FA3 支持 FP8（E4M3）attention，per-tensor scale。但 attention 的 softmax
 FlashAttention 算法整理自 Dao et al. "FlashAttention: Fast and Memory-Efficient Exact Attention" (2022) 与 FA2/3 论文，online softmax 的数值技巧见论文附录，与 [[Roofline模型]] 互补印证 IO 收益。
 
 ---
-相关: [[Flash系融合算子]] | [[GPU内存层级]] | [[Roofline模型]] | [[自注意力]] | [[多头注意力]] | [[KV cache]] | [[PagedAttention]] | [[FlashInfer]] | [[gradient checkpointing]] | [[MFU与算术强度]] | [[长上下文]] | [[FP8量化方案]]
+相关: [[整体目录#46. Flash 系融合算子|Flash系融合算子]] | [[GPU内存层级]] | [[Roofline模型]] | [[自注意力]] | [[多头注意力]] | [[KV cache]] | [[PagedAttention]] | [[FlashInfer]] | [[gradient checkpointing]] | [[MFU与算术强度]] | 长上下文 | [[FP8量化方案]]

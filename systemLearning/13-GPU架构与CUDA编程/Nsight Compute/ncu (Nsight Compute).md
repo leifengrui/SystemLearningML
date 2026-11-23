@@ -1,7 +1,7 @@
 # ncu (Nsight Compute)
 
-> **所属章节**: [[Nsight Compute]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#47. Nsight Compute（ncu）|Nsight Compute]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: ncu / Nsight Compute / nsight-compute / kernel profiler
 > **难度**: 中高（需懂 [[GPU执行模型]] + [[Roofline模型]] + [[occupancy分析]]）
 
@@ -45,7 +45,7 @@ kernel 慢的可能因：
 
 ### 2.5 与 nsys 的开销差
 
-nsys 低开销（~5%），可全训练跑。ncu 高开销（慢 10-100×，因重复跑 kernel 采多组 metric），只 profile 选定 kernel。故**先用 nsys 全局找慢 kernel，再 ncu 深入该 kernel**，是标准流程。
+nsys 低开销（~5%），可全训练跑。ncu 高开销（慢 10-100×，因重复跑 kernel 采多组 metric），只 profile 选定 kernel（协作流程见 §3.9）。
 
 
 ## 3. 核心概念详解
@@ -84,8 +84,6 @@ ncu --kernel-id ::regex:attn: --launch-skip 10 --launch-count 1 python train.py
 - 落斜线段（低 $I$）→ memory-bound → 减 HBM 访问（tiling/融合）。
 - 落水平段（高 $I$）→ compute-bound → 提算力（tensor core/occupancy）。
 - 报各级带宽利用（HBM、L2、smem）——哪级是瓶颈一目了然。
-
-不用手算 $I$，直接看图。
 
 ### 3.5 Warp State Stats
 
@@ -130,7 +128,7 @@ $$
 I_{\text{measured}} = \frac{\text{FLOP (ncu sm__inst_executed_pipe_* )}}{\text{HBM bytes (dram__bytes_*)}}
 $$
 
-ncu 直接给 $I$、给达峰比例。不用手算。
+ncu 直接给 $I$ 与达峰比例（metric 名见 §5.3）。
 
 ### 4.2 achieved occupancy
 
@@ -266,4 +264,4 @@ ncu 对同一 kernel 跑多遍采不同 metric（因硬件 counter 有限，一�
 ncu 用法整理自 NVIDIA Nsight Compute 文档与 `--help`，Memory Chart/roofline 集成见 Nsight Compute tutorial，与 [[nsys (Nsight Systems)]]/[[nvprof（旧）]] 的分工见 NVIDIA profiling guide。
 
 ---
-相关: [[Nsight Compute]] | [[nsys (Nsight Systems)]] | [[nvprof（旧）]] | [[torch profiler]] | [[GPU执行模型]] | [[Roofline模型]] | [[occupancy分析]] | [[SM utilization]] | [[GPU内存层级]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[fused kernel融合算子]]
+相关: [[ncu (Nsight Compute)|Nsight Compute]] | [[nsys (Nsight Systems)]] | [[nvprof（旧）]] | [[torch profiler]] | [[GPU执行模型]] | [[Roofline模型]] | [[occupancy分析]] | [[SM utilization]] | [[GPU内存层级]] | [[Triton kernel开发]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[fused kernel融合算子]]

@@ -1,7 +1,7 @@
 # grouped GEMM
 
-> **所属章节**: [[MoE源码]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#62. MoE 源码|MoE源码]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: grouped GEMM / grouped matmul / GroupedMatmul / BlockSparse GEMM / 变长 batched GEMM / MoE expert kernel
 > **难度**: 中高（需懂 [[MoE token dispatcher]] + [[CUTLASS与GEMM]] + [[Triton kernel开发]]）
 
@@ -20,7 +20,7 @@
 
 ### 2.1 MoE expert 的变长 GEMM
 
-[[Mixture of Experts|MoE]] 派发后，每 rank 的多个 expert 各被分到不同数量 token（变长，因负载不均/capacity padding）。每 expert 是一 FFN（`[token_m, d] @ [d, d_ffn]` + act + `[token_m, d_ffn] @ [d_ffn, d]`）。每 expert 的 GEMM 独立，token 数不同。
+[[MoE]] 派发后，每 rank 的多个 expert 各被分到不同数量 token（变长，因负载不均/capacity padding）。每 expert 是一 FFN（`[token_m, d] @ [d, d_ffn]` + act + `[token_m, d_ffn] @ [d_ffn, d]`）。每 expert 的 GEMM 独立，token 数不同。
 
 ### 2.2 loop over experts 的低效
 
@@ -228,7 +228,7 @@ def grouped_gemm_kernel(a_ptr, b_ptr, c_ptr, group_offsets, Ms, Ns, Ks, ...):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[MoE token dispatcher]]（派 token）、[[Mixture of Experts|MoE]]（MoE 概念）、[[CUTLASS与GEMM]]（CUTLASS grouped GEMM）、[[Triton kernel开发]]（Triton grouped GEMM）、[[GEMM]]（基础 matmul）、[[Megatron Core目录与执行链路]]。
+- **上游（依赖）**: [[MoE token dispatcher]]（派 token）、[[MoE]]（MoE 概念）、[[CUTLASS与GEMM]]（CUTLASS grouped GEMM）、[[Triton kernel开发]]（Triton grouped GEMM）、GEMM（基础 matmul）、[[Megatron Core目录与执行链路]]。
 - **下游（应用）**: [[Megatron-LM]] 的 MoE expert 计算、DeepSeek-MoE/MoE 模型训练、MoE 推理（[[TP PP DP EP推理]]）、[[fused kernel融合算子]]（grouped GEMM 是融合 kernel）。
 - **对比 / 易混**:
   - **grouped GEMM vs loop over experts**：前者一次打包（省 launch、提算力），后者逐 expert（开销大、小 GEMM 低效）。grouped 是 MoE 标配。
@@ -280,4 +280,4 @@ grouped GEMM 是融合 kernel（多 GEMM 一次）。可与 activation（act）�
 grouped GEMM 整理自 Megatron-LM `megatron/core/moe/grouped_gemm.py` 源码、CUTLASS `GemmGrouped` 文档、Triton `04-fused-attention` 等示例。变长与 BlockSparse 见 CUTLASS 文档。与 dispatcher 的配合见 [[MoE token dispatcher]]。
 
 ---
-相关: [[MoE源码]] | [[MoE token dispatcher]] | [[Mixture of Experts]] | [[CUTLASS与GEMM]] | [[Triton kernel开发]] | [[GEMM]] | [[fused kernel融合算子]] | [[Megatron Core目录与执行链路]] | [[occupancy分析]] | [[ncu (Nsight Compute)]] | [[TP PP DP EP推理]] | [[alpha-beta性能模型]]
+相关: [[整体目录#62. MoE 源码|MoE源码]] | [[MoE token dispatcher]] | [[MoE|Mixture of Experts]] | [[CUTLASS与GEMM]] | [[Triton kernel开发]] | GEMM | [[fused kernel融合算子]] | [[Megatron Core目录与执行链路]] | [[occupancy分析]] | [[ncu (Nsight Compute)]] | [[TP PP DP EP推理]] | [[alpha-beta性能模型]]

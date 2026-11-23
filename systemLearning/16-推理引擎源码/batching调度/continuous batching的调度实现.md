@@ -1,14 +1,14 @@
 # continuous batching的调度实现
 
-> **所属章节**: [[batching调度]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#69. batching 调度实现|batching调度]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: continuous batching 的调度实现 / iteration batching / vLLM/SGLang 调度实现 / 动态拼批实现 / 连续批调度源码
 > **难度**: 中高（需懂 [[continuous batching]] + [[vLLM scheduler]] + [[PagedAttention]] + [[chunked prefill]] + [[请求生命周期]]）
 
 
 ## 1. 一句话定义
 
-**continuous batching 的调度实现** 是 vLLM/SGLang 把 [[continuous batching]]（动态批，请求进出不等待）**落地为源码**的具体机制——核心是**每 iteration（一次 forward）重新组 batch**：scheduler 从 running 队列取所有 decode 中请求（各加 1 新 token），从 waiting 队列 admission 新请求（各加 prefill 的 prompt 或 chunk），用 [[PagedAttention]] 的**非连续 block 支持**把**变长请求无 padding 拼成一批**（每请求逻辑页独立，物理 block 散布，不需等长 padding 到桶长），一次 forward 同时算 decode（各 1 token）+ 新 prefill（各 prompt/chunk），forward 后 decode 请求各得 1 新 token（append KV）、prefill 完的进 running、生成 `<eos>` 的出 running 释放 block——下 iteration 再重新组 batch。这与**静态 batching**（攒批等齐 padding）对比：静态需等齐长度（短请求空转）、padding 浪费算力、新请求等攒批（延迟升）；continuous 每 iteration 动态进出（完成出、新进、preempt 回），无 padding（PagedAttention 非 contiguous）、无等待（即来即混）。vLLM 与 SGLang 实现细节略异（vLLM 用 block table + scheduler 显式组 batch；SGLang 用 RadixAttention + scheduler，prefix 复用影响 admission）。是 vLLM/SGLang 高吞吐的调度源码核心。
+**continuous batching 的调度实现** 是 vLLM/SGLang 把 [[continuous batching]]（动态批，请求进出不等待）**落地为源码**的具体机制——核心是**每 iteration（一次 forward）重新组 batch**：scheduler 从 running 队列取所有 decode 中请求（各加 1 新 token），从 waiting 队列 admission 新请求（各加 prompt 或 chunk），用 [[PagedAttention]] 的**非连续 block 支持**把**变长请求无 padding 拼成一批**，一次 forward 同时算 decode + 新 prefill，forward 后 decode 各得 1 新 token、prefill 完的进 running、生成 `<eos>` 的出 running 释放 block，下 iteration 再重新组。与**静态 batching**（攒批等齐 padding，短请求空转、新请求等攒批）相比吞吐 2-4×、延迟更低（对比表见 3.6）。vLLM 用 block table + scheduler 显式组 batch；SGLang 用 RadixAttention + scheduler，prefix 复用影响 admission（见 3.7/3.8）。
 
 > [!note] 三句话定位
 > - **是什么**：每 iteration 重新组 batch（running decode + 新 prefill），PagedAttention 非 contiguous 支持变长无 padding 拼批，完成出/新进/preempt 回动态进出。
@@ -79,7 +79,7 @@ batch:
   -> 一次 forward, 各自非连续 block, 无 padding (PagedAttention block-level)
 ```
 
-变长请求无 padding。PagedAttention 的 block-level 支持（各请求独立 block table，物理散布）。是 vs 静态 batching（padding 等长）的核心差异。
+变长请求无 padding，靠 PagedAttention 的 block-level 支持（各请求独立 block table，物理散布）。是 vs 静态 batching（padding 等长）的核心差异。
 
 ### 3.3 动态进出
 
@@ -265,4 +265,4 @@ RLHF 的 [[rollout worker]] 用 vLLM 生成 trajectory。continuous batching 提
 continuous batching 的调度实现整理自 vLLM `vllm/core/scheduler.py` 与 `vllm/executor/` 源码、SGLang `sglang/srt/managers/` 源码、vLLM 论文（SOSP 2023）、Orca 论文（continuous batching 概念来源）。与 ch08 [[continuous batching]] 的关系见该笔记。与 chunked prefill 的配合见 [[chunked prefill]]。
 
 ---
-相关: [[batching调度]] | [[continuous batching]] | [[vLLM scheduler]] | [[PagedAttention]] | [[chunked prefill]] | [[请求生命周期]] | [[KV block manager]] | [[autoregressive decoding]] | [[dynamic batching]] | [[batching tradeoff]] | [[Radix Tree prefix cache]] | [[sampling throughput]]
+相关: [[整体目录#69. batching 调度实现|batching调度]] | [[continuous batching]] | [[vLLM scheduler]] | [[PagedAttention]] | [[chunked prefill]] | [[请求生命周期]] | [[KV block manager]] | [[autoregressive decoding]] | [[dynamic batching]] | [[batching tradeoff]] | [[Radix Tree prefix cache]] | [[sampling throughput]]

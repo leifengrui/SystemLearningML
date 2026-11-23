@@ -1,7 +1,7 @@
 # KL penalty与KL control
 
-> **所属章节**: [[PPO]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#15. PPO（核心）|PPO]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -222,4 +222,4 @@ if approx_kl > target_kl: break
 监控 KL 曲线诊断：KL 持续涨超 target → β/学习率太大或 reward 过强，policy 跑飞；KL 始终接近 0 → β 太大或学习率太小，训不动；KL 在 target 附近振荡 → 健康。
 
 ---
-相关: [[PPO]]、[[PPO clipped objective]]、[[entropy bonus]]、[[policy collapse]]、[[KL explosion]]、[[reward hacking]]、[[SFT]]、[[DPO]]、[[policy与value function]]
+相关: [[整体目录#15. PPO（核心）|PPO]]、[[PPO clipped objective]]、[[entropy bonus]]、[[policy collapse]]、[[KL explosion]]、[[reward hacking]]、[[SFT]]、[[DPO]]、[[policy与value function]]

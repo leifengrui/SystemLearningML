@@ -1,7 +1,7 @@
 # epoch与step
 
-> **所属章节**: [[训练工程基础]]
-> **所属模块**: [[01-ML深度学习基础]]
+> **所属章节**: [[整体目录#3. 训练工程基础|训练工程基础]]
+> **所属模块**: [[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 > **难度**: 基础
 
 ## 1. 一句话定义
@@ -14,7 +14,7 @@
 > 1. **每个 epoch 内部还要分批**：一遍数据不是一次性喂进去，而是切成很多 batch，每个 batch 做一次前向+反向+参数更新（一个 step）。所以"过一遍数据" = 跑 `steps_per_epoch = ⌈N/B⌉` 个 step。$N$ 个 epoch = 数据过 $N$ 遍 = $N\times\text{steps\_per\_epoch}$ 个 step。
 > 2. **每个 epoch 通常会 shuffle（打乱）**：如果不打乱，多轮只是按固定顺序重复，模型会记住顺序而非学规律。`DataLoader(shuffle=True)` 每个 epoch 重新洗牌，于是同一样本在不同 epoch 里出现在不同 batch 组合里。
 > 3. **同样的数据多轮为何还有用**：每过一个 step 参数就变了，所以第二轮再遇到同一样本时，模型对它的预测/梯度已和第一轮不同——"同样的数据，不同的模型状态"，还能继续优化。这就是多 epoch 能继续降 loss 的原因。
-> 4. **太多了会过拟合**：轮数过多 → 模型开始死记训练样本（memorization），训练 loss 还在降但验证 loss 反弹，即 [[overfitting/underfitting]]。小数据集靠多轮 + 正则；LLM 数据极大，常**只过 1 遍甚至不到 1 遍**，靠数据质量而非多轮（见 3.3）。
+> 4. **太多了会过拟合**：轮数过多 → 模型开始死记训练样本（memorization），训练 loss 还在降但验证 loss 反弹，即 [[过拟合与欠拟合|overfitting/underfitting]]。小数据集靠多轮 + 正则；LLM 数据极大，常**只过 1 遍甚至不到 1 遍**，靠数据质量而非多轮（见 3.3）。
 >
 > 示意：
 > ```
@@ -165,4 +165,4 @@ LLM 训练进度看 tokens seen。Scaling law（Chinchonchilla）给出"给定�
 grad accum 凑大 batch 时，scheduler 的 step 应按**优化器 step**（累积后）推进，而非 micro-step，否则 warmup 提前结束。
 
 ---
-相关: [[训练工程基础]]、[[batch与mini-batch]]、[[学习率调度]]、[[mixed precision training]]
+相关: [[整体目录#3. 训练工程基础|训练工程基础]]、[[batch与mini-batch]]、[[学习率调度]]、[[mixed precision training]]

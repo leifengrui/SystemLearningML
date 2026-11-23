@@ -1,7 +1,7 @@
 # policy collapse
 
-> **所属章节**: [[LLM特有RL问题]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 中（机制清晰，与 entropy/KL/reward 集中相关）
 
 ## 1. 一句话定义
@@ -205,4 +205,4 @@ GAN 的 mode collapse（生成器塌缩到少数 mode）与 policy collapse 机�
 策略一旦塌缩到熵~0，PPO clip 限制 ratio，难扩散回（梯度在塌缩方向饱和）。故 collapse 常需回滚 checkpoint + 调参重启，而非在线恢复。预防 > 治疗。
 
 ---
-相关: [[LLM特有RL问题]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[entropy bonus]]、[[KL penalty与KL control]]、[[advantage estimation]]、[[mode collapse]]、[[KL explosion]]、[[reward hacking]]、[[GRPO]]
+相关: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[entropy bonus]]、[[KL penalty与KL control]]、[[advantage estimation]]、[[mode collapse]]、[[KL explosion]]、[[reward hacking]]、[[GRPO]]

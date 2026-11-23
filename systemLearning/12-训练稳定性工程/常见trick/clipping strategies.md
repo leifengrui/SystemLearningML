@@ -1,7 +1,7 @@
 # clipping strategies
 
-> **所属章节**: [[常见trick]]
-> **所属模块**: [[12-训练稳定性工程]]
+> **所属章节**: [[整体目录#38. 常见trick|常见trick]]
+> **所属模块**: [[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]
 > **别名**: clipping strategies / clip / gradient clipping / PPO clip / ratio clip
 > **难度**: 入门（需懂 [[gradient explosion and vanishing]] + PPO）
 
@@ -244,7 +244,7 @@ fp16 易溢出（max 65504），梯度大时 clip 前已 NaN。需：
 - bf16（范围大，不易溢出）。
 - 或 fp16 + loss scaling（先放大 loss 防下溢，clip 后 unscale）。
 
-bf16 主流，clip 在 bf16 上正常工作。详见 [[混合精度]]。
+bf16 主流，clip 在 bf16 上正常工作。详见 [[mixed precision training|混合精度]]。
 
 ### 8.3 PPO clip 的来源
 
@@ -276,4 +276,4 @@ RLHF/PPO 训练用多层 clip：
 PPO clip 限 policy 偏离 $\pi_{\text{old}}$，间接防 mode collapse（policy 塌到单一输出）。但 clip 非专门防 mode collapse（[[entropy regularization]] 才是）。clip 稳更新幅度，entropy reg 鼓励多样，两者正交。
 
 ---
-相关: [[常见trick]] | [[warmup]] | [[loss spike handling]] | [[gradient explosion and vanishing]] | [[KL divergence control]] | [[reward normalization]] | [[entropy regularization]] | [[PPO]] | [[混合精度]] | [[AdamW]] | [[He initialization]] | [[torch.compile]] | [[torch profiler]]
+相关: [[整体目录#38. 常见trick|常见trick]] | [[warmup]] | [[loss spike handling]] | [[gradient explosion and vanishing]] | [[KL divergence control]] | [[reward normalization]] | [[entropy regularization]] | [[整体目录#15. PPO（核心）|PPO]] | [[mixed precision training|混合精度]] | [[Adam与AdamW|AdamW]] | He initialization | [[torch.compile]] | [[torch profiler]]

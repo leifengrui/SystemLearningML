@@ -1,7 +1,7 @@
 # process group
 
-> **所属章节**: [[分布式基础]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#10. 分布式基础|分布式基础]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中等
 
 ## 1. 一句话定义
@@ -15,7 +15,7 @@
 
 ## 2. 为什么需要它（动机与背景）
 
-单纯一个 `WORLD` 组够用于 [[DDP]]（所有 rank 一起 all-reduce 梯度）。但复杂并行需要**分组通信**：
+单纯一个 `WORLD` 组够用于 [[Distributed Data Parallel|DDP]]（所有 rank 一起 all-reduce 梯度）。但复杂并行需要**分组通信**：
 
 - **3D 并行**（[[3D parallelism]]）：DP 维度在 DP 组里 all-reduce，TP 维度在 TP 组里 all-reduce，PP 维度在 PP 组里点对点——三个维度三个不同子组，互不干扰。
 - **TP（[[Tensor Parallel]]）**：同一层的切片分布在几个 rank 上，它们之间要做 all-reduce 把部分和拼成完整输出 → 这几个 rank 组成 TP 组。
@@ -129,7 +129,7 @@ dist.destroy_process_group()
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[torch.distributed]]（group 是它的概念）、[[NCCL backend]]（每个 group 一个 communicator）、[[rank与world size]]（组的成员就是 rank）。
-- **下游（应用）**: [[3D parallelism]]（DP/TP/PP 三组）、[[Tensor Parallel]]（TP 组内 all-reduce）、[[Pipeline Parallel]]（PP 相邻 stage 的点对点，也可视为 size=2 的组）、[[DDP]]（用 WORLD 组）、[[FSDP]]（用 WORLD 或自定义组）、MoE all-to-all（专家组）。
+- **下游（应用）**: [[3D parallelism]]（DP/TP/PP 三组）、[[Tensor Parallel]]（TP 组内 all-reduce）、[[Pipeline Parallel]]（PP 相邻 stage 的点对点，也可视为 size=2 的组）、[[Distributed Data Parallel|DDP]]（用 WORLD 组）、[[Fully Sharded Data Parallel|FSDP]]（用 WORLD 或自定义组）、MoE all-to-all（专家组）。
 - **对比 / 易混**:
   - `WORLD` 组 vs 子组：前者全员，后者子集。
   - 全局 rank vs 组内 rank：`get_rank()` vs `get_rank(group=pg)`。
@@ -175,4 +175,4 @@ PyTorch 2.x 引入 lazy init：`new_group` 不立即建 NCCL communicator，首�
 `dist.distributed_c10d.new_group` 之外，PyTorch 实验 API `dist.split` 可从父组按颜色分裂子组，简化 3D 并行建组代码，但稳定性待观察。
 
 ---
-相关: [[分布式基础]]、[[torch.distributed]]、[[rank与world size]]、[[NCCL backend]]、[[3D parallelism]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[DDP]]
+相关: [[整体目录#10. 分布式基础|分布式基础]]、[[torch.distributed]]、[[rank与world size]]、[[NCCL backend]]、[[3D parallelism]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[Distributed Data Parallel|DDP]]

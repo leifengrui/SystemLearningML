@@ -1,13 +1,13 @@
 # 框架 API 抽象边界与兼容性管理
 
-> **所属章节**: [[开源协作]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#109. 开源协作|开源协作]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: API 兼容性 / deprecation / semver / 语义化版本 / public API / internal API / backward compatibility / breaking change / API 治理 / 版本演进
 > **难度**: 中（需懂框架工程、[[GitHub issue到PR流程]] 的 PR/review/CI、版本管理）
 
 ## 1. 一句话定义
 
-**框架 API 抽象边界与兼容性管理** 是把框架 API 分成**稳定的 public surface（公开 API）**与**可变的 internal surface（内部 API）**，并对**改动 public API 设严格规则**以保证老用户代码不 break 的工程治理——**抽象边界**：用 `__all__`、`_` 前缀、`@api.deprecated`、文档明示哪些是 public（承诺稳定、有 deprecation 周期才改/删）、哪些是 internal（随时可变、用户别依赖）；**向后兼容（backward compatibility）**：改 public API 不能 break 老代码——加参数要有默认值、改行为要给 opt-in flag、删 API 要走 **deprecation 流程**（`DeprecationWarning` → 版本说明 → 2-3 个版本后才删，给用户迁移期）；**semver（Semantic Versioning，语义化版本）**：`MAJOR.MINOR.PATCH`——MAJOR 升可 break 兼容、MINOR 升加功能但兼容、PATCH 升只 bugfix 兼容；**ML 框架 API 兼容难**因迭代快（PyTorch 半年一版）、API 面巨大（torch.* 几千函数）、社区依赖多（huggingface/lightning/megatron 都依赖 torch，一 break 牵连）；**deprecation 的迁移成本**是"框架演进"与"用户稳定"的 trade-off——兼容代码累赘（一堆 `if version >= x` 分支）但保用户信任；**直接改**省维护但伤用户（老代码崩、用户流失）。大项目（**PyTorch / vLLM / Megatron-LM**）的 API 演进是这套的工业实例——PyTorch `torch.legacy_*`、`F.affrad`→`F.softmax`、`torch.distributed.launch`→`torchrun` 都走了完整 deprecation。
+**框架 API 抽象边界与兼容性管理** 是把框架 API 分成**稳定的 public surface（公开 API）**与**可变的 internal surface（内部 API）**，并对**改动 public API 设严格规则**以保证老用户代码不 break 的工程治理——**抽象边界**：用 `__all__`、`_` 前缀、`@api.deprecated`、文档明示哪些是 public（承诺稳定、有 deprecation 周期才改/删）、哪些是 internal（随时可变、用户别依赖）；**向后兼容（backward compatibility）**：改 public API 不能 break 老代码——加参数要有默认值、改行为要给 opt-in flag、删 API 要走 **deprecation 流程**（`DeprecationWarning` → 版本说明 → 2-3 个版本后才删，给用户迁移期）；**semver（Semantic Versioning，语义化版本）**：`MAJOR.MINOR.PATCH`——MAJOR 升可 break 兼容、MINOR 升加功能但兼容、PATCH 升只 bugfix 兼容；ML 框架 API 兼容的难点与 trade-off 见 §3.5、§3.6。大项目（**PyTorch / vLLM / Megatron-LM**）的 API 演进是这套的工业实例（见 §8.1–8.3）。
 
 > [!note] 三句话定位
 > - **边界**：public API（`__all__` + 无 `_` 前缀，稳定）vs internal API（`_` 前缀/私有，随时变）。文档明示。
@@ -35,7 +35,7 @@ huggingface transformers / accelerate、lightning、megatron、deepspeed、vLLM 
 
 ### 2.5 直接改 vs 兼容的 trade-off
 
-直接改（删旧 API、换语义）省维护（不留兼容分支），但伤用户（老代码崩）。兼容（保留旧 API + 加新）保用户但代码累赘（`if version >= 2.0: new() else: old()` 散布）。ML 框架选"兼容优先"——宁可累赘保用户信任，因流失用户代价远大于维护兼容分支。这叫 **backward compatibility debt** 的反向——"兼容债"是主动承担的成本。
+直接改（删旧 API、换语义）省维护但伤用户（老代码崩）；兼容（保留旧 API + 加新）保用户但代码累赘。ML 框架多选"兼容优先"——流失用户的代价远大于维护兼容分支的成本（对比表见 §3.6）。
 
 ### 2.6 与开源协作的衔接
 
@@ -387,11 +387,11 @@ Megatron 偏研究代码，兼容较弱（敢直接改 argument 名/删函数）
 
 ### 8.6 版本号与发布节奏
 
-PyTorch 半年一 major（2.0/2.1/2.2...，2.x 内兼容）、vLLM 月度发（0.6.x）、Megatron 跟 PyTorch/CUDA 版本。发布节奏决定 deprecation 周期长度——半年一版 × 2-3 版 = 1-1.5 年迁移期。快节奏项目的 deprecation 要更紧凑。
+PyTorch 半年一 major（2.x 内兼容）、vLLM 月度发（0.6.x）、Megatron 跟 PyTorch/CUDA 版本。发布节奏决定 deprecation 周期长度（见 §4.2）；快节奏项目的 deprecation 要更紧凑。
 
 ### 8.7 内容来源
 
 semver 规范整理自 semver.org 官方规范、Python `__all__`/`warnings`/`DeprecationWarning`/`FutureWarning` 官方文档、PEP 384（`__all__` 与 public API）、PyTorch deprecation policy 与实际 API 演进历史（`torchrun`/`F.softmax`/`torch.compile`/FSDP2）、vLLM 版本日志、Megatron-LM README。API 兼容性 CI 实践参考 `griffe`/`abi-compliance-checker` 工具文档，待核实最新。关联见 [[GitHub issue到PR流程]]、[[benchmark与regression test]]、[[Docker与Kubernetes]]、[[metrics logging tracing]]、[[elastic training]]（torchrun 作为 torch.distributed.launch 的 successor）。
 
 ---
-相关: [[开源协作]] | [[GitHub issue到PR流程]] | [[benchmark与regression test]] | [[Docker与Kubernetes]] | [[metrics logging tracing]] | [[elastic training]]
+相关: [[整体目录#109. 开源协作|开源协作]] | [[GitHub issue到PR流程]] | [[benchmark与regression test]] | [[Docker与Kubernetes]] | [[metrics logging tracing]] | [[elastic training]]

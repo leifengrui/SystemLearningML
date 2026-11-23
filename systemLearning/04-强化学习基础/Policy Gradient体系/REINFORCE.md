@@ -1,7 +1,7 @@
 # REINFORCE
 
-> **所属章节**: [[Policy Gradient体系]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -139,4 +139,4 @@ opt.zero_grad(); loss.backward(); opt.step()
 **LLM-RL 的地位**：RLHF 的 PPO 内核就是"带 ratio clipping 与 KL 约束的 REINFORCE"。理解 $\sum_t\nabla\log\pi_\theta\cdot A_t$ 就理解了 LLM-RL 的梯度从哪来。
 
 ---
-相关: [[Policy Gradient体系]]、[[return与reward]]、[[baseline]]、[[advantage function]]、[[variance reduction]]、[[Actor-Critic]]、[[PPO clipped objective]]、[[GAE]]
+相关: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]、[[return与reward]]、[[baseline]]、[[advantage function]]、[[variance reduction]]、[[Actor-Critic]]、[[PPO clipped objective]]、[[GAE]]

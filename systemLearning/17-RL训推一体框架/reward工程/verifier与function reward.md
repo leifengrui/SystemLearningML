@@ -1,7 +1,7 @@
 # verifier与function reward
 
-> **所属章节**: [[reward工程]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#86. reward 工程|reward工程]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: rule-based verifier / 规则验证器 / function reward / 程序执行反馈 / 代码沙箱 reward / outcome verifier / pass@k reward / tool-use reward / 数学答案验证 / reward shaping / RL reward 来源
 > **难度**: 中（需懂 [[Reward Model]]、[[reward hacking]]、[[GRPO]]、[[DAPO]]、[[trajectory generation]]、[[rollout worker]]、[[sequence packing与动态采样]]、[[synchronous与asynchronous rollout]]）
 
@@ -10,10 +10,9 @@
 
 ## 1. 一句话定义
 
-**verifier 与 function reward** 是 [[17-RL训推一体框架]] 中 **reward（奖励信号）的三大来源**及其工程实现——① **reward model（RM）**：用人类偏好对（preference pairs）训出来的**神经网络打分器** $r_\phi(q,o)\in\mathbb{R}$，把"人类觉得哪个好"蒸馏成标量，适合**开放式、主观、难精确判对错**的任务（通用对话、有用性、无害性），详见 [[Reward Model]]；② **rule-based verifier（规则验证器）**：用**确定性程序/正则/对答案**判 response 对错，输出 0/1（或部分分），适合**有标准答案、可精确验证**的任务（数学题对 `\boxed{}`、代码题跑测试用例、格式约束正则）；③ **function reward（函数 reward / 程序执行反馈）**：把 response **送进代码沙箱/工具环境真跑一遍**，用**执行结果**当 reward（unittest pass 数、pass@k、工具调用返回值、编译器输出），是 rule-based 的"执行型"加强版——不止对答案，还跑过程。本条核心论点是 **rule-based / function reward 在数学/代码 RL（R1/GRPO/DAPO 范式）流行的原因**：reward 虽**稀疏**（只有最终对错）但**可精确验证**（不靠 proxy 网络、无 RM 偏差）、**不训 RM 省成本**（免偏好标注+训 RM 的工程链）、**防 reward 注入**（程序判对错，actor 难钻空子）；代价是**只限可验证任务**，开放式对话仍需 RM。配套工程：**沙箱执行**（安全隔离 untrusted 代码、超时/内存/CPU/网络资源限制）、**reward shaping**（Overlong Reward Shaping 治超长截断噪声、过程 reward vs 结果 reward 的稀疏度权衡）。是 [[GRPO]]/[[DAPO]] 范式的 reward 侧支柱，与 [[reward hacking]] 互补——RM 易被 hack，rule-based/function reward 难被 hack（程序铁面无私）。
+**verifier 与 function reward** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 中 **reward（奖励信号）的三大来源**及其工程实现——① **reward model（RM）**：用人类偏好对（preference pairs）训出来的**神经网络打分器** $r_\phi(q,o)\in\mathbb{R}$，把"人类觉得哪个好"蒸馏成标量，适合**开放式、主观、难精确判对错**的任务（通用对话、有用性、无害性），详见 [[Reward Model]]；② **rule-based verifier（规则验证器）**：用**确定性程序/正则/对答案**判 response 对错，输出 0/1（或部分分），适合**有标准答案、可精确验证**的任务（数学题对 `\boxed{}`、代码题跑测试用例、格式约束正则）；③ **function reward（函数 reward / 程序执行反馈）**：把 response **送进代码沙箱/工具环境真跑一遍**，用**执行结果**当 reward（unittest pass 数、pass@k、工具调用返回值、编译器输出），是 rule-based 的"执行型"加强版——不止对答案，还跑过程。本条核心论点是 **rule-based / function reward 在数学/代码 RL（R1/GRPO/DAPO 范式）流行的原因**：reward 虽**稀疏**（只有最终对错）但**可精确验证**（不靠 proxy 网络、无 RM 偏差）、**不训 RM 省成本**（免偏好标注+训 RM 的工程链）、**防 reward 注入**（程序判对错，actor 难钻空子）；代价是**只限可验证任务**，开放式对话仍需 RM。配套工程：**沙箱执行**（安全隔离 untrusted 代码、超时/内存/CPU/网络资源限制）、**reward shaping**（Overlong Reward Shaping 治超长截断噪声、过程 reward vs 结果 reward 的稀疏度权衡）。是 [[GRPO]]/[[DAPO]] 范式的 reward 侧支柱，与 [[reward hacking]] 互补——RM 易被 hack，rule-based/function reward 难被 hack（程序铁面无私）。
 
 > [!note] 三句话定位
-> - **是什么**：reward 三来源——RM（偏好网络，主观开放任务）、rule-based verifier（对答案/正则，可验证任务）、function reward（沙箱执行反馈，代码/工具任务）。数学/代码 RL 选 rule-based/function，因为稀疏但可精确验证、不训 RM、防注入。
 > - **为什么**：RM 是 proxy 易被 [[reward hacking]]（Goodhart），rule-based 是 ground truth 不被 hack；但 rule-based 只限可验证任务，开放对话仍需 RM。沙箱执行保安全，reward shaping 治噪声。
 > - **与 [[reward hacking]] 关系**：RM 越优化越易 hack（钻 proxy 漏洞）；rule-based/function reward 是**程序判对错**，actor 难钻空子（除非写出让测试用例误判的代码，但这本身极难且可防）。是防 reward hacking 的根本手段之一。
 
@@ -89,26 +88,7 @@ function reward 要跑 untrusted 代码（模型生成的 Python/代码），必
 
 rule-based verifier 用**确定性规则**判 response 对错，最典型的两种：
 
-**数学题——对最终答案**：从 response 里抽取 `\boxed{}`（或 `####`、`The answer is`）里的答案，与 ground truth 比较（去空格/等价化后字符串匹配或 sympy 符号等价）。
-
-```python
-import re, sympy
-
-def math_verifier(response: str, ground_truth: str) -> float:
-    # 1. 抽 \boxed{} 里的答案
-    m = re.search(r"\\boxed\{([^}]*)\}", response)
-    if not m:
-        return 0.0  # 没给答案 -> 错
-    pred = m.group(1).strip()
-    # 2. 等价化 (去空格, sympy 符号等价)
-    try:
-        if sympy.simplify(sympy.sympify(pred) - sympy.sympify(ground_truth)) == 0:
-            return 1.0  # 对
-    except Exception:
-        if pred.replace(" ", "") == ground_truth.replace(" ", ""):
-            return 1.0  # 字符串等价
-    return 0.0  # 错
-```
+**数学题——对最终答案**：从 response 里抽取 `\boxed{}`（或 `####`、`The answer is`）里的答案，与 ground truth 比较（去空格/等价化后字符串匹配或 sympy 符号等价）。完整可跑代码见 §5.1。
 
 - **稀疏**：只有最终对错 0/1，中间推理错对 reward 无贡献（除非加过程 reward，见 §3.5）。
 - **精确**：对就是对、错就是错，无 proxy 偏差。
@@ -394,46 +374,42 @@ def total_reward(correct: bool, length: int) -> float:
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[trajectory generation]]（verifier 给采出的 trajectory 打 reward）、[[rollout worker]]（rollout 端常集成 verifier 做 timely 过滤）、[[Reward Model]]（reward 三来源之一，主观任务路线）、[[GRPO]]（group sampling + rule-based reward = 信号链）、[[DAPO]]（Overlong Reward Shaping 是其 Trick 4）。
-- **下游（应用）**: [[17-RL训推一体框架]] reward 工程（reward 决定 advantage 决定梯度）、[[sequence packing与动态采样]]（Dynamic Sampling 靠 verifier 判全对/全错过滤）、[[synchronous与asynchronous rollout]]（partial/timely rollout 在 rollout 端跑 verifier）、[[reward hacking]]（rule-based/function reward 是防 hack 根本手段）。
+- **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] reward 工程（reward 决定 advantage 决定梯度）、[[sequence packing与动态采样]]（Dynamic Sampling 靠 verifier 判全对/全错过滤）、[[synchronous与asynchronous rollout]]（partial/timely rollout 在 rollout 端跑 verifier）、[[reward hacking]]（rule-based/function reward 是防 hack 根本手段）。
 - **对比 / 易混**:
   - **本条 vs [[Reward Model]]**：本条是 reward 三来源总览（RM + rule-based + function），[[Reward Model]] 是其中 RM 路线的深入（偏好数据 + Bradley-Terry + 训练）。本条讲"选哪条路线"，[[Reward Model]] 讲"RM 怎么训"。
   - **rule-based verifier vs function reward**：前者对答案/正则（静态判），后者沙箱执行（动态跑）。代码题常两者叠加（编译通过 rule-based + 测试过 function）。
   - **过程 reward (PRM) vs 结果 reward (ORM)**：前者每步打分（稠密但贵），后者只末尾对错（稀疏但廉）。GRPO/R1 选 ORM + group sampling 弥补稀疏。详见 §3.5。
   - **本条 vs [[reward hacking]]**：RM 易被 hack（proxy 可钻），rule-based/function reward 难被 hack（程序铁面）。本条是 reward **来源**，[[reward hacking]] 是 reward **失效模式**。选 rule-based 是防 hack 的根本手段之一（另一是 RM 集成 + KL 约束）。
-  - **Overlong Reward Shaping vs length penalty**：前者 DAPO 的线性软惩罚（只在接近截断时罚），后者常是固定 length penalty（每多一个 token 罚常数）。前者更平滑、不杀短样本。详见 [[DAPO]] §3.5、[[token-level与sequence-level objective]] §8。
+  - **Overlong Reward Shaping vs length penalty**：前者只在接近截断区间线性软罚、不杀短样本，后者每 token 罚常数。详见 [[DAPO]] §3.5、[[token-level与sequence-level objective]] §8。
 
 - **三篇互链**: [[synchronous与asynchronous rollout]]（timely rollout 在 rollout 端跑 verifier）、[[sequence packing与动态采样]]（Dynamic Sampling 靠 verifier 判全对/全错）。
 
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区 1：rule-based verifier 一定无偏
-> 不完全。verifier **逻辑写对**时无偏（对就是对），但**逻辑写错**时有偏——如正则抽 `\boxed{}` 漏边界、对答案没做符号等价（`1/2` vs `0.5` 判错）。这种偏是**确定性 bug**（可测可修），与 RM 的 proxy 偏差（随机盲区）性质不同。但工程上仍需仔细测 verifier 覆盖率。详见 §4.1 补充。
-
-> [!warning] 误区 2：function reward 就是 rule-based
+> [!warning] 误区 1：function reward 就是 rule-based
 > 不准确。rule-based 是**静态判**（对答案/正则，不执行 response）；function reward 是**动态跑**（沙箱执行 response 代码看结果）。代码题两者常叠加（编译通过 rule-based + 测试过 function），但"对答案"与"跑测试"是不同验证强度。详见 §3.2 vs §3.3。
 
-> [!warning] 误区 3：沙箱靠禁 import 就安全
-> `sys.modules[m]=None` 只挡直白 `import os`，挡不住 `__import__('o'+'s')`、`builtins`、`ctypes` 直接 syscall。生产级沙箱必须**容器（Docker namespace）+ cgroups（资源）+ seccomp（系统调用白名单）**。禁 import 只是基础。详见 §3.4、§8.2。
-
-> [!warning] 误区 4：rule-based reward 比 RM 好
+> [!warning] 误区 2：rule-based reward 比 RM 好
 > 不绝对。rule-based 只限**可验证任务**（数学/代码/格式），开放对话（有用性/无害性）无标准答案，仍需 RM。"哪个好"取决于任务的可验证性。数学/代码 RL 选 rule-based 是任务匹配，非 rule-based 万能。详见 §2.4。
 
-> [!warning] 误区 5：Overlong Reward Shaping 是 length penalty
+> [!warning] 误区 3：Overlong Reward Shaping 是 length penalty
 > 不完全。Overlong Reward Shaping 是 DAPO 特定的**软惩罚**——只在接近截断区间 $[L_{max}-L_{cache}, L_{max}]$ 线性罚，短样本 $R_{len}=0$ 不影响。与固定 length penalty（每 token 罚常数）不同，前者更平滑、不杀短样本、专治"超长截断噪声"。详见 §3.5、[[DAPO]] §3.5。
 
-> [!warning] 误区 6：rule-based 防一切 reward hacking
+> [!warning] 误区 4：rule-based 防一切 reward hacking
 > rule-based 防的是**proxy 钻空**（RM 的 Goodhart），但不防**verifier 漏洞被利用**——如模型生成让测试用例误判的代码（mock 全局函数、篡改断言、catch 异常吞掉）。这需**测试用例设计严谨**（隔离测试、禁 monkeypatch、独立断言）。rule-based 降低了 hack 风险但非零，仍需测试工程。详见 §8.3。
 
-> [!warning] 误区 7：reward 越稠密越好（上 PRM）
+> [!warning] 误区 5：reward 越稠密越好（上 PRM）
 > 过程 reward（PRM）稠密但要标每步对错（贵）或训 PRM（又回 RM 痛点）。R1/GRPO 选结果 reward + group sampling 弥补稀疏，更省更稳。PRM 在特定场景（如数学每步可标）有用，但非"稠密一定好"。reward 工程是**信噪比 vs 成本**的权衡，非越稠越好。详见 §3.5。
+
+（"verifier 一定无偏""沙箱靠禁 import 就够"两个误区见 §4.1 补充与 §3.4 的 callout。）
 
 
 ## 8. 延伸细节
 
 ### 8.1 R1 范式与 rule-based reward 的爆发
 
-DeepSeek-R1（及 GRPO）的爆发，本质是发现**数学/代码的 rule-based reward 可廉价精确获得**，绕过 RM 这道贵且不稳的工序：
+R1 开源后数学/代码 RL 复现潮的根（§2.3）落到工程上是四件事：
 
 - reward = `\boxed{}` 对错 / unittest pass（写个 verifier 函数，零训练成本）；
 - group sampling 造信号（GRPO 组内相对，弥补稀疏）；
@@ -471,4 +447,4 @@ verifier 在 RL pipeline 里常跑在 **rollout 端**（timely rollout，pre-fil
 reward 三来源（RM / rule-based / function）综合自 RLHF 标准（[[Reward Model]]）、GRPO/R1 范式（[[GRPO]] §3、[[RL角色拓扑]] §3.4 rule-based verifier）。rule-based 在数学/代码 RL 流行的原因（稀疏可验证、不训 RM、防注入）综合自 DeepSeek-R1 / GRPO 论文与社区实践。沙箱执行（容器/cgroups/seccomp/超时）综合自 verl/OpenRLHF code rollout 工程实践与 SWE-agent。Overlong Reward Shaping（Soft Punishment + Filtering）来自 DAPO 论文（arXiv:2503.14476 §3.4，已联网核实，与 [[DAPO]] §3.5 一致）。pass@k 来自 HumanEval (Chen et al. 2021) 标准。reward 期望/方差推导基于 0/1 reward 的 Bernoulli 统计 + GRPO group-relative advantage。截至 2026-07。
 
 ---
-相关: [[reward工程]] | [[Reward Model]] | [[reward hacking]] | [[GRPO]] | [[DAPO]] | [[trajectory generation]] | [[rollout worker]] | [[sequence packing与动态采样]] | [[synchronous与asynchronous rollout]] | [[RL角色拓扑]] | [[sampling throughput]] | [[continuous batching的调度实现]] | [[token-level与sequence-level objective]]
+相关: [[整体目录#86. reward 工程|reward工程]] | [[Reward Model]] | [[reward hacking]] | [[GRPO]] | [[DAPO]] | [[trajectory generation]] | [[rollout worker]] | [[sequence packing与动态采样]] | [[synchronous与asynchronous rollout]] | [[RL角色拓扑]] | [[sampling throughput]] | [[continuous batching的调度实现]] | [[token-level与sequence-level objective]]

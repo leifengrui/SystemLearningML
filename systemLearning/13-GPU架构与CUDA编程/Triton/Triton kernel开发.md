@@ -1,14 +1,14 @@
 # Triton kernel开发
 
-> **所属章节**: [[Triton]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#44. Triton|Triton]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: Triton / OpenAI Triton / triton.language / @triton.jit / tl.dot / autotune
 > **难度**: 中高（需懂 [[GPU执行模型]] + Python）
 
 
 ## 1. 一句话定义
 
-**Triton** 是 OpenAI 开源的 **Python-based GPU kernel 编程框架**——程序员写 Python 函数（`@triton.jit` 装饰），在函数体内用 `tl.load / tl.store / tl.dot` 等**块级（block-level）原语**操作整个 block 的数据（而非 CUDA 的 thread-level），编译器自动生成 warp 调度、shared memory tiling、bank conflict padding、访存合并、tensor core 指令——**把 CUDA 里最难的底层细节（smem 管理、warp 同步、wmma 调用）交给编译器**，让 Python 也能写出接近手写 CUDA 性能的 kernel。它是 [[torch.compile]]/[[Inductor]] 的默认 codegen 后端，也是 vLLM/SGLang/FlashAttention-2 的主力 kernel 语言，2024-2026 年 LLM 框架自定义算子的事实标准。
+**Triton** 是 OpenAI 开源的 **Python-based GPU kernel 编程框架**——程序员写 Python 函数（`@triton.jit` 装饰），在函数体内用 `tl.load / tl.store / tl.dot` 等**块级（block-level）原语**操作整个 block 的数据（而非 CUDA 的 thread-level），编译器自动生成 warp 调度、shared memory tiling、bank conflict padding、访存合并、tensor core 指令——**把 CUDA 里最难的底层细节（smem 管理、warp 同步、wmma 调用）交给编译器**，让 Python 也能写出接近手写 CUDA 性能的 kernel。它是 [[torch.compile]]/[[Inductor]] 的默认 codegen 后端，也是 vLLM/SGLang/FlashAttention-2 的主力 kernel 语言。
 
 > [!note] 三句话定位
 > - **是什么**：Python 写 block-level kernel，编译器自动生成 smem tiling/warp 调度/tensor core 指令。
@@ -104,7 +104,7 @@ mask 是 bool 张量，False 处不读（防越界）。这是 Triton 比 CUDA �
 def gemm_kernel(...): ...
 ```
 
-首次调用遍历所有 config，测 throughput，缓存最优。shape（key）变时重选。相当于自动 [[occupancy分析]] + [[Roofline模型]] 调优，比手调 launch_bounds 省心。
+首次调用遍历所有 config，测 throughput，缓存最优。shape（key）变时重选。
 
 ### 3.6 num_warps / num_stages
 
@@ -126,7 +126,7 @@ L2 cache 友好的 block 排布（如 grouped ordering）让相邻 program 访�
 
 ### 3.9 与 FlashAttention 的关系
 
-FlashAttention-2 官方有 CUDA 与 Triton 两实现。Triton 版更易读、易改，[[FlashInfer]] 等也大量用 Triton。Triton 的 block-level 模型天然适合 attention 的 tiling 结构。
+FlashAttention-2 官方有 CUDA 与 Triton 两实现，Triton 版更易读、易改，是学习 attention tiling 的最佳范例（见 [[FlashAttention]]）；[[FlashInfer]] 的可变长度 attention 也大量用 Triton。Triton 的 block-level 模型天然适合 attention 的 tiling 结构。
 
 
 ## 4. 数学原理 / 公式
@@ -276,7 +276,7 @@ def f(x):
 
 ### 8.3 Triton 与 FlashAttention
 
-FlashAttention-2 的 Triton 实现是学习 attention tiling 的最佳范例（见 [[FlashAttention]] 的 tiling 思想在 Triton 里更易读）。FlashInfer 的可变长度 attention 也大量 Triton。
+见 §3.9 与 [[FlashAttention]]：Triton 实现是学习 attention tiling 思想的最佳范例。
 
 ### 8.4 Triton 在 vLLM/SGLang
 
@@ -284,11 +284,11 @@ vLLM 的部分自定义 op（如 RMSNorm、RoPE、特定 attention 变体）用 
 
 ### 8.5 与 CUTLASS 的关系
 
-CUTLASS（C++ 模板）控制更细，但门槛高。Triton 易用但某些极致场景（如自定义 epilogue 流水）CUTLASS 更灵活。2026 年大框架常两者并用：Triton 写大多数 op，CUTLASS 写极致 GEMM/epilogue。
+极致场景（如自定义 epilogue 流水）CUTLASS 更灵活；大框架常两者并用：Triton 写大多数 op，CUTLASS 写极致 GEMM/epilogue（对比见 §6）。
 
 ### 8.6 内容来源
 
 Triton 编程模型整理自 OpenAI Triton 文档与 "Tiled Matrix Multiply" tutorial，autotune 语义见 `triton.autotune` 文档，与 [[torch.compile]]/[[Inductor]] 集成见 PyTorch 2.x 文档。
 
 ---
-相关: [[Triton]] | [[GPU执行模型]] | [[GPU内存层级]] | [[Roofline模型]] | [[occupancy分析]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[FlashInfer]] | [[fused kernel融合算子]] | [[torch.compile]] | [[Inductor]]
+相关: [[整体目录#44. Triton|Triton]] | [[GPU执行模型]] | [[GPU内存层级]] | [[Roofline模型]] | [[occupancy分析]] | [[CUTLASS与GEMM]] | [[FlashAttention]] | [[FlashInfer]] | [[fused kernel融合算子]] | [[torch.compile]] | [[Inductor]]

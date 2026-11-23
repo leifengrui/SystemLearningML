@@ -1,7 +1,7 @@
 # MoE
 
-> **所属章节**: [[MoE]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#8. MoE|MoE]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级（从零讲清"稀疏激活"如何解耦参数量与计算量）
 
 ## 1. 一句话定义
@@ -74,7 +74,7 @@ MoE 通常**只替换 FFN 子层**，[[多头注意力]]保持 dense（attention
                 └──────────────────────────────────┘
 ```
 
-- **专家（Expert）**：每个专家就是一个独立的 FFN（标准或 [[SwiGLU]]），参数不共享；
+- **专家（Expert）**：每个专家就是一个独立的 FFN（标准或 [[FFN|SwiGLU]]），参数不共享；
 - **路由器（Router / Gate）**：一个小线性层 $W_g \in \mathbb{R}^{d \times E}$，对每个 token 算 $E$ 个专家的分数，选 top-k。
 
 > [!note] 解答：路由器怎么选出 top-k 个专家
@@ -129,7 +129,7 @@ MoE 通常**只替换 FFN 子层**，[[多头注意力]]保持 dense（attention
 MoE 比 dense 更难训，主要痛点（详见 [[MoE路由]]、[[负载均衡损失]]）：
 
 1. **专家坍缩**：路由器倾向总选少数专家，其余饿死 → 需 [[负载均衡损失]]；
-2. **路由不可导**：top-k 是离散选择，梯度无法流过未选中专家；
+2. **路由不可导**：top-k 是离散选择（后果见下方解答）；
 > [!note] 解答：路由不可导"那又怎样"？
 > 
 > 后果很严重，正是 MoE 一系列难题的根源：
@@ -229,7 +229,7 @@ $$
 - 32 层 FFN 总参数 $\approx 45\text{B}$，激活 $\approx 11\text{B}$（加注意力等约 47B 总 / 13B 激活，与公开数据吻合）。
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[FFN]]（MoE 是 FFN 的稀疏化，把一个大 FFN 换成多个小 FFN）、[[decoder-only architecture]]（MoE 层替换其中的 FFN 子层）、[[SwiGLU]]（现代 MoE 专家多用 SwiGLU FFN）、[[FLOPs计算]]（$C \approx 6ND$ 中 $N$ 是激活参数）、[[参数量计算]]。
+- **上游（依赖）**: [[FFN]]（MoE 是 FFN 的稀疏化，把一个大 FFN 换成多个小 FFN）、[[decoder-only architecture]]（MoE 层替换其中的 FFN 子层）、[[FFN|SwiGLU]]（现代 MoE 专家多用 SwiGLU FFN）、[[FLOPs计算]]（$C \approx 6ND$ 中 $N$ 是激活参数）、[[参数量计算]]。
 - **下游（应用）**: [[MoE路由]]（路由器是 MoE 的关键组件）、[[负载均衡损失]]（防专家坍缩）、[[专家并行]]（MoE 的分布式训练）、LLM 扩规模（Mixtral/DeepSeek-V3 等大模型标配）。
 - **对比 / 易混**:
   - **MoE vs Dense**：Dense 每 token 用全部参数（参数=计算），MoE 每 token 只用 top-k 专家（总参数≫激活参数）。MoE 省算力、费显存、难训练。
@@ -245,7 +245,7 @@ $$
 > 4. **以为 MoE 一定比 dense 好**：不一定。MoE 训练更难、微调易过拟合、显存大。小规模或微调密集场景 dense 可能更优。MoE 的优势主要在"大算力预算 + 大规模预训练"。
 > 5. **以为注意力层也稀疏化**：主流 MoE 只稀疏化 FFN，attention 保持 dense。attention 稀疏化（如 sparse attention）是另一条线，别混。
 > 6. **以为 k 越大越好**：k 大→激活参数多→算力涨、质量边际提升递减。$k=2$ 是经验甜点（Mixtral）。
-> 7. **忽略负载均衡**：不加 [[负载均衡损失]]，路由器必然专家坍缩，大部分专家饿死，MoE 退化成小模型。
+> 7. **忽略负载均衡**：不加 [[负载均衡损失]]，规模化训练必然专家坍缩（§3.5）。
 
 ## 8. 延伸细节
 
@@ -269,7 +269,7 @@ MoE 用同样的**训练算力**（FLOPs）训出更大容量的模型，但这�
 
 ### 8.3 MoE 与 scaling laws
 
-[[缩放定律]]（Kaplan/Chinchilla）原是针对 dense 模型的。MoE 的 scaling law 略有不同：
+缩放定律（Kaplan/Chinchilla）原是针对 dense 模型的。MoE 的 scaling law 略有不同：
 
 - 最优 expert 数随算力增长；
 - 最优 $k$ 相对稳定（2 左右）；
@@ -284,4 +284,4 @@ MoE 微调比 dense 易过拟合，原因：
 - 常需更低 lr、更强正则、或冻结部分专家。
 
 ---
-相关: [[FFN]]、[[MoE路由]]、[[负载均衡损失]]、[[专家并行]]、[[decoder-only architecture]]、[[FLOPs计算]]、[[参数量计算]]、[[SwiGLU]]
+相关: [[FFN]]、[[MoE路由]]、[[负载均衡损失]]、[[专家并行]]、[[decoder-only architecture]]、[[FLOPs计算]]、[[参数量计算]]、[[FFN|SwiGLU]]

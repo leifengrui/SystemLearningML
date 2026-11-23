@@ -1,7 +1,7 @@
 # KTO
 
-> **所属章节**: [[对齐算法]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#17. 对齐算法|对齐算法]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 中（DPO 的非成对变体，核心是前景理论的不对称加权；目录标注"了解即可"）
 
 ## 1. 一句话定义
@@ -170,7 +170,7 @@ print("KTO 训练完成:只用 👍/👎 标签,无需成对偏好对")
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[DPO]]（KTO 是其非成对推广，同重参数化同目标）、[[SFT]]、[[KL penalty与KL control]]（β 角色）、前景理论（心理学基础，非本库笔记）。
-- **下游（应用）**: 对齐后 LLM（KTO 版，适合 👍/👎 数据多的场景）、与 [[RLAIF]] 结合（AI 标 good/bad 更易）。
+- **下游（应用）**: 对齐后 LLM（KTO 版，适合 👍/👎 数据多的场景）、与 RLAIF 结合（AI 标 good/bad 更易）。
 - **对比 / 易混**:
   - **KTO vs [[DPO]]/[[IPO]]**：成对 vs 非成对。KTO 数据门槛低，但无成对对比精确。
   - **KTO 的 $\lambda$ vs β**：$\lambda$ 是 loss aversion（坏样本加权），β 是偏离 ref 的温度；不同参数。
@@ -194,7 +194,7 @@ print("KTO 训练完成:只用 👍/👎 标签,无需成对偏好对")
 ### 8.1 KTO 的数据优势场景
 
 - **现成 👍/👎 数据**：Reddit upvote、用户反馈、thumbs up/down，海量免费，KTO 直接用，DPO 不能；
-- **AI 标签**：[[RLAIF]] 用 AI 标 good/bad 比 AI 构造成对偏好更易（单点判断 vs 配对比较），KTO+RLAIF 成本极低；
+- **AI 标签**：RLAIF 用 AI 标 good/bad 比 AI 构造成对偏好更易（单点判断 vs 配对比较），KTO+RLAIF 成本极低；
 - **持续学习**：线上用户反馈实时标 good/bad，KTO 持续微调，比 DPO 重新配对轻。
 
 ### 8.2 KTO 的实践地位
@@ -225,4 +225,4 @@ KTO 的 $z_{\text{ref}}$ 本质是 log-ratio 空间的 reward normalization（ru
 DPO 家族都是"闭式解 RLHF 目标 + 换损失/数据形式"的变体，KTO 是数据维度（成对→非成对）的推广。
 
 ---
-相关: [[对齐算法]]、[[DPO]]、[[IPO]]、[[RLHF (PPO)]]、[[SFT]]、[[KL penalty与KL control]]、[[reward normalization]]、[[RLAIF]]、[[Bradley-Terry模型]]
+相关: [[整体目录#17. 对齐算法|对齐算法]]、[[DPO]]、[[IPO]]、[[RLHF (PPO)]]、[[SFT]]、[[KL penalty与KL control]]、[[reward normalization]]、RLAIF、Bradley-Terry模型

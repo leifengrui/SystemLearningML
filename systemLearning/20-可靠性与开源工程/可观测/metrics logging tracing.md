@@ -1,13 +1,13 @@
 # metrics logging tracing
 
-> **所属章节**: [[可观测]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#108. 可观测|可观测]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: 可观测三支柱 / observability / metrics / logging / tracing / Prometheus / Grafana / OpenTelemetry / OTel / structured logging / DCGM exporter / distributed tracing
 > **难度**: 中（需懂训练/推理性能指标、分布式 trace、Prometheus 采集模型、[[故障检测与恢复]] 的告警基础）
 
 ## 1. 一句话定义
 
-**可观测性三支柱（observability three pillars）** 是把系统运行状态变成可查证据的三类数据——① **metrics（指标）**：数值时序（loss、吞吐、GPU 利用率、显存、NCCL 带宽），靠 **Prometheus** 周期 scrape + **Grafana** 看板看趋势；② **logging（日志）**：文本事件（某步某 rank 的 warn/异常/调度决策），结构化为 JSON 便于检索过滤，靠 log level（DEBUG/INFO/WARN/ERROR）分严重度；③ **tracing（分布式追踪）**：一个请求跨多服务/多阶段的**调用链**（如推理请求 `HTTP → scheduler → worker → GPU kernel`），靠 **OpenTelemetry** 给每段打 span + trace_id 串联，看哪段慢。在 ML 训推里：训练用 metrics 看几千卡的 loss spike/卡死/通信瓶颈（allreduce 带宽掉 = 某 rank 慢）、logging 记异常/调度决策/坏样本 skip、tracing 看一个 rollout 请求跨 trainer→rollout→verifier 的延迟分布（RL 框架尤其需要）；推理服务用 metrics 看 QPS/延迟分布/显存、tracing 看单请求在 scheduler/worker 的耗时分解。**GPU metrics** 主要靠 **DCGM exporter**（DaemonSet 采 GPU util/温度/显存/ECC/XID）暴露成 Prometheus 格式。**与 [[故障检测与恢复]] 的关系**：metrics 是检测的基础——watchdog 看吞吐、heartbeat 看 liveness、告警基于 metrics 阈值（如 `gpu_util < 10% for 5min` = 疑 hang）。**核心 trade-off**：采样密→看得清但开销大（metrics scrape、trace span 生成都有成本），稀疏→省但漏异常。生产常 metrics 全采、tracing 采样（如 1% 请求全 trace）。
+**可观测性三支柱（observability three pillars）** 是把系统运行状态变成可查证据的三类数据——① **metrics（指标）**：数值时序（loss、吞吐、GPU 利用率、显存、NCCL 带宽），靠 **Prometheus** 周期 scrape + **Grafana** 看板看趋势（§3.1）；② **logging（日志）**：文本事件（某步某 rank 的 warn/异常/调度决策），结构化为 JSON 便于检索过滤，按 log level 分严重度（§3.2）；③ **tracing（分布式追踪）**：一个请求跨多服务/多阶段的**调用链**（如推理请求 `HTTP → scheduler → worker → GPU kernel`），靠 **OpenTelemetry** 给每段打 span + trace_id 串联，看哪段慢（§3.3）。ML 训推里：训练用 metrics 看几千卡的 loss spike/卡死/通信瓶颈、logging 记异常/调度决策/坏样本 skip、tracing 看 RL rollout 请求跨 trainer→rollout→verifier 的延迟分布；推理服务用 metrics 看 QPS/延迟分布/显存、tracing 拆单请求各阶段耗时（§3.5 / §3.7）。**GPU metrics** 主要靠 **DCGM exporter**（DaemonSet 采 GPU util/温度/显存/ECC/XID，§3.6）。metrics 是 [[故障检测与恢复]] 检测与告警的基础（§2.5）。**核心 trade-off**：采样密→看得清但开销大，稀疏→省但漏异常（量化见 §4.1–4.3）；生产常 metrics 全采、tracing 采样（如 1% 请求全 trace）。
 
 > [!note] 三句话定位
 > - **metrics**：数值时序，Prometheus scrape + Grafana 看板，看趋势（loss/吞吐/GPU util），告警基础。
@@ -311,7 +311,7 @@ Grafana 导入 NVIDIA 官方 DCGM dashboard（ID 12239，待核实），自动�
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: 训练/推理性能模型（知道采哪些 metric）、[[Python multiprocessing与GIL]]（多进程采 metrics 不互抢）、Prometheus/Grafana/OTel 工具链、DCGM exporter。
-- **下游（应用）**: [[故障检测与恢复]]（metrics 是检测基础、告警基于 metrics 阈值、watchdog 是 metrics 的步间隔超时）、训练平台告警系统、推理服务 SLO 监控（[[OpenAI API server]] 的延迟/QPS）、RL 框架 rollout trace（[[RL worker故障恢复]]）、性能优化（trace 找瓶颈→用 [[nsys (Nsight Systems)]]/[[ncu (Nsight Compute)]]/[[torch profiler]] 深挖）。
+- **下游（应用）**: [[故障检测与恢复]]（检测与告警的数据基础，见 §2.5）、训练平台告警系统、推理服务 SLO 监控（[[OpenAI API server]] 的延迟/QPS）、RL 框架 rollout trace（[[RL worker故障恢复]]）、性能优化（trace 找瓶颈→用 [[nsys (Nsight Systems)]]/[[ncu (Nsight Compute)]]/[[torch profiler]] 深挖）。
 - **对比 / 易混**:
   - **metrics vs logging vs tracing**：见 §3.4 表。metrics 看趋势、logging 看事件、tracing 看链路。互补不替代。
   - **Prometheus pull vs push**：Prometheus 默认 pull（主动 scrape），短任务用 Pushgateway push。ML 训练 job 短时跑用 push gateway，常驻服务用 pull。
@@ -323,19 +323,19 @@ Grafana 导入 NVIDIA 官方 DCGM dashboard（ID 12239，待核实），自动�
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：把 request_id 当 metric label
-> 灾难。高基数 label（request_id/user_id）让 cardinality 爆炸（每请求一条时序），Prometheus 撑不住。label 值取值数要小（枚举类）。高基数值只入 log/trace，不入 metric label。
+> 灾难。高基数 label 让 cardinality 爆炸（每请求一条时序，§4.1）。高基数值（request_id/user_id）只入 log/trace，不入 metric label。
 
 > [!warning] 误区 2：只靠 metrics 不做 trace
-> metrics 给"平均延迟高"但不给"哪段慢"。要 trace 拆 span 找瓶颈。纯 metrics 只能告警不能定位。
+> metrics 给"平均延迟高"但不给"哪段慢"（同 §2.3）——只能告警不能定位，要 trace 拆 span 找瓶颈。
 
 > [!warning] 误区 3：trace 全采
-> 高 QPS 服务（推理几千 req/s）全采 span 会爆。生产常采样 1% 或 tail-based（慢/出错必采）。训练 QPS 低可全采。
+> 高 QPS 服务全采 span 开销会爆（模型见 §4.3）。生产常采样 1% 或 tail-based（慢/出错必采）；训练 QPS 低可全采。
 
 > [!warning] 误区 4：日志不带 rank/node
-> 分布式训练几千份日志混一起，不带 rank 看不出谁的。每条日志必带 rank/node/step，否则排查抓瞎。
+> 分布式训练几千份日志混一起看不出谁的（§3.2 rank 标注是 ML 日志的特殊要求）。每条日志必带 rank/node/step，否则排查抓瞎。
 
 > [!warning] 误区 5：纯文本日志
-> 不便检索。结构化 JSON（带字段如 step/loss/rank）能按字段过滤（`level=ERROR AND rank=3 AND step>1000`）。纯文本只能全文搜。
+> 不便检索。结构化 JSON 能按字段过滤（`level=ERROR AND rank=3 AND step>1000`，见 §3.2）；纯文本只能全文搜。
 
 > [!warning] 误区 6：DCGM exporter 等于 nvidia-smi
 > 不。nvidia-smi 是 CLI 工具（人看一次），DCGM exporter 是常驻 daemon 暴露 Prometheus metrics（Prometheus 周期 scrape）。后者是可观测数据源，前者是排障工具。
@@ -344,7 +344,7 @@ Grafana 导入 NVIDIA 官方 DCGM dashboard（ID 12239，待核实），自动�
 > 易误报。用 `for: 5m`（持续 5min 才告警）防抖，避免单次抖动触发。是告警设计的基本规则。
 
 > [!warning] 误区 8：trace 替代 nsys
-> 不同层。trace 是业务层跨服务链路，nsys 是系统层单进程 GPU timeline。trace 找到慢服务后用 nsys 深挖该服务内的 kernel。互补不替代。
+> 不同层——trace 是业务层跨服务链路，nsys 是系统层单进程 GPU timeline（§6 对比）。trace 找到慢服务后用 nsys 深挖该服务内的 kernel，互补不替代。
 
 
 ## 8. 延伸细节
@@ -355,7 +355,7 @@ OpenTelemetry（OTel）是 CNCF 项目，目标统一 metrics/logging/tracing �
 
 ### 8.2 训练 loss spike 的实时检测
 
-训练 loss 异常 spike（某步 loss 突然飙）是训练不稳的信号（梯度爆炸/lr 太大/坏 batch）。metrics 采 `training_loss` + 告警规则（如 `loss > rolling_avg * 5`）实时抓。配 grad_norm 监控（爆炸前 grad_norm 先飙）。是训练稳定性工程（[[12-训练稳定性工程]]）的观测基础。
+训练 loss 异常 spike（某步 loss 突然飙）是训练不稳的信号（梯度爆炸/lr 太大/坏 batch）。metrics 采 `training_loss` + 告警规则（如 `loss > rolling_avg * 5`）实时抓。配 grad_norm 监控（爆炸前 grad_norm 先飙）。是训练稳定性工程（[[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]）的观测基础。
 
 ### 8.3 推理服务的 SLO 监控
 
@@ -363,15 +363,15 @@ OpenTelemetry（OTel）是 CNCF 项目，目标统一 metrics/logging/tracing �
 
 ### 8.4 与 nsys/ncu 的衔接
 
-trace 定位"某服务慢"后，在该服务内用 [[nsys (Nsight Systems)]] 抓 timeline（CPU/GPU kernel 对齐）、[[ncu (Nsight Compute)]] 抓 kernel metric（算力/带宽利用率）。trace 是业务层入口，nsys/ncu 是系统层深挖。详见 [[nvprof（旧）]]→[[ncu (Nsight Compute)]] 的演进。[[torch profiler]] 是 PyTorch 自带的可视化 profiler，介于两者间。
+trace 定位"某服务慢"后，在该服务内用 [[nsys (Nsight Systems)]] 抓 timeline（CPU/GPU kernel 对齐）、[[ncu (Nsight Compute)]] 抓 kernel metric（算力/带宽利用率）。详见 [[nvprof（旧）]]→[[ncu (Nsight Compute)]] 的演进。[[torch profiler]] 是 PyTorch 自带的可视化 profiler，介于两者间。
 
 ### 8.5 RL 框架的可观测
 
-[[RL worker故障恢复]] 的 RL 训练跨 trainer/rollout/verifier 多角色，可观测尤重要——metrics 看各角色吞吐、tracing 看单 rollout 链路、logging 看各角色异常。OpenTelemetry 在角色间传 trace context 串联。是"训推一体"框架的观测核心。
+[[RL worker故障恢复]] 的 RL 训练跨 trainer/rollout/verifier 多角色，可观测尤重要——三支柱各管一段（metrics 看各角色吞吐、tracing 看单 rollout 链路、logging 看各角色异常），OpenTelemetry 在角色间传 trace context 串联（链路示例见 §3.7）。是"训推一体"框架的观测核心。
 
 ### 8.6 内容来源
 
 可观测三支柱整理自 Google SRE 书（Site Reliability Engineering）、Prometheus 官方文档（metric 类型/pull 模型/PromQL）、Grafana 官方文档、OpenTelemetry 官方文档（trace/span/context propagation）、NVIDIA DCGM exporter 文档与官方 Grafana dashboard（ID 12239 待核实）、Jaeger/Tempo 文档。ML 场景应用参考大模型训练平台工程实践与 vLLM/PyTorch 可观测文档。关联见 [[故障检测与恢复]]、[[RL worker故障恢复]]、[[OpenAI API server]]、[[nsys (Nsight Systems)]]、[[ncu (Nsight Compute)]]、[[torch profiler]]、[[nvprof（旧）]]、[[benchmark与regression test]]。
 
 ---
-相关: [[可观测]] | [[故障检测与恢复]] | [[elastic training]] | [[Docker与Kubernetes]] | [[RL worker故障恢复]] | [[OpenAI API server]] | [[nsys (Nsight Systems)]] | [[ncu (Nsight Compute)]] | [[torch profiler]] | [[nvprof（旧）]] | [[Python multiprocessing与GIL]] | [[benchmark与regression test]]
+相关: [[整体目录#108. 可观测|可观测]] | [[故障检测与恢复]] | [[elastic training]] | [[Docker与Kubernetes]] | [[RL worker故障恢复]] | [[OpenAI API server]] | [[nsys (Nsight Systems)]] | [[ncu (Nsight Compute)]] | [[torch profiler]] | [[nvprof（旧）]] | [[Python multiprocessing与GIL]] | [[benchmark与regression test]]

@@ -1,7 +1,7 @@
 # Dispatcher
 
-> **所属章节**: [[PyTorch内部架构]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#48. PyTorch 内部架构|PyTorch内部架构]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: Dispatcher / dispatch key / DispatchKeySet / operator registration / dispatch table / 分发器 / 算子分发
 > **难度**: 中高（需懂 [[ATen与c10]] + autograd）
 
@@ -229,4 +229,4 @@ Dynamo trace 出的 graph 调 ATen op，Inductor codegen 成 fused kernel。但�
 Dispatcher 机制整理自 PyTorch `c10/core/DispatchKey.h`、`aten/src/ATen/core/Dispatcher`、`torch/library.h`，以及 PyTorch dev blog "PyTorch Dispatcher" 与 ARCHITECTURE.md。优先级与 redispatch 见 `DispatchKeySet` 的 `highestPriorityTypeId` 实现。
 
 ---
-相关: [[PyTorch内部架构]] | [[ATen与c10]] | [[Autograd Engine]] | [[Custom C++ CUDA Operator]] | [[torch.compile]] | [[TorchDynamo]] | [[Inductor]] | [[graph break]] | [[计算图]] | [[autograd机制]] | [[forward与backward]]
+相关: [[整体目录#48. PyTorch 内部架构|PyTorch内部架构]] | [[ATen与c10]] | [[Autograd Engine]] | [[Custom C++ CUDA Operator]] | [[torch.compile]] | [[TorchDynamo]] | [[Inductor]] | [[graph break]] | [[计算图]] | [[autograd机制]] | [[forward与backward]]

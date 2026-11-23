@@ -1,7 +1,7 @@
 # V1 async trainer
 
-> **所属章节**: [[trainer与rollout]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#81. trainer + rollout|trainer与rollout]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §81
 > **别名**: V1 异步 Trainer / verl async trainer / colocate_async / separate_async / HybridFlow async pipeline
 > **难度**: 高（需懂 [[synchronous与asynchronous rollout]]、[[RL权重同步]]、[[asynchronous training]]、[[trainer与rollout引擎组合]]、[[importance sampling与off-policy correction]]、[[colocated与disaggregated部署]]）
@@ -109,7 +109,7 @@ partial rollout 让一条轨迹跨多版本，V1 sampler 以**模型版本号差
 
 $N$ 个 mini-batch → $N$ 次 `save_model_to_cpu` + $2(N-1)$ 次 `restore_model_from_cpu`。`pi_old` 本身存 1 次、恢复 $N-1$ 次；其余调用保当前权重。例：4 mini-batch = 4 save + 6 restore（其中 1 save + 3 restore 传 `pi_old`）。
 
-`algorithm.rollout_correction.bypass_mode=True` 时跳过这些传输与 old logp 计算——但 IS 权重分母带 [[训推不一致]]（TIM），详见 [[rollout train reference logprob一致性]] §8.1。
+`algorithm.rollout_correction.bypass_mode=True` 时跳过这些传输与 old logp 计算。bypass 复用行为概率作为 PPO 锚点，loss 直接比较当前策略与行为策略。详见 [[rollout train reference logprob一致性#8.1 recompute 策略的工程实现|两种修正模式]]。
 
 ### 4.4 step switching 阈值
 借卡阈值（官方）：
@@ -230,4 +230,4 @@ switch 在 reward 不降前提下 -10.3% 时长、+12.6% 吞吐。
 - 与 AReaL（arXiv:2505.24298）同属异步 RL 系统族，但 V1 async trainer 是 verl 框架内生产实现，AReaL 是独立学术系统。截至 2026-09。
 
 ---
-相关: [[trainer与rollout引擎组合]] | [[synchronous与asynchronous rollout]] | [[RL权重同步]] | [[asynchronous training]] | [[colocated与disaggregated部署]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[训练推理不一致TIM技术综述]] | [[TIS]] | [[17-RL训推一体框架]]
+相关: [[trainer与rollout引擎组合]] | [[synchronous与asynchronous rollout]] | [[RL权重同步]] | [[asynchronous training]] | [[colocated与disaggregated部署]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[训练推理不一致TIM技术综述]] | [[TIS]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

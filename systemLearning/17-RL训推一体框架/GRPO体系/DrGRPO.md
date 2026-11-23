@@ -1,9 +1,9 @@
 # DrGRPO
 
-> **所属章节**: [[GRPO体系]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#79. GRPO 体系|GRPO体系]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: Dr. GRPO / GRPO Done Right / 去 std 与长度偏差的 GRPO
-> **难度**: 高（需懂 [[GRPO]]、[[token-level与sequence-level objective]]、[[advantage function]]、[[baseline]]、[[policy gradient]]）
+> **难度**: 高（需懂 [[GRPO]]、[[token-level与sequence-level objective]]、[[advantage function]]、[[baseline]]、[[整体目录#13. Policy Gradient体系|policy gradient]]）
 
 
 ## 1. 一句话定义
@@ -13,7 +13,7 @@
 > [!note] 三句话定位
 > - **是什么**：GRPO 目标里删掉 $\frac1{|o_i|}$ 和 $\frac1{\sigma_r}$ 两项，advantage $=R_i-\bar r$（只减均值），loss 用常数 `MAX_TOKENS` 归一化。
 > - **为什么**：这两项让 GRPO 偏离无偏策略梯度——std 归一化按"组内离散度"重加权不同 prompt（难度偏差），长度归一化对正确/错误样本非对称（正确偏短、错误偏长，净效果错误回答越长）。删掉即恢复无偏。
-> - **与 [[GRPO]] 关系**：GRPO 的"Done Right"版。advantage 估计同源（group-relative），只改归一化。是 [[GRPO体系]] 里"去偏差"那条线，与 [[DAPO]] 的"加 trick"路线互补。
+> - **与 [[GRPO]] 关系**：GRPO 的"Done Right"版。advantage 估计同源（group-relative），只改归一化。是 [[整体目录#79. GRPO 体系|GRPO体系]] 里"去偏差"那条线，与 [[DAPO]] 的"加 trick"路线互补。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -227,7 +227,7 @@ print("unbiased :", masked_mean_unbiased(loss, mask))           # 与长度无�
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[GRPO]]（Dr.GRPO 是其修正）、[[REINFORCE]] / [[policy gradient]]（恢复无偏 MC PG）、[[baseline]]（保留组均值作 baseline）、[[advantage function]]、[[token-level与sequence-level objective]]（length bias 即归一化粒度问题）、[[PPO clipped objective]]（Dr.GRPO 仍保留 clip）。
+- **上游（依赖）**: [[GRPO]]（Dr.GRPO 是其修正）、[[REINFORCE]] / [[整体目录#13. Policy Gradient体系|policy gradient]]（恢复无偏 MC PG）、[[baseline]]（保留组均值作 baseline）、[[advantage function]]、[[token-level与sequence-level objective]]（length bias 即归一化粒度问题）、[[PPO clipped objective]]（Dr.GRPO 仍保留 clip）。
 - **下游（应用）**: R1-Zero 类训练的去偏差 baseline（sail-sg/Oat-Zero-7B 43.3% AIME）、long-CoT RL 的 token 效率优化（防 overthinking）。
 - **对比 / 易混**:
   - **Dr.GRPO vs [[GRPO]]**：去 std 归一化 + 去 $1/|o_i|$ 长度归一化；advantage 从 $(r-\bar r)/\sigma$ 改成 $r-\bar r$，loss 从 per-response mean 改成常数分母。详见 §3.3、§4.1。
@@ -288,4 +288,4 @@ Dr.GRPO 实现在 [sail-sg/understand-r1-zero](https://github.com/sail-sg/unders
 arXiv:2503.20783《Understanding R1-Zero-Like Training: A Critical Perspective》（Liu et al., Sea AI Lab, 2025-03，v2 2025-10）。GitHub: sail-sg/understand-r1-zero。两偏差定义（§3.1/§3.2）、Listing 1（masked_mean）、Fig.4/5（偏差示意与实测）均来自原文 §3。公式形式以原文 v2 为准。
 
 ---
-相关: [[GRPO体系]] | [[GRPO]] | [[token-level与sequence-level objective]] | [[DAPO]] | [[RLOO]] | [[REINFORCE]] | [[baseline]] | [[advantage function]] | [[variance reduction]] | [[PPO clipped objective]] | [[policy gradient]] | [[importance sampling与off-policy correction]] | [[KL penalty与KL control]]
+相关: [[整体目录#79. GRPO 体系|GRPO体系]] | [[GRPO]] | [[token-level与sequence-level objective]] | [[DAPO]] | [[RLOO]] | [[REINFORCE]] | [[baseline]] | [[advantage function]] | [[variance reduction]] | [[PPO clipped objective]] | [[整体目录#13. Policy Gradient体系|policy gradient]] | [[importance sampling与off-policy correction]] | [[KL penalty与KL control]]

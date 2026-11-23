@@ -1,7 +1,7 @@
 # weight sync mechanism
 
-> **所属章节**: [[训推分离]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#20. 训推分离|训推分离]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（需懂分布式通信 + 版本管理）
 
 ## 1. 一句话定义
@@ -110,7 +110,7 @@ $\theta$ 大（70B 模型 ~140GB FP16），全量 sync 带宽挑战：
 - **NCCL AllGather**：GPU 间高速集合通信（IB/NVLink）；
 - **参数服务器**：CPU 内存中转，带宽受限网络；
 - **RPC + 存储**：PT 写 checkpoint 到共享存储，PD/worker 拉（适合 PD，非训练热路径）；
-- **压缩**：FP16→INT8/INT4、TopK 稀疏、差分编码，减带宽（损精度可控）；
+- **压缩**：FP16→INT8/INT4、TopK 稀疏、差分编码（见 §8.3）；
 - **分层 sync**：分片轮流，平滑带宽。
 
 ### 3.5 PD 的热切换
@@ -135,12 +135,7 @@ PD 升级 $\theta$ 需零停机：
 
 ### 4.1 sync 后的 staleness 上界
 
-$$
-k_{\max}\le S\text{（两次 sync 间隔的训练步数）}
-$$
-
-- $S=1$：每步 sync，$k_{\max}=1$（近同步）；
-- $S=100$：每 100 步 sync，$k_{\max}\le100$。
+$k_{\max}\le S$（两次 sync 间隔的训练步数）：$S=1$ 近同步；$S=100$ 则 $k_{\max}\le100$。tradeoff 见 §3.3。
 
 ### 4.2 带宽开销
 
@@ -160,17 +155,11 @@ $$
 \Delta\theta=\theta_{\text{new}}-\theta_{\text{old}},\quad\theta_{\text{new}}=\theta_{\text{old}}+\Delta\theta
 $$
 
-- $\Delta\theta$ 稀疏（小步更新多数分量接近 0）；
-- TopK 保留大分量，减传输量；
-- 量化 $\Delta\theta$（FP16→INT8）进一步减。
+$\Delta\theta$ 稀疏（小步更新多数分量接近 0），配合 TopK/量化减传输量（细节见 §8.3）。
 
 ### 4.4 sync 的开销-收益
 
-$$
-\text{收益}=\text{stale 减少带来的训练稳定性}\quad\text{开销}=\text{带宽 + sync 延迟 + 中断}
-$$
-
-最优 $S$ 平衡两者，常通过监控 clip frequency 调。
+收益 = stale 减少带来的训练稳定性；开销 = 带宽 + sync 延迟 + 中断。最优 $S$ 平衡两者，常通过监控 clip frequency 调。
 
 ## 5. 代码示例
 
@@ -318,12 +307,7 @@ print("weight sync 完成:训练内部减 stale + PD 热切换零停机")
 
 ### 8.4 verl 的 weight broadcast
 
-verl 的实现（参考）：
-- `WeightSyncServer` 在 trainer，每 episode batch 后 broadcast $\theta$；
-- `WeightSyncClient` 在 rollout worker，接收并加载；
-- 用 NCCL broadcast（IB 网络）；
-- 支持增量（差分）模式减带宽。
-OpenRLHF 类似，用 `torch.distributed.broadcast`。
+`WeightSyncServer` 在 trainer，每 episode batch 后 NCCL broadcast $\theta$；`WeightSyncClient` 在 rollout worker 接收加载，支持增量（差分）模式减带宽（即 §3.6 表中 verl 行的展开）。OpenRLHF 类似，用 `torch.distributed.broadcast`。
 
 ### 8.5 PD 多副本版本一致性
 
@@ -334,7 +318,7 @@ OpenRLHF 类似，用 `torch.distributed.broadcast`。
 
 ### 8.6 sync 与训练稳定性的关系
 
-weight sync 减 stale → ratio 准 → PPO 更新稳 → 避 [[KL explosion]]/[[policy collapse]]。故 sync 频率是 RLHF 稳定性工程的调参点（[[训练稳定性工程]]），与 target_kl/clip 协同。
+weight sync 减 stale → ratio 准 → PPO 更新稳 → 避 [[KL explosion]]/[[policy collapse]]。故 sync 频率是 RLHF 稳定性工程的调参点（[[整体目录#十二、训练稳定性工程|训练稳定性工程]]），与 target_kl/clip 协同。
 
 ---
-相关: [[训推分离]]、[[stale policy problem]]、[[asynchronous training]]、[[policy training (PT)]]、[[policy deployment (PD)]]、[[learner worker split]]、[[rollout worker]]、[[inference worker]]、[[Data Parallel]]、[[Distributed Data Parallel]]、[[NCCL通信拓扑]]、[[AllGather]]、[[KL explosion]]、[[policy collapse]]、[[训练稳定性工程]]
+相关: [[训推分离]]、[[stale policy problem]]、[[asynchronous training]]、[[policy training (PT)]]、[[policy deployment (PD)]]、[[learner worker split]]、[[rollout worker]]、[[inference worker]]、[[Data Parallel]]、[[Distributed Data Parallel]]、[[NCCL通信拓扑]]、[[AllGather]]、[[KL explosion]]、[[policy collapse]]、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]

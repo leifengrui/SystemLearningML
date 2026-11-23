@@ -1,9 +1,9 @@
 # PCIe
 
-> **所属章节**: [[GPU互连]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#89. GPU 互连|GPU互连]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: PCI Express / PCIe / PCI-Express / 外设组件互连高速总线 / Gen4 / Gen5
-> **难度**: 中（需懂 [[NVLink与NVSwitch]] / [[RDMA与GPUDirect]] / [[alpha-beta性能模型]] / [[拓扑感知]]）
+> **难度**: 中（需懂 [[NVLink与NVSwitch]] / [[RDMA与GPUDirect]] / [[alpha-beta性能模型]] / [[整体目录#91. 拓扑感知|拓扑感知]]）
 
 
 ## 1. 一句话定义
@@ -56,7 +56,7 @@ CPU(root complex)
 - **root complex / root port**:CPU 侧的 PCIe 根,发起配置读写、做地址翻译。
 - **PCIe switch**:多端口片上 crossbar,把多个 endpoint 互连;**同 switch 下**的 GPU 间 P2P 走 switch 片上,延迟低(2~4 μs);**跨 switch** 要上行到 root port 再下行,延迟高、带宽竞争 CPU 根端口。
 - **endpoint**:GPU、NIC、NVMe,每个有自己的 BAR(Base Address Register)映射内存窗口。
-- **PCIe 桥/ACS**:Access Control Service 会**阻断 P2P**(出于安全,IOMMU 隔离),做 GPUDirect P2P 前要确认 ACS 关闭或支持 P2P 转发。
+- **PCIe 桥/ACS**:Access Control Service 会**阻断 P2P**(出于安全/IOMMU 隔离),做 GPUDirect P2P 前的处理见 §8.3。
 
 ### 3.3 peer-to-peer (P2P) DMA
 
@@ -71,11 +71,11 @@ CUDA 用 `cudaDeviceEnablePeerAccess()` + `cudaMemcpyPeer()` 或统一内存地�
 
 ### 3.4 拓扑感知:同 switch 快、跨 switch 慢
 
-`nvidia-smi topo -m` 输出每对 GPU 间的链接类型(`NV#`=NVLink、`PIX`=同 PCIe switch、`PHB`=同 NUMA 但跨 PCIe bridge、`SYS`=跨 CPU/NUMA)。调度器([[拓扑感知]] placement)把通信频繁的 TP 组放同 switch 下,跨 switch 的卡做 DP/PP。
+`nvidia-smi topo -m` 输出每对 GPU 间的链接类型(`NV#`=NVLink、`PIX`=同 PCIe switch、`PHB`=同 NUMA 但跨 PCIe bridge、`SYS`=跨 CPU/NUMA)。调度器([[整体目录#91. 拓扑感知|拓扑感知]] placement)把通信频繁的 TP 组放同 switch 下,跨 switch 的卡做 DP/PP。
 
 ### 3.5 NPUs(网络处理单元,选读)
 
-部分高端服务器在 PCIe switch 上挂 **BlueField DPU(Data Processing Unit)** 或专用网络加速核,做网络协议卸载、加密、存储虚拟化。GPU 集群里更常见的是 BlueField-3 DPU 做存储/网络卸载,与 GPU 之间也走 PCIe P2P(GPUDirect Storage 经 DPU)。**不展开**,详见 [[存储]]。
+部分高端服务器在 PCIe switch 上挂 **BlueField DPU(Data Processing Unit)** 或专用网络加速核,做网络协议卸载、加密、存储虚拟化。GPU 集群里更常见的是 BlueField-3 DPU 做存储/网络卸载,与 GPU 之间也走 PCIe P2P(GPUDirect Storage 经 DPU)。**不展开**,详见 [[整体目录#94. 存储|存储]]。
 
 ### 3.6 BAR 空间与 64-bit
 
@@ -185,8 +185,8 @@ torch.cuda.cudart().cudaDeviceEnablePeerAccess(1)  # GPU0 开对 GPU1 的 peer �
 
 ## 6. 与其他知识点的关系
 
-- **上游(依赖)**: [[NVLink与NVSwitch]](对比基准)、[[RDMA与GPUDirect]](P2P 同理)、[[alpha-beta性能模型]](带宽延迟建模)、[[拓扑感知]](同 switch 优先)
-- **下游(应用)**: [[NCCL核心机制]](无 NVLink 退化走 PCIe P2P transport)、[[Tensor Parallel]](TP 通信强依赖 NVLink,PCIe 兜底慢)、[[推理系统]](单卡推理 + 跨机 DP 用 PCIe 够)、[[存储]](NVMe over PCIe)
+- **上游(依赖)**: [[NVLink与NVSwitch]](对比基准)、[[RDMA与GPUDirect]](P2P 同理)、[[alpha-beta性能模型]](带宽延迟建模)、[[整体目录#91. 拓扑感知|拓扑感知]](同 switch 优先)
+- **下游(应用)**: [[NCCL核心机制]](无 NVLink 退化走 PCIe P2P transport)、[[Tensor Parallel]](TP 通信强依赖 NVLink,PCIe 兜底慢)、[[整体目录#八、推理系统（Inference System）|推理系统]](单卡推理 + 跨机 DP 用 PCIe 够)、[[整体目录#94. 存储|存储]](NVMe over PCIe)
 - **对比 / 易混**: [[NVLink与NVSwitch]](专用高速 vs 通用总线)、[[InfiniBand]]/[[RoCE]](跨机网络 vs 机内总线)、消费卡 NVLink Bridge(双卡 NVLink,数据中心 SXM 才全连接)
 
 
@@ -238,4 +238,4 @@ torch.cuda.cudart().cudaDeviceEnablePeerAccess(1)  # GPU0 开对 GPU1 的 peer �
 IOMMU(IOMMU/VT-d)做设备地址隔离,**默认会阻断 P2P**(P2P 绕过 CPU,破坏隔离)。做 GPUDirect RDMA/Storage 前要:(1) BIOS 关 ACS 或设为 trust;(2) 内核 `pcie_acs_override`;(3) 或用支持 P2P 转发的 switch。否则 NCCL 报 `P2P is not supported` 退化走 CPU bounce。
 
 ---
-相关: [[NVLink与NVSwitch]] · [[RDMA与GPUDirect]] · [[alpha-beta性能模型]] · [[拓扑感知]] · [[NCCL核心机制]] · [[18-集群网络存储与数据系统]]
+相关: [[NVLink与NVSwitch]] · [[RDMA与GPUDirect]] · [[alpha-beta性能模型]] · [[整体目录#91. 拓扑感知|拓扑感知]] · [[NCCL核心机制]] · [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

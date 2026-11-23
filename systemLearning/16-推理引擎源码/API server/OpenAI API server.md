@@ -1,14 +1,14 @@
 # OpenAI API server
 
-> **所属章节**: [[API server]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#77. API server|API server]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: OpenAI API server / 推理 HTTP server / 前端 router / OpenAI 兼容协议 / API server / serving frontend / FastAPI server / streaming SSE / 负载均衡 router
 > **难度**: 中（需懂 [[tokenization]] + [[采样策略]] + [[continuous batching的调度实现]] + [[model runner]] + [[TTFT与TPOT]] + [[goodput]]）
 
 
 ## 1. 一句话定义
 
-**OpenAI API server** 是 vLLM / SGLang 的**HTTP 对外服务层**——它用 FastAPI + uvicorn 起一个 ASGI server，实现 **OpenAI 兼容协议**（`/v1/chat/completions`、`/v1/completions`、`/v1/embeddings` 及 streaming SSE），前端 router 解析 HTTP 请求 → tokenize（`messages`/`prompt` → `input_ids`）→ 组 `SamplingParams` → 丢进异步引擎队列（vLLM V1 的 `AsyncLLM` / V0 的 `AsyncLLMEngine`；SGLang 的 `TokenizerManager`→`Scheduler`），引擎在 [[continuous batching的调度实现]] 里算完 → 结果 detokenize 回文本 → 流式（SSE chunked，token 逐个 yield）或非流式返回。它还管**负载均衡**（多实例 router：round-robin / KV-aware / prefix-aware routing）、**功能扩展**（LoRA 多模型路由、function calling 工具调用、structured output、logprob 返回、n 采样、best_of）、与 **OpenAI 的兼容边界**（支持哪些参数、哪些不支持）。性能要点：**asyncio event loop 不阻塞**（tokenize/detokenize 与引擎 forward 在不同协程/进程，HTTP IO 不卡 GPU）、**batch 在引擎层合并**（HTTP 层只入队，continuous batching 在引擎内合 batch）。SGLang 的同类是 `sglang.srt.entrypoints.http_server` 的 FastAPI + `TokenizerManager`/`DetokenizerManager` + `Scheduler`。
+**OpenAI API server** 是 vLLM / SGLang 的**HTTP 对外服务层**——它用 FastAPI + uvicorn 起一个 ASGI server，实现 **OpenAI 兼容协议**（`/v1/chat/completions`、`/v1/completions`、`/v1/embeddings` 及 streaming SSE），前端 router 解析 HTTP 请求 → tokenize（`messages`/`prompt` → `input_ids`）→ 组 `SamplingParams` → 丢进异步引擎队列（vLLM V1 的 `AsyncLLM` / V0 的 `AsyncLLMEngine`；SGLang 的 `TokenizerManager`→`Scheduler`），引擎在 [[continuous batching的调度实现]] 里算完 → 结果 detokenize 回文本 → 流式（SSE chunked，token 逐个 yield）或非流式返回。它还管**负载均衡**（多实例 router）、**功能扩展**（LoRA 多模型路由、function calling、structured output、logprob、n 采样、best_of）、与 **OpenAI 的兼容边界**（见 3.7）。性能要点：**asyncio event loop 不阻塞**、**batch 在引擎层合并**（HTTP 层只入队，详见 3.1/8.1）。SGLang 的同类是 `sglang.srt.entrypoints.http_server` 的 FastAPI + `TokenizerManager`/`DetokenizerManager` + `Scheduler`。
 
 > [!note] 三句话定位
 > - **是什么**：FastAPI/uvicorn 的 OpenAI 兼容 HTTP server：解析请求→tokenize→入队→引擎 continuous batching 算→detokenize→SSE 流式/非流式返回。管负载均衡与功能扩展。
@@ -32,7 +32,7 @@ LLM 生成慢（秒级），用户要**边生成边看**（流式）。HTTP serv
 
 ### 2.4 多实例要负载均衡
 
-单实例吞吐有限，生产多实例部署。前端要 router 把请求分发到各实例——round-robin（最简）、KV-aware/prefix-aware（把相同前缀请求路由到已缓存该前缀的实例，命中 [[Prefix Cache]]，降 prefill）。router 是 server 层职责（或外置 Nginx/Envoy）。
+单实例吞吐有限，生产多实例部署。前端要 router 把请求分发到各实例——round-robin（最简）、KV-aware/prefix-aware（把相同前缀请求路由到已缓存该前缀的实例，命中 [[整体目录#70. Prefix / Radix Cache|Prefix Cache]]，降 prefill）。router 是 server 层职责（或外置 Nginx/Envoy）。
 
 ### 2.5 功能扩展要在协议层落地
 
@@ -119,7 +119,7 @@ vLLM 官方文档核实的端点：
 |---|---|---|---|
 | **round-robin** | 轮询 | 简单 | 不考虑 KV 缓存状态，prefix 命中低 |
 | **least-load** | 路由到当前负载最低的 | 均衡 | 需各实例报负载 |
-| **prefix-aware / KV-aware** | 把相同前缀请求路由到**已缓存该前缀**的实例 | 命中 [[Prefix Cache]]，降 prefill，低 TTFT | 路由复杂，需查各实例缓存指纹 |
+| **prefix-aware / KV-aware** | 把相同前缀请求路由到**已缓存该前缀**的实例 | 命中 [[整体目录#70. Prefix / Radix Cache\|Prefix Cache]]，降 prefill，低 TTFT | 路由复杂，需查各实例缓存指纹 |
 | **affinity** | 同会话粘同实例 | 上下文连续 | 不均衡风险 |
 
 KV-aware routing 是 LLM serving 特有优化——把相同 system prompt / few-shot 前缀的请求聚到同实例复用 KV。vLLM 的 `--kv-transfer-config` 也支持跨实例 KV 迁移（PD 分离场景，见 [[PD分离]]）。生产常外置 router（Envoy + 自定义 Lua/Go 逻辑）做 prefix hashing 分发。
@@ -159,7 +159,7 @@ vLLM **尽力兼容**但非完全对等：
 
 SGLang 的 `sglang/srt/entrypoints/http_server.py` 同样是 FastAPI + uvicorn，OpenAI 兼容协议。架构组件：
 - **`TokenizerManager`**：接 HTTP 请求，tokenize，发 token 给 `Scheduler`（引擎）。
-- **`Scheduler`**：引擎核心，continuous batching + RadixAttention（前缀树 prefix cache，见 [[Prefix Cache]]），调 `ModelRunner` forward。
+- **`Scheduler`**：引擎核心，continuous batching + RadixAttention（前缀树 prefix cache，见 [[整体目录#70. Prefix / Radix Cache|Prefix Cache]]），调 `ModelRunner` forward。
 - **`DetokenizerManager`**：收引擎产出的 token，增量 detokenize，经 channel 流回 HTTP 层 SSE。
 - 多实例 router：SGLang 提供 router 脚本（round-robin / prefix-aware）。
 
@@ -287,7 +287,7 @@ client.chat.completions.create(
   - **API server vs [[continuous batching的调度实现]]**：前者不入 batch 决策，只把请求丢引擎队列；batch 组成与进出由引擎 scheduler 定。HTTP 层不感知 batch。
   - **流式 vs 非流式**：流式 SSE 逐 token 推（降用户感知首字延迟），非流式等全完才返。两者总延迟同，体验差异。
   - **vLLM vs SGLang server**：同构（FastAPI+uvicorn+OpenAI 兼容+tokenize 入队+引擎 continuous batching+detokenize 流回）。命名异（vLLM `OpenAIServingChat`/`AsyncLLM`；SGLang `TokenizerManager`/`Scheduler`/`DetokenizerManager`）。SGLang 特色 RadixAttention 前缀树。
-  - **prefix-aware routing vs [[Prefix Cache]]**：前者是 router 层把同前缀请求聚同实例（提升后者命中率）；后者是引擎内 KV 复用机制。一外一内，协同。
+  - **prefix-aware routing vs [[整体目录#70. Prefix / Radix Cache|Prefix Cache]]**：前者是 router 层把同前缀请求聚同实例（提升后者命中率）；后者是引擎内 KV 复用机制。一外一内，协同。
 
 
 ## 7. 常见误区与易错点
@@ -311,13 +311,13 @@ client.chat.completions.create(
 > 需 `--enable-auto-tool-choice --tool-call-parser <parser>` 且模型要按某格式输出工具调用。parser 把模型文本解析成 OpenAI `tool_calls`。不配则不解析。
 
 > [!warning] 误区 7：round-robin 足够
-> round-robin 不考虑 KV 状态，prefix 命中低。LLM serving 的 prefill 贵，prefix-aware routing（同前缀聚同实例）能显著降 prefill、提吞吐。生产应上 prefix-aware。
+> round-robin 不考虑 KV 状态，prefix 命中低（见 3.5 表）。LLM serving 的 prefill 贵，生产应上 prefix-aware routing。
 
 > [!warning] 误区 8：generation_config 不重要
-> 默认 server 读 HF 的 `generation_config.json` 覆盖采样默认（如推荐 temp=0.6）。不读可能与模型作者预期不符（输出质量差）。`--generation-config vllm` 用引擎默认。
+> 默认 server 读 HF 的 `generation_config.json` 覆盖采样默认（见 3.7），不读会与模型作者预期不符（输出质量差）。
 
 > [!warning] 误区 9：n 采样很便宜
-> n 个候选同 prompt 走，prefill 共享但 decode 各走 n 路，算力 ≈ n × decode。n 大时贵。best_of 同理（甚至更贵，除非投机优化）。
+> n 个候选 prefill 共享但 decode 各走 n 路，算力 ≈ n × decode（见 4.4）。n 大时贵，best_of 同理。
 
 
 ## 8. 延伸细节
@@ -340,4 +340,4 @@ vLLM `--middleware` 支持加 ASGI 中间件（日志/限流/tracing）。`--otl
 
 ---
 
-相关: [[tokenization]] | [[采样策略]] | [[continuous batching的调度实现]] | [[model runner]] | [[worker与executor]] | [[chunked prefill]] | [[Prefix Cache]] | [[PD分离]] | [[TTFT与TPOT]] | [[goodput]] | [[structured output]] | [[TP PP DP EP推理]] | [[16-推理引擎源码]]
+相关: [[tokenization]] | [[采样策略]] | [[continuous batching的调度实现]] | [[model runner]] | [[worker与executor]] | [[chunked prefill]] | [[整体目录#70. Prefix / Radix Cache|Prefix Cache]] | [[PD分离]] | [[TTFT与TPOT]] | [[goodput]] | [[structured output]] | [[TP PP DP EP推理]] | [[整体目录#十六、推理引擎源码|16-推理引擎源码]]

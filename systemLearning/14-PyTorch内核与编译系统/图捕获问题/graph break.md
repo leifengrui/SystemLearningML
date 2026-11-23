@@ -1,7 +1,7 @@
 # graph break
 
-> **所属章节**: [[图捕获问题]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#53. 图捕获问题|图捕获问题]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: graph break / 图中断 / Dynamo 跳出点 / 副作用函数 / fullgraph / graph split / guard 失败
 > **难度**: 中高（需懂 [[TorchDynamo]] + [[torch.compile]]）
 
@@ -254,4 +254,4 @@ PyTorch 实验 `torch.cond`/`torch.while_loop`（symbolic 控制流）让 data-d
 graph break 整理自 PyTorch dev docs "TorchDynamo graph breaks"、`torch/_dynamo/` 源码、`TORCH_COMPILE_DEBUG` 输出格式。常见 break 源见 Dynamo unsupported list。
 
 ---
-相关: [[图捕获问题]] | [[TorchDynamo]] | [[torch.compile]] | [[Inductor]] | [[dynamic shape]] | [[CUDA Graph与graph capture]] | [[Custom C++ CUDA Operator]] | [[torch profiler]] | [[fused kernel融合算子]] | [[kernel launch overhead]]
+相关: [[整体目录#53. 图捕获问题|图捕获问题]] | [[TorchDynamo]] | [[torch.compile]] | [[Inductor]] | [[dynamic shape]] | [[CUDA Graph与graph capture]] | [[Custom C++ CUDA Operator]] | [[torch profiler]] | [[fused kernel融合算子]] | [[kernel launch overhead]]

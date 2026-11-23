@@ -1,7 +1,7 @@
 # memory bandwidth
 
-> **所属章节**: [[GPU性能]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#31. GPU性能|GPU性能]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: memory bandwidth / 显存带宽 / HBM bandwidth / 内存带宽
 > **难度**: 中（需懂 roofline + GPU 内存层次）
 
@@ -284,7 +284,7 @@ ncu --metrics dram__bytes.sum,sm__cycles_active.avg \
     --kernel-name regex:attention ./my_program
 ```
 
-dram__bytes.sum 测 HBM 传输字节数，除以 kernel 时长得 measured bandwidth。详见 [[nsys]]（系统级）vs ncu（kernel 级）。
+dram__bytes.sum 测 HBM 传输字节数，除以 kernel 时长得 measured bandwidth。详见 [[nsys (Nsight Systems)|nsys]]（系统级）vs ncu（kernel 级）。
 
 ---
-相关: [[GPU性能]] | [[SM utilization]] | [[GPU utilization]] | [[compute bottleneck]] | [[memory bottleneck]] | [[KV cache management]] | [[continuous batching]] | [[prefix caching]] | [[FlashAttention]] | [[量化]] | [[nsys]] | [[batching tradeoff]]
+相关: [[整体目录#31. GPU性能|GPU性能]] | [[SM utilization]] | [[GPU utilization]] | [[compute bottleneck]] | [[memory bottleneck]] | [[KV cache management]] | [[continuous batching]] | [[prefix caching]] | [[FlashAttention]] | [[整体目录#75. 量化|量化]] | [[nsys (Nsight Systems)|nsys]] | [[batching tradeoff]]

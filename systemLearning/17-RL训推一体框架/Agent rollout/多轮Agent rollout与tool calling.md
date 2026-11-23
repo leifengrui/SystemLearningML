@@ -1,7 +1,7 @@
 # 多轮Agent rollout与tool calling
 
-> **所属章节**: [[Agent rollout]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#87. Agent rollout|Agent rollout]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: multi-turn agent rollout / 多轮智能体采样 / tool env action loop / agentic rollout / tool-augmented RL rollout / ReAct rollout / Toolformer-style RL / 函数调用强化学习 / turn-based rollout / 环境-交互-采样循环
 > **难度**: 高（需懂 [[trajectory generation]]、[[rollout worker]]、[[autoregressive decoding]]、[[verifier与function reward]]、[[synchronous与asynchronous rollout]]、[[rollout train reference logprob一致性]]、[[采样策略]]、[[constrained decoding]]、[[RL角色拓扑]]、[[GRPO]]）
 
@@ -10,10 +10,9 @@
 
 ## 1. 一句话定义
 
-**多轮 Agent rollout 与 tool calling** 是 [[17-RL训推一体框架]] 中把 RL 采样从**单轮**（`prompt→response→reward`，LLM 一次性生成完整 response、算一次 reward）演进到**多轮交互式**的范式——Agent（被训练的 LLM）在一条 trajectory 内**分多步与环境交互**：每步 LLM 基于当前上下文生成一段**推理（reasoning）+ 一个动作（action/tool call）**，环境（tool env）执行该动作（调搜索/计算器/代码执行/API/数据库）、返回一个 **observation（观测）**，LLM 把 observation 拼进上下文继续推理下一步，如此**action loop 循环**直到任务完成（给最终答案）或达步数上限；rollout 的产物从"一段 response 序列"变成"一条**多轮 trajectory**"（含每步的 reasoning、tool call、env observation、中间状态），其中**只有 LLM 生成的 token 参与 policy logp 与梯度**（observation 是环境给的、不来自 $\pi_\theta$，要 mask 掉），reward 来源也多元化（最终任务成功 / 中间步反馈 / 过程 reward）。它是 **ReAct**（Reason+Act，Yao et al. 2022）/ **Toolformer**（Schick et al. 2023）范式从**推理时增强**升级到**用 RL 训练**的工程化落地——不再只是推理时让 LLM 调工具，而是**用 RL 优化 LLM 何时调、调什么、怎么用 observation 推理**。与单轮 RL 的本质区别：rollout 不再是**纯 GPU 自回归解码**（[[autoregressive decoding]] 一次 forward 出一串 token），而是**GPU 生成 + CPU/外部环境执行 交替**的混合循环——LLM 生成 action 后要**等环境返回 observation** 才能继续，环境可能是网络请求（搜索 API）、代码沙箱（[[sandbox与轨迹回放]]）、数据库查询，**非纯 GPU 算力**，引入**等待延迟、并发管理、超时、状态隔离**等工程挑战。verl、OpenRLHF、RAGEN 等框架已陆续支持多轮 Agent rollout。
+**多轮 Agent rollout 与 tool calling** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 中把 RL 采样从**单轮**（`prompt→response→reward`，LLM 一次性生成完整 response、算一次 reward）演进到**多轮交互式**的范式——Agent（被训练的 LLM）在一条 trajectory 内**分多步与环境交互**：每步 LLM 基于当前上下文生成一段**推理（reasoning）+ 一个动作（action/tool call）**，环境（tool env）执行该动作（调搜索/计算器/代码执行/API/数据库）、返回一个 **observation（观测）**，LLM 把 observation 拼进上下文继续推理下一步，如此**action loop 循环**直到任务完成（给最终答案）或达步数上限；rollout 的产物从"一段 response 序列"变成"一条**多轮 trajectory**"（含每步的 reasoning、tool call、env observation、中间状态），其中**只有 LLM 生成的 token 参与 policy logp 与梯度**（observation 是环境给的、不来自 $\pi_\theta$，要 mask 掉），reward 来源也多元化（最终任务成功 / 中间步反馈 / 过程 reward）。它是 **ReAct**（Reason+Act，Yao et al. 2022）/ **Toolformer**（Schick et al. 2023）范式从**推理时增强**升级到**用 RL 训练**的工程化落地——不再只是推理时让 LLM 调工具，而是**用 RL 优化 LLM 何时调、调什么、怎么用 observation 推理**。与单轮 RL 的本质区别：rollout 不再是**纯 GPU 自回归解码**（[[autoregressive decoding]] 一次 forward 出一串 token），而是**GPU 生成 + CPU/外部环境执行 交替**的混合循环——LLM 生成 action 后要**等环境返回 observation** 才能继续，环境可能是网络请求（搜索 API）、代码沙箱（[[sandbox与轨迹回放]]）、数据库查询，**非纯 GPU 算力**，引入**等待延迟、并发管理、超时、状态隔离**等工程挑战。verl、OpenRLHF、RAGEN 等框架已陆续支持多轮 Agent rollout。
 
 > [!note] 三句话定位
-> - **是什么**：单轮 `prompt→response→reward` 升级为多轮 action loop——LLM 每步生成 reasoning+action（tool call），env 执行返回 observation，LLM 拼 observation 继续推理，循环到任务完成。trajectory 含多步、每步有 tool call/observation/中间推理；只有 LLM 生成的 token 进 logp/梯度，observation 要 mask。
 > - **为什么**：Agent 任务（用工具解数学题、修代码 bug、查资料答题、操作网页）需要**长程规划+工具交互**，单轮 RL reward 稀疏（只有最终对错）、且 LLM 无法在生成中获取外部信息/执行计算，必须多轮交互才能完成任务、才能拿到有信号的 reward。
 > - **与 [[synchronous与asynchronous rollout]] 关系**：后者讲 rollout↔trainer 的**时序协同**（采与训怎么排队），本条讲**单条 trajectory 内部**的多轮交互循环（一条 trajectory 内 LLM↔env 怎么交替）。两者正交：多轮 rollout 的每条 trajectory 内部是 action loop，多条 trajectory 之间仍可同步/异步采。
 
@@ -480,10 +479,10 @@ def vllm_multi_turn(env, prompt, max_steps=5):
 > 错。单轮 rollout 是纯 GPU 自回归（[[autoregressive decoding]]，一次 forward 一串）。多轮 rollout 在 LLM 生成 action 后要**等 env 返回 observation**——env 可能是网络请求（搜索 API，几十~几百 ms）、代码沙箱（秒级）、数据库查询。**GPU 在等待时空转**，吞吐受 env 延迟拖累。这是多轮 rollout 比 single-turn 慢的根因，需**并发管理**（一批 trajectory 处于不同步，异步推进）+ **prefill/decode 与 env 执行 overlap**。详见 §8.3。
 
 > [!warning] 误区 3：每步重 prefill 整个 context
-> 错，极慢。多轮 trajectory 越来越长（每步加 reasoning+action+observation），若每步 LLM 生成时重 prefill 整个 context（O(L) 算力/步），K 步共 O(KL)。必须用 **prefix caching** 让推理引擎**保留上一步 KV、只增量算新 token**——vLLM `enable_prefix-caching`、SGLang session-based。verl 多轮 rollout 强依赖此。详见 §8.4、[[autoregressive decoding]]。
+> 错，极慢。若每步重 prefill 整个 context，$K$ 步共 $O(K^2 L)$ 算力。必须用 prefix caching 保留上一步 KV、只增量算新 token，详见 §3.7 tip 与 §8.4。
 
 > [!warning] 误区 4：多轮 RL 一定能涌现 reasoning
-> 不一定。RAGEN（arXiv:2504.20073）实测：**纯 outcome reward + 多轮 RL，agent reasoning 难涌现**——模型退化成"浅层策略"（直接猜答案）或"幻觉推理"（reasoning 文本与 observation 无关）。需精细的 reasoning-aware 过程 reward（PRM）才涌现。这是当前多轮 Agent RL 的核心瓶颈，不是"上了多轮就行"。
+> 不一定。RAGEN 实测纯 outcome reward 下 agent 退化成"浅层策略"或"幻觉推理"，需 reasoning-aware 过程 reward 才涌现（详见 §2.3、§8.6）。不是"上了多轮就行"。
 
 > [!tip] 实践：tool call 格式用 stop token + 特殊 token，别依赖 JSON
 > JSON tool call（OpenAI 风格）虽结构清晰，但 LLM 学输出合法 JSON 难、易生成非法 JSON 导致 parse 失败。ReAct 式特殊 token（`<tool>...</tool>`）+ vLLM stop token 更稳——stop token 保证生成在 tool call 边界暂停、parse 简单（正则即可）。verl 多用此。格式合法性可加辅助 format reward 引导。
@@ -569,7 +568,7 @@ RAGEN 与 verl/OpenRLHF 的关系：RAGEN 偏**研究诊断**（分析多轮 RL 
 > [!note] 补充：观测（observation）的来源与可信度
 > RAGEN 强调 agent 要"reasoning-aware"——即 reasoning 要**真正利用 observation**（如 observation 说 A，reasoning 要基于 A 推下一步），而非无视 observation 自说自话。纯 outcome reward 无法区分"reasoning 用了 observation"和"reasoning 没用 observation 但碰巧答对"，故模型可能学到后者（幻觉推理）。过程 reward（PRM 判断每步 reasoning 是否引用了 observation）是治此的方向，但 PRM 本身又回到 RM 的痛点（详见 [[verifier与function reward]]）。当前多轮 Agent RL 的核心开放问题。
 
-RAGEN（arXiv:2504.20073，StarPO/Echo Trap/reasoning 涌现条件）已联网核实（任务描述的 2504.11442 实为 TextArena，已勘误）。RAGEN-2（arXiv:2604.06268，reasoning collapse，ICML 2026 Oral）已联网核实。ReAct（Yao et al. 2022）、Toolformer（Schick et al. 2023）为经典范式。verl/OpenRLHF 多轮 rollout 支持基于框架设计与社区实践，具体 API/示例路径随版本变动，已标注待核实项建议查最新官方文档。多轮 logp mask 推导基于 RL 标准（policy gradient 只对可控动作）+ [[rollout train reference logprob一致性]] 的 logp 体系。截至 2026-07。
+RAGEN / RAGEN-2 的 arXiv 编号已联网核实（勘误见文首 callout）。ReAct（Yao et al. 2022）、Toolformer（Schick et al. 2023）为经典范式。verl/OpenRLHF 多轮 rollout 支持基于框架设计与社区实践，具体 API/示例路径随版本变动，待核实项建议查最新官方文档。多轮 logp mask 推导基于 RL 标准结论（policy gradient 只对可控动作）+ [[rollout train reference logprob一致性]] 的 logp 体系。截至 2026-07。
 
 ---
-相关: [[Agent rollout]] | [[sandbox与轨迹回放]] | [[RL worker故障恢复]] | [[trajectory generation]] | [[rollout worker]] | [[autoregressive decoding]] | [[verifier与function reward]] | [[synchronous与asynchronous rollout]] | [[sequence packing与动态采样]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[采样策略]] | [[constrained decoding]] | [[RL角色拓扑]] | [[GRPO]] | [[RL权重同步]] | [[OpenAI API server]] | [[R3 rollout routing replay]] | [[17-RL训推一体框架]]
+相关: [[整体目录#87. Agent rollout|Agent rollout]] | [[sandbox与轨迹回放]] | [[RL worker故障恢复]] | [[trajectory generation]] | [[rollout worker]] | [[autoregressive decoding]] | [[verifier与function reward]] | [[synchronous与asynchronous rollout]] | [[sequence packing与动态采样]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[采样策略]] | [[constrained decoding]] | [[RL角色拓扑]] | [[GRPO]] | [[RL权重同步]] | [[OpenAI API server]] | [[R3 rollout routing replay]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

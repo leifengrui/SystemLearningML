@@ -1,7 +1,7 @@
 # rank与world size
 
-> **所属章节**: [[分布式基础]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#10. 分布式基础|分布式基础]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 基础（多卡术语第一课）
 
 ## 1. 一句话定义
@@ -31,33 +31,13 @@
 >
 > ### 1. rank 0 特殊在哪里
 >
-> rank 0 的"特殊"不在计算，而在 **IO 与协调**：
+> rank 0 的"特殊"不在计算，而在 **IO 与协调**：保存 checkpoint、打印日志、下载/预处理数据、当 broadcast 的 src、评估指标 all-gather 后汇总——这些"必须有且只有一个进程来做"的活及其原因，见 §3.7 主从约定清单。
 >
-> | 职责 | 为什么必须只让一个进程做 | 为什么挑 rank 0 |
-> |---|---|---|
-> | 保存 checkpoint | 多进程同时写同一文件 → 损坏/冲突 | 需要一个确定性、永远存在的编号 |
-> | 打印 loss/日志 | world_size 个进程都打 → 刷屏 8/32 倍 | 同上 |
-> | 下载/预处理数据集 | 同时下载浪费带宽、可能锁竞争 | 同上 |
-> | `broadcast(src=0)` 同步权重 | collective 要指定一个 src | 0 是最自然/最小编号 |
-> | 评估指标 all-gather 后汇总打印 | 汇总后只需一份输出 | 同上 |
->
-> **关键点**：rank 0 在**前向 + 反向 + all-reduce 梯度**这些计算上和其他 rank **完全平等**。它不是"指挥官"，DDP/collective 是**去中心化**的——每个进程都独立算、独立进集体通信，没有一个进程在"指挥"别人。rank 0 只是顺手多干了点 IO 杂活。
+> **关键点**：rank 0 在**前向 + 反向 + all-reduce 梯度**这些计算上和其他 rank **完全平等**。DDP/collective 是**去中心化**的——每个进程都独立算、独立进集体通信，没有一个进程在"指挥"别人。rank 0 只是顺手多干了点 IO 杂活。
 >
 > ### 2. 为什么要"知道谁是 0"
 >
-> 因为很多操作**逻辑上要求一个唯一执行者**，代码里得显式判断：
->
-> ```python
-> if rank == 0:           # 只有 rank 0 进这个分支
->     torch.save(model.state_dict(), "ckpt.pt")
->     print(f"step {step} loss={loss:.4f}")
-> # 其他 rank 跳过，直接走到 barrier
-> dist.barrier()          # 全员等 rank 0 写完再继续
-> ```
->
-> 如果不判断、所有 rank 都存 → 写冲突；都不存 → 没权重。所以**必须知道谁是 0 才能把这个守卫写对**。
->
-> 集体通信也要：`dist.broadcast(params, src=0)` 显式说"从 rank 0 把数据广播给所有人"，框架要知道谁是 src。
+> 很多操作**逻辑上要求一个唯一执行者**，代码里得显式写 `if rank == 0:` 守卫（不判断、都存 → 写冲突；都不存 → 没权重；`dist.barrier()` 全员等它写完，见 §5 代码示例）；集体通信也要显式指定 src：`dist.broadcast(params, src=0)` 说"从 rank 0 广播给所有人"。
 >
 > ### 3. "master rank" 这个叫法的来源
 >
@@ -74,9 +54,9 @@
 > > - ❌ "rank 0 是主节点/主 GPU" → rank 0 是**进程编号**，不是硬件。它在哪台机哪块卡取决于 torchrun 分配（通常 head 节点的 local_rank 0）。
 > > - ❌ "rank 0 算得更多/更权威" → 计算上完全平等，rank 0 的权重 == 任意 rank 的权重（DDP 下 all-reduce 后梯度一致 → 参数演化相同）。
 > > - ❌ "master 必须是 rank 0" → 框架不强制，是约定。你可以让 rank 3 存 checkpoint，只要代码一致就行（没人这么干而已）。
-> > - ❌ "rank 0 挂了不影响别人" → 集体通信要全员参与，rank 0 挂了其他 rank 会卡在 all-reduce 等待 → 单点故障。弹性训练（`--nnodes=min:max`）通过 rendezvous 重组来缓解。
+> > - ❌ "rank 0 挂了不影响别人" → 集体通信要全员参与，其他 rank 会卡在 all-reduce 等待 → 单点故障（误区 7）。
 >
-> 相关：[[process group]]（group 也有 rank 概念）、[[weight sync mechanism]]（rank 0 broadcast 权重的实现）、[[DDP]]（计算平等性）、§3.2、§3.7、§8.1。
+> 相关：[[process group]]（group 也有 rank 概念）、[[weight sync mechanism]]（rank 0 broadcast 权重的实现）、[[Distributed Data Parallel|DDP]]（计算平等性）、§3.2、§3.7、§8.1。
 ## 3. 核心概念详解
 
 ### 3.1 world_size
@@ -115,23 +95,11 @@
 >   - `nproc_per_node` = number of processes per node = 每个节点的进程数
 >   - `nproc` = number of processes = 进程数（UNIX 老传统，如 `nproc` 命令打印 CPU 核数）
 >   - `nbytes`、`nargs`、`nrows`、`ncols`…… 同一套约定
-> - **`node`**：计算机科学里指"一台独立的机器/服务器"。在分布式训练语境：
->   - 1 node = 1 台物理机（通常含若干 GPU，如 8 卡）。
->   - `--nnodes=4` = 用 4 台机器一起训。
+> - **`node`**：指一台独立的机器/服务器，一台机可含若干 GPU（如 8 卡）。
 >
 > ### 2. 三个 n 的关系
 >
-> | 参数 | 含义 | 典型值 |
-> |---|---|---|
-> | `--nnodes` | 总机器数 | 1（单机）或 4（4 机） |
-> | `--nproc_per_node` | 每台机的进程数（≈每台机 GPU 数） | 8 |
-> | `world_size`（推导） | 总进程数 = `nnodes × nproc_per_node` | 4×8=32 |
->
-> 命令示例：
-> ```
-> torchrun --nnodes=2 --nproc_per_node=8 demo.py
-> #   → 2 台机，每台 8 进程，world_size=16
-> ```
+> `world_size = nnodes × nproc_per_node`（如 4 机 × 每机 8 进程 = 32），命令示例见 §5。
 >
 >
 > ### 4. 误区
@@ -235,7 +203,7 @@ if __name__ == "__main__":
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[torch.distributed]]（rank/world_size 是它的 API）、`torchrun`（注入 env vars）。
-- **下游（应用）**: [[DDP]]（每个 rank 算梯度再 all-reduce）、[[process group]]（rank 是组的成员）、[[Data Parallel]]（数据按 rank 分片）、[[weight sync mechanism]]（rank 0 broadcast 权重）、[[batch与mini-batch]]（effective batch 含 world_size）、[[Ray与分布式调度]]（Ray actor 也类似 rank 概念）。
+- **下游（应用）**: [[Distributed Data Parallel|DDP]]（每个 rank 算梯度再 all-reduce）、[[process group]]（rank 是组的成员）、[[Data Parallel]]（数据按 rank 分片）、[[weight sync mechanism]]（rank 0 broadcast 权重）、[[batch与mini-batch]]（effective batch 含 world_size）、[[Ray与分布式调度]]（Ray actor 也类似 rank 概念）。
 - **对比 / 易混**:
   - rank vs local_rank：全局 vs 本机，见 §3。
   - rank 0 vs master node：rank 0 是进程编号；head/master node 是 rendezvous 所在节点，二者可不同。
@@ -265,7 +233,7 @@ rank 0 当主是**社区约定**不是框架强制——`broadcast(src=k)` 可�
 
 ### 8.3 local_rank 与 CUDA_VISIBLE_DEVICES
 
-也可用 `CUDA_VISIBLE_DEVICES=0 python train.py`（每进程只见一块卡，local_rank 恒 0）。`torchrun` 不用这招，而是让所有进程见所有卡、靠 `set_device` 绑定。两种流派都行，`torchrun` 更主流。
+绑卡的两种流派（可见性隔离 vs 全可见 + `set_device`）详见下方解答。
 
 > [!note] 解答：§8.3 这两种"绑卡流派"是什么意思？
 >
@@ -308,7 +276,7 @@ rank 0 当主是**社区约定**不是框架强制——`broadcast(src=k)` 可�
 > # 之后所有 cuda 操作默认走这块卡
 > ```
 >
-> - **为什么必须 `set_device`**：因为 8 个进程都看得见 cuda:0..7，如果都不 `set_device`，**所有进程默认用 cuda:0** → 8 个进程挤在一张卡上 OOM 崩。`set_device(local_rank)` 把每个进程"钉"到自己那块。
+> - **为什么必须 `set_device`**（B 流派里**必须有**，最常见的初学者崩因）：8 个进程都看得见 cuda:0..7，不 set 就都默认用 cuda:0 → 挤一张卡 OOM（§3.3、误区 1）。
 > - **优点**：一条命令起所有进程，自动注入 rank/world_size/local_rank；多机弹性训练原生支持；和 DDP/FSDP/DeepSpeed 生态契合。**主流就这么干。**
 >
 > ### 对比表
@@ -332,7 +300,6 @@ rank 0 当主是**社区约定**不是框架强制——`broadcast(src=k)` 可�
 >
 > > [!warning] 误区
 > > - ❌ "torchrun 也会用 CUDA_VISIBLE_DEVICES 隔离" → 不，torchrun 让所有进程见所有卡，靠 `set_device` 绑。
-> > - ❌ "set_device 可有可无" → 在 B 流派里**必须有**，否则 8 进程挤 cuda:0 OOM。这是最常见的初学者崩因。
 > > - ❌ "A 流派过时不能用" → 没过时，只是麻烦；某些容器/调度系统（如 Slurm 单任务一卡）仍用它做硬隔离。
 >
 > 相关：§3.3（local_rank）、§5 代码示例的 `set_device`、[[torch.distributed]]、`torchrun` 文档。
@@ -349,4 +316,4 @@ if rank == 0:
 但集体通信会让其他 rank 卡在 all-reduce 等待 → 调试单 rank 时要么用 `torchrun --nproc_per_node=1`，要么给其他 rank 跳过对应 collective（破坏一致性，仅限排查逻辑）。
 
 ---
-相关: [[分布式基础]]、[[torch.distributed]]、[[process group]]、[[NCCL backend]]、[[DDP]]、[[Data Parallel]]、[[batch与mini-batch]]、[[weight sync mechanism]]
+相关: [[整体目录#10. 分布式基础|分布式基础]]、[[torch.distributed]]、[[process group]]、[[NCCL backend]]、[[Distributed Data Parallel|DDP]]、[[Data Parallel]]、[[batch与mini-batch]]、[[weight sync mechanism]]

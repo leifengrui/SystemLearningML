@@ -1,7 +1,7 @@
 # asynchronous training
 
-> **所属章节**: [[训练架构]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#19. 训练架构|训练架构]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（需懂同步/异步 tradeoff + stale data 修正）
 
 ## 1. 一句话定义
@@ -83,11 +83,7 @@
 > 详见 [[KL penalty与KL control]]、[[PPO clipped objective]]、[[KL divergence control]]。
 ### 3.4 异步的吞吐优势
 
-- **同步**：吞吐 $=\min(T_w, T_l)$，利用率 $<1$；
-- **异步**：吞吐 $\to\max(T_w, T_l)$（流水线重叠），利用率高；
-- 当 $T_w\approx T_l$（生成与训练耗时近），异步约 2× 同步吞吐；
-- 当 $T_w\ll T_l$ 或反之，异步优势小（瓶颈侧决定）。
-RLHF 中生成（$T_w$）常是瓶颈且慢，异步让训练与生成重叠，吞吐提升显著。
+同步吞吐 $=\min(T_w, T_l)$、利用率 $<1$；异步 $\to\max(T_w, T_l)$（公式与数值例见 §4.1）。$T_w\approx T_l$ 时约 2×；一侧远快于另一侧时优势小（瓶颈侧决定）。RLHF 中生成（$T_w$）常是瓶颈且慢，异步让训练与生成重叠，吞吐提升显著。
 
 ### 3.5 IMPALA 与 V-trace
 
@@ -241,7 +237,7 @@ print("异步:采训并行,吞吐高,但有 stale data(需 weight sync + ratio c
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[learner worker split]]（异步是 split 的运行模式）、[[PPO optimization]]（PPO 的 ratio clip 修正 stale）、[[replay buffer]]（异步的数据管道）。
+- **上游（依赖）**: [[learner worker split]]（异步是 split 的运行模式）、[[PPO optimization]]（PPO 的 ratio clip 修正 stale）、replay buffer（异步的数据管道）。
 - **下游（应用）**: [[stale policy problem]]（异步的代价）、[[weight sync mechanism]]（防 stale）、IMPALA/V-trace、verl/OpenRLHF 的异步模式。
 - **对比 / 易混**:
   - **异步 vs 同步训练**：见 §3.1。吞吐 vs 稳定 tradeoff。
@@ -277,11 +273,7 @@ RLHF 中生成（rollout）常远慢于训练，异步收益大，但工程复�
 
 ### 8.2 IMPALA 的遗产
 
-IMPALA 是异步训练的里程碑（DeepMind 2018）：
-- 多 actor 并行采 + 单 learner 异步训；
-- V-trace 修正 stale；
-- throughput 大超同步 A3C。
-其思想（采训分离 + 异步 + ratio 修正）被 RLHF 框架（verl/OpenRLHF）继承，只是 actor 换成 LLM rollout worker。
+IMPALA（DeepMind 2018，架构与 V-trace 见 §3.5/§4.4）是异步训练的里程碑：多 actor 并行采 + 单 learner 异步训 + V-trace 修正 stale，throughput 大超同步 A3C。其思想（采训分离 + 异步 + ratio 修正）被 RLHF 框架（verl/OpenRLHF）继承，只是 actor 换成 LLM rollout worker。
 
 ### 8.3 异步的 weight sync 策略
 
@@ -293,12 +285,7 @@ IMPALA 是异步训练的里程碑（DeepMind 2018）：
 
 ### 8.4 异步与 stale policy problem 的深度关联
 
-异步是 stale policy problem 的**主要成因**（同步无 stale）。stale 的修正：
-- ratio clip（PPO）：限 ratio 失真；
-- V-trace（IMPALA）：多步 return + 截断；
-- weight sync：减小 $k$；
-- target_kl 早停：监控 stale 引起的 KL 漂移。
-四者协同，详见 [[stale policy problem]]。
+异步是 stale policy problem 的**主要成因**（同步无 stale）。修正手段即 §3.3 表的四个机制（ratio clip / V-trace / weight sync / target_kl 早停）协同，详见 [[stale policy problem]]。
 
 ### 8.5 异步训练的监控
 
@@ -309,4 +296,4 @@ IMPALA 是异步训练的里程碑（DeepMind 2018）：
 这些是异步训练的诊断仪表盘。
 
 ---
-相关: [[训练架构]]、[[learner worker split]]、[[rollout worker]]、[[inference worker]]、[[stale policy problem]]、[[weight sync mechanism]]、[[PPO optimization]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、[[replay buffer]]、[[Ray基础]]
+相关: [[整体目录#19. 训练架构|训练架构]]、[[learner worker split]]、[[rollout worker]]、[[inference worker]]、[[stale policy problem]]、[[weight sync mechanism]]、[[PPO optimization]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、replay buffer、[[整体目录#28. Ray基础|Ray基础]]

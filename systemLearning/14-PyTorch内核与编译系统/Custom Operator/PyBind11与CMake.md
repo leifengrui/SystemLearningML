@@ -1,14 +1,14 @@
 # PyBind11与CMake
 
-> **所属章节**: [[Custom Operator]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#50. Custom Operator|Custom Operator]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: PyBind11 / pybind11 / CMake / C++ extension build / Ninja / ABI 兼容性 / torch.utils.cpp_extension
 > **难度**: 中（需懂 C++ + 编译链 + [[Custom C++ CUDA Operator]]）
 
 
 ## 1. 一句话定义
 
-**PyBind11 与 CMake** 是把 **C++/CUDA 扩展编译成 Python 可加载模块（`.so`/`.pyd`）** 的标准工程链——**CMake** 是跨平台 build 系统（管理依赖、生成 Makefile/Ninja）、**pybind11** 是把 C++ 类/函数**绑定到 Python**（自动生成类型转换与 refcount）的 header-only 库；PyTorch 在其上提供 `torch.utils.cpp_extension`（`CppExtension`/`CUDAExtension`/`load`），自动处理 PyTorch 头文件/库链接、**ABI 兼容**（C++ ABI 与 PyTorch 二进制对齐）、**Ninja**（增量编译，比 Makefile 快）。它是 [[Custom C++ CUDA Operator]] 的 `TORCH_LIBRARY` 扩展、独立 CUDA kernel 扩展、C++ 辅助类绑定的 build 基础设施。2026 年主线是 CMake + pybind11 + Ninja + torch.utils.cpp_extension，`setup.py` 已是遗留。
+**PyBind11 与 CMake** 是把 **C++/CUDA 扩展编译成 Python 可加载模块（`.so`/`.pyd`）** 的标准工程链——**CMake** 是跨平台 build 系统（管理依赖、生成 Makefile/Ninja）、**pybind11** 是把 C++ 类/函数**绑定到 Python**（自动生成类型转换与 refcount）的 header-only 库；PyTorch 在其上提供 `torch.utils.cpp_extension`（`CppExtension`/`CUDAExtension`/`load`），自动处理 PyTorch 头文件/库链接、**ABI 兼容**（C++ ABI 与 PyTorch 二进制对齐）、**Ninja**（增量编译，比 Makefile 快）。它是 [[Custom C++ CUDA Operator]] 的 `TORCH_LIBRARY` 扩展、独立 CUDA kernel 扩展、C++ 辅助类绑定的 build 基础设施。
 
 > [!note] 三句话定位
 > - **是什么**：CMake 编译 + pybind11 绑定 + torch.utils.cpp_extension 处理 PyTorch 依赖/ABI + Ninja 增量。
@@ -24,7 +24,7 @@
 
 ### 2.2 手拼太繁琐
 
-手动写 `g++ -shared -fPIC -I torch/include ...` 命令、手动写 CPython API binding（`PyArg_ParseTuple`/`Py_BuildValue`）繁琐易错。pybind11 用 C++ 模板自动生成 binding（`m.def("foo", &foo)`），CMake 用声明式管理依赖与编译规则，torch.utils.cpp_extension 自动注入 PyTorch 头文件/库与 ABI 标志。三者分工把"build 扩展"从手拼变成声明式。
+手动写 `g++ -shared -fPIC -I torch/include ...` 命令、手动写 CPython API binding（`PyArg_ParseTuple`/`Py_BuildValue`）繁琐易错。pybind11（模板自动生成 binding）、CMake（声明式依赖管理）、torch.utils.cpp_extension（自动注入 PyTorch 头/库与 ABI 标志）三者把"build 扩展"从手拼变成声明式（各自角色见 §3.1-3.3）。
 
 ### 2.3 ABI 兼容是硬约束
 
@@ -97,36 +97,11 @@ Ninja 的依赖图分析 O(1) 增量，大扩展首次编译几分钟、增量�
 
 ### 3.6 JIT 编译流程（load）
 
-```python
-from torch.utils.cpp_extension import load
-ext = load(name='myext', sources=['myext.cpp', 'kernel.cu'],
-           extra_cuda_cflags=['-O3'], verbose=True)
-ext.foo(x)   # 首次调用触发编译 (~分钟), 缓存到 ~/.cache/torch_extensions
-# 第二次 import 直接加载缓存 (秒级)
-```
+`load(name, sources)` 首次调用触发编译（~分钟），缓存到 `~/.cache/torch_extensions`（缓存键见 §4.3），第二次 import 直接加载缓存（秒级）。完整示例见 §5.1。
 
 ### 3.7 AOT 编译流程（setup.py + CMake）
 
-```python
-# setup.py
-from setuptools import setup
-from torch.utils.cpp_extension import CUDAExtension, BuildExtension
-setup(name='myext', ext_modules=[CUDAExtension('myext', ['myext.cpp','kernel.cu'])],
-      cmdclass={'build_ext': BuildExtension})
-# pip install .  或  python setup.py build_ext --inplace
-```
-
-或纯 CMake（不依赖 setup.py），更灵活：
-
-```cmake
-cmake_minimum_required(VERSION 3.22)
-project(myext)
-find_package(Torch REQUIRED)   # PyTorch 提供的 CMake config
-find_package(pybind11 REQUIRED)
-pybind11_add_module(myext myext.cpp kernel.cu)
-target_link_libraries(myext PRIVATE "${TORCH_LIBRARIES}")
-set_target_properties(myext PROPERTIES CXX_STANDARD 17)
-```
+用 `setup.py` + `CUDAExtension`/`BuildExtension`，或纯 CMake（`find_package(Torch)` + `pybind11_add_module`，更灵活、不依赖 setuptools），打包时编译成 wheel/`.so`，运行时直接 import。完整示例见 §5.2/§5.3。
 
 ### 3.8 TORCH_LIBRARY 与 pybind11 的分工
 
@@ -279,4 +254,4 @@ CMake build 的扩展若含 TORCH_LIBRARY 注册的 op，torch.compile 可 trace
 pybind11/CMake/torch.utils.cpp_extension 整理自 PyTorch dev docs "Custom C++ and CUDA Extensions" 与 "Extension builds"、CMake 官方 docs、pybind11 README。ABI 兼容见 PyTorch `torch/utils/cpp_extension.py` 的 `BuildExtension` 实现。
 
 ---
-相关: [[Custom Operator]] | [[Custom C++ CUDA Operator]] | [[Dispatcher]] | [[ATen与c10]] | [[torch.compile]] | [[graph break]] | [[CUDA Graph与graph capture]] | [[FlashAttention]] | [[fused kernel融合算子]] | [[CUTLASS与GEMM]] | [[Triton kernel开发]] | [[kernel launch overhead]]
+相关: [[整体目录#50. Custom Operator|Custom Operator]] | [[Custom C++ CUDA Operator]] | [[Dispatcher]] | [[ATen与c10]] | [[torch.compile]] | [[graph break]] | [[CUDA Graph与graph capture]] | [[FlashAttention]] | [[fused kernel融合算子]] | [[CUTLASS与GEMM]] | [[Triton kernel开发]] | [[kernel launch overhead]]

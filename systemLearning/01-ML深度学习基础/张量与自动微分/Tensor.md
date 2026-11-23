@@ -1,7 +1,7 @@
 # Tensor
 
-> **所属章节**: [[张量与自动微分]]
-> **所属模块**: [[01-ML深度学习基础]]
+> **所属章节**: [[整体目录#1. 张量与自动微分|张量与自动微分]]
+> **所属模块**: [[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 > **难度**: 基础
 
 ## 1. 一句话定义
@@ -52,8 +52,8 @@
 >
 > 1. **算子要派发到正确的 kernel**：同一个 `+`，CPU 张量走 CPU 加法核，`cuda:0` 张量走 GPU 加法核。框架拿到 `device` 才知道该调哪个后端的实现——这就是 **dispatcher（派发器）** 的核心依据。不记 device，连"用哪个核函数"都定不下来。
 > 2. **跨设备运算必须先搬运**：GPU 和 CPU 之间走 PCIe/NVLink，搬一次数据比算本身慢几个量级（见 [[CPU-GPU pipeline stall]]、[[memory bandwidth]]）。框架要靠 `device` 字段**提前判断**两个张量是否同处一地：不同设备直接报错 `Expected all tensors to be on the same device`，逼你显式 `.to()` 搬运，而不是偷偷触发一次昂贵的隐式拷贝导致性能黑洞。
-> 3. **多卡场景要区分是哪张卡**：`cuda:0`、`cuda:1` 是两块独立显存。分布式训练里张量分在不同 rank 的不同卡上（见 [[rank / world size]]、[[Tensor Parallel]]），`device` 字段决定了它属于哪块卡、和谁通信。记错卡号会导致跨卡拷贝或通信错乱。
-> 4. **显存预算与调度**：训练时要精确知道"哪些张量占了哪块卡的多少显存"（见 [[activation memory]]、[[optimizer state memory]]）。没有 `device` 字段，显存账根本算不清，[[ZeRO]]、[[gradient checkpointing]] 这类显存优化也无从下手。
+> 3. **多卡场景要区分是哪张卡**：`cuda:0`、`cuda:1` 是两块独立显存。分布式训练里张量分在不同 rank 的不同卡上（见 [[rank与world size|rank / world size]]、[[Tensor Parallel]]），`device` 字段决定了它属于哪块卡、和谁通信。记错卡号会导致跨卡拷贝或通信错乱。
+> 4. **显存预算与调度**：训练时要精确知道"哪些张量占了哪块卡的多少显存"（见 [[activation memory]]、[[optimizer state memory]]）。没有 `device` 字段，显存账根本算不清，[[ZeRO (DeepSpeed)|ZeRO]]、[[gradient checkpointing]] 这类显存优化也无从下手。
 >
 > 一句话：**device 不是元信息装饰，而是"数据物理位置"的硬约束**——它决定算子派发、跨设备拷贝判定、多卡归属和显存记账，是分布式/混合精度训练能正确运转的地基。
 
@@ -206,9 +206,5 @@ t_t_c = t_t.contiguous()       # 显式复制成连续
 
 `torch.tensor(...).pin_memory()` 把 CPU 张量锁页（pinned），异步拷贝到 GPU 时更快，DataLoader 默认开启 `pin_memory=True` 以加速数据加载。
 
-### 8.4 张量的"梯度槽"
-
-当 `requires_grad=True` 时，张量会分配一个 `.grad` 槽位，反向传播后梯度**累加**到这里（不是覆盖）。这就是为什么每个 step 前要 `optimizer.zero_grad()`。
-
 ---
-相关: [[张量与自动微分]]、[[计算图]]、[[autograd机制]]
+相关: [[整体目录#1. 张量与自动微分|张量与自动微分]]、[[计算图]]、[[autograd机制]]

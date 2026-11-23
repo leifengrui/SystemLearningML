@@ -1,14 +1,14 @@
 # benchmark与regression test
 
-> **所属章节**: [[测试]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#106. 测试|测试]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: perf benchmark / 性能基准 / regression test / 性能回归守护 / MFU 测试 / 吞吐测试 / 延迟测试 / flaky 治理
 > **难度**: 中（需懂 [[torch profiler]]、[[nsys (Nsight Systems)]]、GPU 时钟、benchmark 统计、CI 流程）
 
 
 ## 1. 一句话定义
 
-**benchmark 与 regression test** 是 ML 性能测试的双支柱——**benchmark（性能基准）** 测速度/吞吐/显存（如测一个 attention kernel 的 **TFLOPS**、测端到端训练的 **MFU**（Model FLOPs Utilization，模型算力利用率）、测推理 server 的 **QPS/延迟**、测通信的 **总线带宽**）；**regression test（性能回归守护）** 在代码改动后跑 benchmark 对比**历史基线**，若性能退化超阈值则报警/拦截 PR——是性能的 CI 守护，防止"功能对但慢了"的回归偷偷进主分支；与功能测试的核心区别——**功能测对错**（数值/形状）、**性能测快慢**（吞吐/延迟/显存），两者正交（功能对但慢也是 bug）；**ML 性能 benchmark 的难点**——**GPU 时钟波动**（thermal throttling、boost 频率漂移）、**batch/seq/padding 影响**（变长使结果不稳）、**需多次平均 + 预热**（warmup 稳定 cache/时钟后测，多次 run 取中位/均值+方差）；**性能基线管理**（记录历史最优，CI 跑关键 benchmark 对比，退化超 X% 报警）；**perf benchmark 框架**——[[torch profiler]]（PyTorch 算子级）、**nccl-tests**（通信带宽）、**llmperf**（LLM 推理吞吐）；**flaky 性能测试治理**——性能测试天然抖动，需多次取中位、固定环境（时钟锁、独占 GPU）、容忍阈值（退化 <5% 不报警），否则 CI 噪音淹没真信号。
+**benchmark 与 regression test** 是 ML 性能测试的双支柱——**benchmark（性能基准）** 测速度/吞吐/显存（如测一个 attention kernel 的 **TFLOPS**、测端到端训练的 **MFU**（Model FLOPs Utilization，模型算力利用率）、测推理 server 的 **QPS/延迟**、测通信的 **总线带宽**）；**regression test（性能回归守护）** 在代码改动后跑 benchmark 对比**历史基线**，若性能退化超阈值则报警/拦截 PR——是性能的 CI 守护，防止"功能对但慢了"的回归偷偷进主分支；与功能测试的核心区别——**功能测对错**（数值/形状）、**性能测快慢**（吞吐/延迟/显存），两者正交（功能对但慢也是 bug）。ML 性能 benchmark 的难点在**不可重复性**（GPU 时钟波动、变长输入、多租户干扰），需**预热 + 多次取统计量 + 基线管理 + 容差阈值**（详见 §2.2、§3.5、§3.9）。perf benchmark 框架见 §3.8（[[torch profiler]]、nccl-tests、llmperf 等）。
 
 > [!note] 三句话定位
 > - **是什么**：benchmark 测速度/吞吐/显存（TFLOPS/MFU/QPS/带宽）；regression test 跑 benchmark 对比基线，性能退化报警——性能的 CI 守护。
@@ -118,7 +118,7 @@ print(start.elapsed_time(end), "ms")  # GPU 时间 (准确, 不含 host 端 gap)
 ### 3.9 flaky 性能测试治理
 
 - **现象**：同一代码同一输入，两次 run 差 >10%，CI 时过时不过。
-- **根**：时钟波动、cache 抖动、多租户、变长。
+- **根**：§2.2 的四因素（时钟波动、cache 抖动、多租户、变长）。
 - **治**：① 多次取中位（抗离群）；② 锁时钟 + 独占 GPU；③ 放宽容差（退化 <5% 不报警）；④ 剔除离群 run（>3σ）；⑤ 标 `@pytest.mark.flaky` 重试 N 次；⑥ 持续 flaky 的从 CI 移到 nightly（不阻塞 PR）。
 
 
@@ -332,12 +332,12 @@ addopts = -ra --strict-markers
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[torch profiler]]（算子级 trace）、[[nsys (Nsight Systems)]]（系统级 trace）、CUDA event、nccl-tests、统计方法
-- **下游（应用）**: ML 框架 CI（vLLM/Megatron/Torch 的性能回归守护）、性能优化验证（优化前后对比）、[[训推系统]]的吞吐/延迟 benchmark
+- **下游（应用）**: ML 框架 CI（vLLM/Megatron/Torch 的性能回归守护）、性能优化验证（优化前后对比）、[[整体目录#六、训推系统（Training System）|训推系统]]的吞吐/延迟 benchmark
 - **对比 / 易混**:
   - **benchmark vs 功能测试**：前者测快慢（吞吐/延迟/显存），后者测对错（数值/形状）。两者正交——功能对但慢也是 bug。
   - **benchmark vs [[数值一致性测试]]**：前者测性能，后者测数值正确性。优化 kernel 后要同时跑两者（快但对不对、对但快不快都要测）。
   - **regression test（性能）vs regression test（功能）**：前者对比性能基线防退化，后者（功能回归）跑历史功能测防逻辑退化。CI 都跑。
-  - **MFU vs GPU 利用率**：MFU 是实际 FLOPs/峰值 FLOPs（算力利用率），GPU 利用率（nvidia-smi）是 SM 占用百分比。MFU 更准反映算力发挥，GPU 利用率高不代表 MFU 高（可能算子间隙被填充但实际算力低）。
+  - **MFU vs GPU 利用率**：MFU 是实际 FLOPs/峰值（真算力利用率），GPU 利用率只是 SM 占用百分比，两者常背离——详见 §8.1。
 
 
 ## 7. 常见误区与易错点
@@ -367,7 +367,7 @@ addopts = -ra --strict-markers
 > ① PR 关键 benchmark（快速，单卡，防大退化）；② nightly 全 benchmark（多卡/多场景，建基线）；③ 性能优化 PR 跑全对比（前后 MFU/延迟）。三层覆盖。
 
 > [!tip] 实践：锁时钟 + 独占
-> CI 跑前 `nvidia-smi -lgc` 锁 graphics clock、`nvidia-smi -pm 1` persistence、独占 GPU（无多租户）。减时钟波动，复现性好。
+> CI 跑前锁时钟 + persistence mode（命令见 §3.7）+ 独占 GPU（无多租户），复现性好。
 
 > [!tip] 实践：基线版本化
 > 性能基线存 git（或 CI artifact），每 benchmark 记 median+std+环境（GPU 型号/CUDA 版本/cuDNN）。换硬件/驱动时基线重置。退化对比同环境基线。
@@ -391,7 +391,7 @@ LLM 推理的 batch/seq 变长（continuous batching、chunked prefill），每 
 
 ### 8.4 训推系统的端到端 benchmark
 
-[[训推系统]] 的端到端：训练测 tokens/s + MFU + 显存 + step time；推理测 QPS + TTFT + TPOT + 显存（KV cache）。两者指标不同，benchmark 框架各异（Megatron 训练 benchmark、vLLM 推理 benchmark、llmperf 通用）。
+[[整体目录#六、训推系统（Training System）|训推系统]] 的端到端：训练测 tokens/s + MFU + 显存 + step time；推理测 QPS + TTFT + TPOT + 显存（KV cache）。两者指标不同，benchmark 框架各异（Megatron 训练 benchmark、vLLM 推理 benchmark、llmperf 通用）。
 
 ### 8.5 显存 benchmark
 
@@ -410,4 +410,4 @@ LLM 推理的 batch/seq 变长（continuous batching、chunked prefill），每 
 
 
 ---
-相关: [[测试]] | [[单元测试与分布式测试]] | [[数值一致性测试]] | [[torch profiler]] | [[nsys (Nsight Systems)]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[数值类型与精度]] | [[mixed precision training]] | [[20-可靠性与开源工程]] | [[训推系统]]
+相关: [[整体目录#106. 测试|测试]] | [[单元测试与分布式测试]] | [[数值一致性测试]] | [[torch profiler]] | [[nsys (Nsight Systems)]] | [[torch.distributed]] | [[Distributed Data Parallel]] | [[数值类型与精度]] | [[mixed precision training]] | [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]] | [[整体目录#六、训推系统（Training System）|训推系统]]

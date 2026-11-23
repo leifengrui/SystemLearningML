@@ -1,7 +1,7 @@
 # synchronous与asynchronous rollout
 
-> **所属章节**: [[同步异步采样]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#84. 同步/异步采样|同步异步采样]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: 同步 / 异步 rollout / partial rollout / off-policy rollout / RL 采样调度模式 / rollout-trainer 时序协同 / staleness-aware sampling / decoupled generation and training / RL pipeline overlap
 > **难度**: 高（需懂 [[asynchronous training]]、[[RL权重同步]]、[[importance sampling与off-policy correction]]、[[stale policy problem]]、[[colocated与disaggregated部署]]、[[trainer与rollout引擎组合]]、[[trajectory generation]]、[[rollout worker]]、[[sampling throughput]]）
 
@@ -12,12 +12,10 @@
 
 ## 1. 一句话定义
 
-**synchronous 与 asynchronous rollout（同步 / 异步采样）** 是 [[17-RL训推一体框架]] 中 **rollout（采样）端与 trainer（训练）端在时间轴上的四种协同模式**——① **synchronous（同步）**：rollout 采完**一整组**样本后设置 barrier，trainer 才更新一步，更新完再 sync 权重、采下一组；两端**串行不 overlap**，importance sampling ratio $\rho\approx1$（staleness $k\approx1$）最稳，但**两端 GPU 互相闲置**（rollout 采时 trainer 空转、trainer 训时 rollout 空转，aggregate 利用率常只有 ~50%）。② **asynchronous（异步）**：rollout 与 trainer **解耦并行**——trainer 训第 $N$ batch 时 rollout 池同时采第 $N+1$ batch（[[colocated与disaggregated部署]] disaggregate + [[RL权重同步]] overlap），吞吐高（理想可达 2×、AReaL 实测 2.77×、AsyncFlow 1.59×），但 trainer 用的是**异步到达的旧 trajectory**（staleness $k>1$ 步，rollout 用 $\theta_{old-k}$ 采），ratio $\rho$ 指数偏离 1、需 [[importance sampling与off-policy correction]] 修正 + clip/V-trace 兜底。③ **partial rollout（部分采样）**：不要求一整组 rollout **全部完成**才训练，**凑够有效样本就训**，长短样本混 batch 做负载均衡，batch 内可能**跨多个 $\theta$ 版本**（混合 staleness，需每条记版本号独立算 ratio）。④ **off-policy（离策略采样）**：rollout **显式用旧 $\theta$ 采**、trainer **用 ratio $\rho=\pi_\theta/\pi_{old}$ 修正**，本质就是 importance sampling——这是让"旧数据训新策略"数学合法的根，**不是与前三者并列的第四种调度模式，而是异步（乃至多 epoch 复用）赖以成立的数据语义**。本条是 **rollout-trainer 时序协同的专章**，与 [[asynchronous training]] 分工——后者讲**训练侧异步**（trainer/optimizer/NCCL 等训练组件的非阻塞），本条讲 **rollout 与 trainer 两个角色之间的协同时序**（采与训怎么排队、谁等谁）。staleness 的数学根（ratio 随 $k$ 指数爆）详见 [[importance sampling与off-policy correction]] §4.4、[[RL权重同步]] §4.2，本条侧重**工程时序与吞吐**。
+**synchronous 与 asynchronous rollout（同步 / 异步采样）** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 中 **rollout（采样）端与 trainer（训练）端在时间轴上的四种协同模式**——① **synchronous（同步）**：rollout 采完**一整组**样本后设置 barrier，trainer 才更新一步，更新完再 sync 权重、采下一组；两端**串行不 overlap**，importance sampling ratio $\rho\approx1$（staleness $k\approx1$）最稳，但**两端 GPU 互相闲置**（rollout 采时 trainer 空转、trainer 训时 rollout 空转，aggregate 利用率常只有 ~50%）。② **asynchronous（异步）**：rollout 与 trainer **解耦并行**——trainer 训第 $N$ batch 时 rollout 池同时采第 $N+1$ batch（[[colocated与disaggregated部署]] disaggregate + [[RL权重同步]] overlap），吞吐高（理想可达 2×、AReaL 实测 2.77×、AsyncFlow 1.59×），但 trainer 用的是**异步到达的旧 trajectory**（staleness $k>1$ 步，rollout 用 $\theta_{old-k}$ 采），ratio $\rho$ 指数偏离 1、需 [[importance sampling与off-policy correction]] 修正 + clip/V-trace 兜底。③ **partial rollout（部分采样）**：不要求一整组 rollout **全部完成**才训练，**凑够有效样本就训**，长短样本混 batch 做负载均衡，batch 内可能**跨多个 $\theta$ 版本**（混合 staleness，需每条记版本号独立算 ratio）。④ **off-policy（离策略采样）**：rollout **显式用旧 $\theta$ 采**、trainer **用 ratio $\rho=\pi_\theta/\pi_{old}$ 修正**，本质就是 importance sampling——这是让"旧数据训新策略"数学合法的根，**不是与前三者并列的第四种调度模式，而是异步（乃至多 epoch 复用）赖以成立的数据语义**。本条是 **rollout-trainer 时序协同的专章**，与 [[asynchronous training]] 分工——后者讲**训练侧异步**（trainer/optimizer/NCCL 等训练组件的非阻塞），本条讲 **rollout 与 trainer 两个角色之间的协同时序**（采与训怎么排队、谁等谁）。staleness 的数学根（ratio 随 $k$ 指数爆）详见 [[importance sampling与off-policy correction]] §4.4、[[RL权重同步]] §4.2，本条侧重**工程时序与吞吐**。
 
 > [!note] 三句话定位
-> - **是什么**：四种 rollout-trainer 时序——同步（串行 barrier，稳但 idle ~50%）、异步（并行 overlap，快但 stale $k>1$ 需 IS）、partial（凑够就训、跨版本混 batch）、off-policy（旧 θ 采 + ratio 修正，是前三者复用数据的数学根）。
 > - **为什么**：LLM rollout 占墙钟 50~80%，同步让两池 GPU 互相闲置、吞吐浪费；异步 overlap 提吞吐但 staleness 让 ratio 爆，靠 PPO clip + 频繁 sync 兜底。是 throughput↔staleness 的核心 trade-off。
-> - **与 [[asynchronous training]] 关系**：后者讲**训练侧**异步（trainer 内部组件非阻塞），本条讲 **rollout↔trainer 之间**的协同时序。staleness→ratio 爆的数学详见 [[importance sampling与off-policy correction]]、[[stale policy problem]]。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -307,7 +305,7 @@ def partial_batch_ratio(batch, theta_new_logp_fn):
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[trajectory generation]]（rollout 采的就是 trajectory）、[[rollout worker]]（采样执行体）、[[sampling throughput]]（rollout 算力特征决定 $T_r$）、[[colocated与disaggregated部署]]（部署模式决定能否 overlap）、[[RL角色拓扑]]（rollout 与 trainer 两角色）。
-- **下游（应用）**: [[17-RL训推一体框架]] 全章（采训协同是骨架）、[[RL权重同步]]（sync 频率 $S$=staleness 上界 $k_{\max}$）、[[importance sampling与off-policy correction]]（异步靠 IS 修正旧数据）、[[stale policy problem]]（staleness 是 ratio 爆的根）、[[sequence packing与动态采样]]（partial + 动态采样联合优化）、[[continuous batching的调度实现]]（rollout 端的采样吞吐引擎）。
+- **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 全章（采训协同是骨架）、[[RL权重同步]]（sync 频率 $S$=staleness 上界 $k_{\max}$）、[[importance sampling与off-policy correction]]（异步靠 IS 修正旧数据）、[[stale policy problem]]（staleness 是 ratio 爆的根）、[[sequence packing与动态采样]]（partial + 动态采样联合优化）、[[continuous batching的调度实现]]（rollout 端的采样吞吐引擎）。
 - **对比 / 易混**:
   - **本条 vs [[asynchronous training]]**：本条讲 **rollout↔trainer 之间**的协同时序（采与训怎么排队）；[[asynchronous training]] 讲**训练侧**异步（trainer/optimizer/NCCL/all-reduce 等训练组件的非阻塞、用 future/async API 让 backward 与 next forward overlap）。两者正交——训练侧异步是 trainer 内部优化，rollout 异步是采训两角色间的调度。
   - **异步 vs [[colocated与disaggregated部署]] disaggregate**：disaggregate 是"角色放哪"（部署轴），异步是"采训怎么排队"（调度轴）。disaggregate 是异步的前提（两池独立才能 overlap），但 disaggregate 也可跑同步（两池串行）。详见 §3.6。
@@ -320,25 +318,18 @@ def partial_batch_ratio(batch, theta_new_logp_fn):
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区 1：同步就是 on-policy、异步才是 off-policy
-> 不准确。同步也是轻度 off-policy——rollout 采那一刻是 $\theta_{old}$，trainer 训完变 $\theta_{new}$，差一步，$\rho\ne1$。同步只是把 staleness $k$ 压到 1，不是消除 off-policy。真正 on-policy（每采一条立刻训）在 LLM-RL 不可行（rollout 太贵）。PPO/GRPO 全是轻度 off-policy + clip。详见 [[RL权重同步]] §2.1。
+> [!warning] 误区 1：异步一定比同步快 2×
+> 仅当两段平衡时理想 2×；rollout-bound 时异步帮助小、该扩 rollout 池（推导见 §4.2）。且异步的 staleness 代价（clip 失真、sync 开销、可能需更多 step 收敛）会侵蚀加速；AReaL 2.77× 是叠加系统优化的结果（§4.2 tip），非裸 overlap。
 
-> [!warning] 误区 2：异步一定比同步快 2×
-> 仅当 rollout 与 train **时间平衡**时理想 2×。若 rollout-bound（$T_r\gg T_t$），异步 help 小（受 rollout 拖），该扩 rollout 池而非异步。且异步的 staleness 代价（clip 失真、sync 开销、可能需更多 step 收敛）会侵蚀加速。AReaL 2.77× 是叠加系统优化的结果，非裸 overlap。详见 §4.2。
+（"同步就是 on-policy、异步才 off-policy""colocate 同步利用率 100% 就最快""off-policy 是第四种独立调度模式"三个误区已分别在 §3.5 末条、§3.2 callout、§3.1 补充与 §2.5 展开，此处不重复。）
 
-> [!warning] 误区 3：异步的 staleness 靠 clip 就能兜底
-> clip 是事后截断，staleness 大时大量 token 超 clip 被截断，**有效梯度信号失真**（clip frequency 飙），policy 朝错误方向漂移 → KL 爆/policy collapse。治本要**频繁 sync 降 $k$**（从源头控 off-policy），clip 只是兜底。两者配合。详见 [[stale policy problem]]、[[RL权重同步]] §2.2。
+> [!warning] 误区 2：异步的 staleness 靠 clip 就能兜底
+> clip 是事后截断，staleness 大时 clip frequency 飙、有效梯度信号失真，policy 朝错误方向漂移 → KL 爆 / policy collapse。治本要频繁 sync 降 $k$（从源头控），clip 只兜底，两者配合（见 §4.3）。详见 [[stale policy problem]]、[[RL权重同步]] §2.2。
 
-> [!warning] 误区 4：partial rollout 不需要版本号
-> 错。partial 凑够就训，batch 内样本可能跨 $\theta$ 版本（前半采时 $\theta_{old-k}$、sync 后后半采时 $\theta_{old}$）。若不记版本号、用统一 $\pi_\theta/\pi_{old}$ 算 ratio，会**算错 IS 修正**（把落后 $k$ 步的样本当成落后 0 步），梯度有偏。必须每条记版本号独立算 ratio。详见 §4.4、[[importance sampling与off-policy correction]] §8。
+> [!warning] 误区 3：partial rollout 不需要版本号
+> 若不记版本号、用统一 $\pi_\theta/\pi_{old}$ 算 ratio，会把落后 $k$ 步的样本当成落后 0 步，IS 修正算错、梯度有偏。必须每条记版本号独立算 ratio（机制见 §2.4、§3.4，数学见 §4.4）。
 
-> [!warning] 误区 5：colocate 同步利用率 100% 所以最快
-> colocate 同一组 GPU 分时跑，物理利用率高，但**无法 overlap**（两阶段串行），墙钟 $T_r+T_t$。disaggregate 异步虽两池独立卡多，但 overlap 后墙钟 $\max(T_r,T_t)$，大模型下常更快。选型看规模/瓶颈，非"利用率高即快"。详见 [[colocated与disaggregated部署]] §7。
-
-> [!warning] 误区 6：off-policy 是第四种独立调度模式
-> 不是。off-policy 是**数据语义**（样本来自旧 θ 需 IS 修正），同步/异步/partial 是**调度时序**。异步、partial、多 epoch 复用都是 off-policy（程度不同），靠 IS + clip 成立。把 off-policy 当并列调度模式会混淆"采训怎么排队"与"数据要不要修正"两个正交轴。详见 §3.1 补充。
-
-> [!warning] 误区 7：异步对所有任务都好
+> [!warning] 误区 4：异步对所有任务都好
 > 异步的收益依赖 rollout/train 平衡 + 容忍 staleness。对**收敛敏感、ratio 易爆**的任务（如小 $\varepsilon$ 严格约束、reward 稀疏方差大），异步 staleness 可能 destabilize 训练，同步更稳。社区趋势：中小模型 colocate 同步；70B+/R1 范式 disaggregate 异步容忍 stale。详见 [[colocated与disaggregated部署]] §8.3。
 
 
@@ -355,13 +346,7 @@ def partial_batch_ratio(batch, theta_new_logp_fn):
 
 ### 8.2 staleness-aware 调度
 
-工程上不止"事后 clip 兜底"，还在**调度层源头控 staleness**：
-
-- **staleness 上界 $k_{\max}$**：超过阈值的旧样本丢弃或降权（AReaL/AsyncFlow 的 staleness control）。
-- **速率匹配**：配比 rollout/train worker 数量让两端速率匹配（AReaL workload balancing），减少一端等另一端的空闲。
-- **延迟更新**：AsyncFlow 在 staleness 阈值内策略性延迟 trainer 更新（等 rollout 凑够更多有效样本），用可控 staleness 换更优 batch 质量。
-
-这些把"事后兜底"前移到"源头预防"，比纯 clip 更稳。
+不止事后 clip 兜底，还在**调度层源头控 staleness**——把"事后兜底"前移到"源头预防"，比纯 clip 更稳。三个手段：staleness 上界 $k_{\max}$（超阈值的旧样本丢弃或降权，见 §3.3 tip）；**速率匹配**（配比 rollout/train worker 数量让两端速率匹配、减少一端等另一端的空闲，AReaL workload balancing）；**延迟更新**（AsyncFlow 在 staleness 阈值内策略性延迟 trainer 更新，用可控 staleness 换更优 batch 质量，见 §8.1）。
 
 ### 8.3 与连续批处理 / 采样吞吐的关系
 
@@ -372,4 +357,4 @@ rollout 端的采样吞吐受 [[continuous batching的调度实现]] 影响（co
 四种采样模式综合自 AReaL（arXiv:2505.24298，fully async + staleness-enhanced PPO + 2.77×）、AsyncFlow（arXiv:2507.01663，streaming + producer-consumer + staleness 阈值延迟更新 + 1.59×）、DAPO（arXiv:2503.14476，built on verl，Dynamic Sampling 的过滤动机）、verl/OpenRLHF 的 colocate/hybrid/async 模式（[[colocated与disaggregated部署]] §3.5、[[Ray与分布式调度]] §3.5 已核实）。staleness→ratio 指数爆推导与 [[importance sampling与off-policy correction]] §4.4、[[RL权重同步]] §4.2 一致（一阶 Taylor 展开）。GPU 闲置率与 overlap 加速推导基于标准 pipeline overlap 算术。verl fully_async / OpenRLHF async rollout 的具体配置名待以最新文档为准。截至 2026-07。
 
 ---
-相关: [[同步异步采样]] | [[asynchronous training]] | [[RL权重同步]] | [[importance sampling与off-policy correction]] | [[stale policy problem]] | [[colocated与disaggregated部署]] | [[trainer与rollout引擎组合]] | [[trajectory generation]] | [[rollout worker]] | [[sampling throughput]] | [[sequence packing与动态采样]] | [[continuous batching的调度实现]] | [[verifier与function reward]]
+相关: [[整体目录#84. 同步/异步采样|同步异步采样]] | [[asynchronous training]] | [[RL权重同步]] | [[importance sampling与off-policy correction]] | [[stale policy problem]] | [[colocated与disaggregated部署]] | [[trainer与rollout引擎组合]] | [[trajectory generation]] | [[rollout worker]] | [[sampling throughput]] | [[sequence packing与动态采样]] | [[continuous batching的调度实现]] | [[verifier与function reward]]

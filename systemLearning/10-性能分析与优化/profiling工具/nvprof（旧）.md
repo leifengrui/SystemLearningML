@@ -1,14 +1,14 @@
 # nvprof（旧）
 
-> **所属章节**: [[profiling工具]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#32. profiling工具|profiling工具]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: nvprof / NVIDIA Visual Profiler / nvvp
-> **难度**: 低（了解即可，已被 [[nsys]]/ncu 取代）
+> **难度**: 低（了解即可，已被 [[nsys (Nsight Systems)|nsys]]/ncu 取代）
 
 
 ## 1. 一句话定义
 
-**nvprof** 是 NVIDIA 的**旧版命令行 CUDA profiler**（2012-2020 主力），采集 CUDA kernel 时间、API 调用、部分指标，输出文本表格或 nvvp（GUI）可视化。它是 [[nsys]]（Nsight Systems）和 ncu（Nsight Compute）的**前身**——nsys 取代其系统级 trace 功能、ncu 取代其 kernel 指标功能。自 CUDA 11 起 nvprof **deprecated**（废弃），CUDA 12+ 不再支持新 GPU（如 H100）。新项目**不应使用 nvprof**，应迁移到 nsys/ncu。但旧代码、老 GPU（V100 及以前）、旧文档仍可能提到，需了解其历史地位与迁移路径。
+**nvprof** 是 NVIDIA 的**旧版命令行 CUDA profiler**（2012-2020 主力），采集 CUDA kernel 时间、API 调用、部分指标，输出文本表格或 nvvp（GUI）可视化。它是 [[nsys (Nsight Systems)|nsys]]（Nsight Systems）和 ncu（Nsight Compute）的**前身**——nsys 取代其系统级 trace 功能、ncu 取代其 kernel 指标功能。自 CUDA 11 起 nvprof **deprecated**（废弃），CUDA 12+ 不再支持新 GPU（如 H100）。新项目**不应使用 nvprof**，应迁移到 nsys/ncu。但旧代码、老 GPU（V100 及以前）、旧文档仍可能提到，需了解其历史地位与迁移路径。
 
 > [!note] 三句话定位
 > - **是什么**：NVIDIA 旧版 CUDA profiler，nsys/ncu 的前身，已 deprecated。
@@ -145,9 +145,9 @@ nvprof_gpu_trace([
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: CUDA runtime（旧版）、NVIDIA driver。
-- **下游（应用）**: [[nsys]]（继任者，系统级）、ncu（继任者，kernel 级）、[[SM utilization]]/[[memory bandwidth]]（指标解释）。
+- **下游（应用）**: [[nsys (Nsight Systems)|nsys]]（继任者，系统级）、ncu（继任者，kernel 级）、[[SM utilization]]/[[memory bandwidth]]（指标解释）。
 - **对比 / 易混**:
-  - **nvprof vs [[nsys]]**：nvprof 旧、混合层次、不支持新 GPU；nsys 新、系统级、主力。迁移：nvprof 的 trace 功能 → nsys。
+  - **nvprof vs [[nsys (Nsight Systems)|nsys]]**：nvprof 旧、混合层次、不支持新 GPU；nsys 新、系统级、主力。迁移：nvprof 的 trace 功能 → nsys。
   - **nvprof vs ncu**：nvprof 的 kernel 指标 → ncu（更细更多）。
   - **nvprof vs [[torch profiler]]**：nvprof 是 CUDA 层（独立于 PyTorch），torch profiler 是 PyTorch 应用层。
 
@@ -157,7 +157,7 @@ nvprof_gpu_trace([
 > [!warning] 误区 1：新项目还用 nvprof
 > nvprof 自 CUDA 11 deprecated，CUDA 12+ 不支持 H100 等新 GPU。新项目必用 nsys/ncu。用 nvprof 会在新 GPU 报错或无数据。
 
-> [!warning] 误区 2：混淆 nvprof 与 [[nsys]]/ncu
+> [!warning] 误区 2：混淆 nvprof 与 [[nsys (Nsight Systems)|nsys]]/ncu
 > nvprof 是旧统一工具；nsys（系统级）和 ncu（kernel 级）是新分立工具。nvprof 的功能被两者瓜分。读旧资料时把 nvprof 的用法映射到 nsys（trace）或 ncu（指标）。
 
 > [!warning] 误区 3：以为 nvprof 能用 H100
@@ -204,4 +204,4 @@ V100（Volta）、T4、P100 等老 GPU 上 nvprof 仍可运行（CUDA 11 depreca
 nvvp（NVIDIA Visual Profiler）是 nvprof 的 GUI，Java 写，显示 timeline + 指标。Nsight Systems UI 是其继任，功能更强（大 trace 不卡、Perfetto 兼容）。旧 .nvprof 文件只能用 nvvp 打开，新工具不兼容。
 
 ---
-相关: [[profiling工具]] | [[nsys (Nsight Systems)]] | [[torch profiler]] | [[SM utilization]] | [[memory bandwidth]]
+相关: [[整体目录#32. profiling工具|profiling工具]] | [[nsys (Nsight Systems)]] | [[torch profiler]] | [[SM utilization]] | [[memory bandwidth]]

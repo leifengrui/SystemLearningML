@@ -1,14 +1,14 @@
 # ITL
 
-> **所属章节**: [[推理性能指标]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#78. 推理性能指标|推理性能指标]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: ITL / inter-token latency / token 间延迟 / 逐 token 间隔 / inter-token delay / token-to-token latency
 > **难度**: 中（需懂 [[TTFT与TPOT]]、[[continuous batching的调度实现]]、[[chunked prefill]]、[[KV block manager]]、[[vLLM scheduler]]）
 
 
 ## 1. 一句话定义
 
-**ITL（Inter-Token Latency，token 间延迟）** = decode 阶段**相邻两个输出 token 之间的时间间隔**（第 $i$ 个 token 与第 $i+1$ 个 token 到达时间之差），是比 [[TPOT]] 更细粒度的指标——TPOT 是所有 decode token 间隔的**平均值**，而 ITL 看**逐次间隔本身**，专门暴露**抖动与长尾尖峰**（某次 decode 突然变慢）。在流式输出场景，ITL 尖峰就是用户看到的"字蹦着蹦着突然卡一下"，即使平均 TPOT 达标，单次 ITL 尖峰也会破坏体验，因此 SLO 常用 **P99 ITL** 而非平均 ITL/TPOT。ITL 尖峰主要来自调度层扰动——[[continuous batching的调度实现]] 的 batch 突变、[[chunked prefill]] 混入 prefill chunk 拖慢某次 decode、[[KV block manager]] 的 preempt 重算、KV swap 换出换入、RL 场景的 weight sync——这些都是"平均没事、偶发尖峰"的来源，必须用 ITL（而非 TPOT 均值）才能捕捉。
+**ITL（Inter-Token Latency，token 间延迟）** = decode 阶段**相邻两个输出 token 之间的时间间隔**（第 $i$ 个 token 与第 $i+1$ 个 token 到达时间之差），是比 [[TTFT与TPOT|TPOT]] 更细粒度的指标——TPOT 是所有 decode token 间隔的**平均值**，而 ITL 看**逐次间隔本身**，专门暴露**抖动与长尾尖峰**（某次 decode 突然变慢）。在流式输出场景，ITL 尖峰就是用户看到的"字蹦着蹦着突然卡一下"，即使平均 TPOT 达标，单次 ITL 尖峰也会破坏体验，因此 SLO 常用 **P99 ITL** 而非平均 ITL/TPOT。ITL 尖峰主要来自调度层扰动（batch 突变、[[chunked prefill]] 混入、preempt 重算、KV swap、RL weight sync，见 3.2），必须用 ITL（而非 TPOT 均值）才能捕捉。
 
 > [!note] 三句话定位
 > - **是什么**：decode 阶段相邻两 token 的间隔（逐次，非平均）。暴露抖动与尖峰。
@@ -20,7 +20,7 @@
 
 ### 2.1 TPOT 均值平均掉了尖峰
 
-[[TPOT与TPOT]] 中 TPOT = decode token 间隔的**平均**：
+[[TTFT与TPOT|TPOT与TPOT]] 中 TPOT = decode token 间隔的**平均**：
 
 $$\text{TPOT} = \frac{1}{n-1}\sum_{i=1}^{n-1}(T_{i+1} - T_i)$$
 
@@ -39,15 +39,7 @@ decode token 间隔 (ITL_i):
 
 ### 2.3 调度层扰动让 decode 偶发变慢
 
-decode 每步本应稳定（同 batch、同 KV 长度），但推理引擎调度层会引入扰动：
-
-- [[continuous batching的调度实现]] 动态进出请求→batch size 突变→该次 iteration KV 读量突变→ITL 突变。
-- [[chunked prefill]] 把 prefill chunk 与 decode 混→含 prefill chunk 的 iteration 慢（算 chunk 多 token）→那次 decode 的 ITL 尖峰。
-- [[KV block manager]] 的 preempt（KV 不够驱逐重算）→重算期间 decode 停→ITL 巨尖峰。
-- KV swap（swap offload 到 CPU）→换出换入慢→ITL 尖峰。
-- RL 场景 weight sync（policy 更新后同步权重）→同步期间 decode 停→ITL 尖峰。
-
-这些扰动是"偶发"的——大多数 iteration 正常、个别尖峰。TPOT 均值看不出，ITL 逐次看才暴露。所以需要 ITL。
+decode 每步本应稳定（同 batch、同 KV 长度），但推理引擎调度层会引入扰动：[[continuous batching的调度实现]] 的 batch 突变、[[chunked prefill]] 混入 prefill chunk、[[KV block manager]] 的 preempt 重算、KV swap、RL 场景 weight sync（逐一展开见 3.2–3.6）。这些扰动是"偶发"的——大多数 iteration 正常、个别尖峰，TPOT 均值看不出，ITL 逐次看才暴露。
 
 
 ## 3. 核心概念详解
@@ -112,7 +104,7 @@ preempt 重算 ITL: 200ms ~ 数秒 (整个 prefill 重算)
 
 ### 3.6 weight sync——RL 场景特有
 
-RLHF/GRPO 训练中，policy 模型更新后需把新权重同步到推理引擎（rollout worker）。同步期间 decode 停（或慢）→那次 ITL 尖峰。是 [[RL训推一体框架]] 的典型 ITL 来源。
+RLHF/GRPO 训练中，policy 模型更新后需把新权重同步到推理引擎（rollout worker）。同步期间 decode 停（或慢）→那次 ITL 尖峰。是 [[整体目录#十七、RL 训推一体框架|RL训推一体框架]] 的典型 ITL 来源。
 
 ### 3.7 ITL 与 TPOT 对比表
 
@@ -259,7 +251,7 @@ print(classify_spikes([x/1e3 for x in spike_pattern]))
 - **上游（依赖）**: [[TTFT与TPOT]]（TPOT 是 ITL 的平均，ITL 是 TPOT 的逐次展开）、[[continuous batching的调度实现]]（batch 突变→ITL 尖峰）、[[chunked prefill]]（混 prefill chunk→周期性 ITL 尖峰）、[[KV block manager]]（preempt→巨 ITL 尖峰）、[[vLLM scheduler]]（调度扰动是 ITL 尖峰主源）。
 - **下游（应用）**: [[P99延迟]]（P99 ITL 是 ITL 的尾延迟统计，是流式 SLO 核心）、[[goodput]]（ITL P99 超阈值算 violation，扣 goodput）、流式服务 SLO、推理引擎调优（定位调度扰动）。
 - **对比 / 易混**:
-  - **ITL vs [[TPOT与TPOT|TPOT]]**：见 3.7 对比表。ITL 逐次看抖动，TPOT 平均看均值。
+  - **ITL vs [[TTFT与TPOT|TPOT]]**：见 3.7 对比表。ITL 逐次看抖动，TPOT 平均看均值。
   - **ITL vs [[P99延迟]]**：ITL 是原始逐次序列，P99 ITL 是其 99 分位。P99 是 ITL 的统计量。
   - **ITL 尖峰 vs [[TTFT与TPOT|TTFT]]**：TTFT 是首 token 延迟（一次性，prefill），ITL 尖峰是 decode 中偶发卡顿（多次，调度扰动）。不同阶段不同源。
 
@@ -279,7 +271,7 @@ print(classify_spikes([x/1e3 for x in spike_pattern]))
 > ITL 是 decode 阶段**相邻输出 token**间隔。首 token（T1）之前是 TTFT（prefill），不算 ITL。ITL 从 T2-T1 开始。
 
 > [!tip] 实践：监控 ITL 直方图
-> 生产环境监控 ITL 分布直方图，不只看均值。周期性尖峰→查 chunked prefill；偶发巨尖峰→查 preempt/swap；规律性→查 weight sync。直方图能定位来源。
+> 生产环境监控 ITL 分布直方图，不只看均值。按尖峰形态定位来源的方法见 3.8。
 
 > [!note] 补充：P99 ITL vs P99 TPOT
 > "P99 TPOT" 说法不严谨——TPOT 本身是均值（单值），无分位。正确是 **P99 ITL**（对逐次间隔取 99 分位）。文档混用时要辨。
@@ -304,4 +296,4 @@ print(classify_spikes([x/1e3 for x in spike_pattern]))
 整理自 vLLM/SGLang serving metrics（`vllm.engine.metrics` 有 ITL 直方图）、TGI observability 文档、LLM serving SLO 讨论（SARATHI-serve、DistServe 论文关注 ITL 抖动）。TPOT/ITL 区分见 [[TTFT与TPOT]]。preempt 见 [[KV block manager]]。P99 见 [[P99延迟]]。
 
 ---
-相关: [[推理性能指标]] | [[TTFT与TPOT]] | [[P99延迟]] | [[goodput]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[KV block manager]] | [[cache eviction与swap offload]] | [[vLLM scheduler]] | [[PD分离]] | [[autoregressive decoding]]
+相关: [[整体目录#78. 推理性能指标|推理性能指标]] | [[TTFT与TPOT]] | [[P99延迟]] | [[goodput]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[KV block manager]] | [[cache eviction与swap offload]] | [[vLLM scheduler]] | [[PD分离]] | [[autoregressive decoding]]

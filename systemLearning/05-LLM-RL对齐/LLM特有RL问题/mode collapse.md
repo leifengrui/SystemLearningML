@@ -1,7 +1,7 @@
 # mode collapse
 
-> **所属章节**: [[LLM特有RL问题]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 易（现象直观，防法是采样/RM 设计工程）
 
 ## 1. 一句话定义
@@ -62,8 +62,8 @@ policy collapse(策略熵降) → mode collapse(输出单一)
 
 | 防法 | 机制 |
 |---|---|
-| **temperature 升温** | $T>1$ 软化分布，增随机性（[[temperature]] 待展开） |
-| **nucleus sampling (top-p)** | 从累积概率 $p$ 的核内采样，截断长尾但保多样（[[nucleus sampling]] 待展开） |
+| **temperature 升温** | $T>1$ 软化分布，增随机性（[[采样策略\|temperature]] 待展开） |
+| **nucleus sampling (top-p)** | 从累积概率 $p$ 的核内采样，截断长尾但保多样（[[采样策略\|nucleus sampling]] 待展开） |
 | **top-k sampling** | 从 top-k token 采样，类似 |
 | **diversity-promoting beam** | beam search 加多样性惩罚（如 diverse beam search） |
 | **repetition penalty** | 惩罚已出现 token，防重复 |
@@ -218,4 +218,4 @@ mode collapse 是"对齐税（alignment tax）"的一种：对齐（RLHF）牺�
 4. 降 → mode collapse，需调训练（entropy/reward 分散）或推理（升温/nucleus）。
 
 ---
-相关: [[LLM特有RL问题]]、[[policy collapse]]、[[RLHF (PPO)]]、[[Reward Model]]、[[entropy bonus]]、[[KL penalty与KL control]]、[[exposure bias]]、[[reward hacking]]、[[temperature]]、[[nucleus sampling]]
+相关: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]、[[policy collapse]]、[[RLHF (PPO)]]、[[Reward Model]]、[[entropy bonus]]、[[KL penalty与KL control]]、[[exposure bias]]、[[reward hacking]]、[[采样策略|temperature]]、[[采样策略|nucleus sampling]]

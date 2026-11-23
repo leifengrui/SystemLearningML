@@ -1,7 +1,7 @@
 # 3D parallelism
 
-> **所属章节**: [[并行范式]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 高（需懂 DP/TP/PP 三者 + 通信层次 + 拓扑）
 
 ## 1. 一句话定义
@@ -25,8 +25,6 @@
 4. **三维互补**：TP 切层内（节点内）、PP 切层间（跨节点）、DP 切数据（跨节点），覆盖所有显存维度 + 提吞吐；
 5. **互联匹配**：不同通信层次匹配不同并行维，避免慢互联拖累；
 6. **ZeRO 加成**：3D 切权重/激活/梯度，ZeRO 进一步切优化器状态，训万亿参数。
-
-3D parallelism 是大模型训练的"终极"并行架构，Megatron-LM/DeepSpeed 工业标准。
 
 ## 3. 核心概念详解
 
@@ -55,13 +53,7 @@ rank 组织为 3D 网格 $(D, T, P)$：
 
 ### 3.3 通信层次与互联映射
 
-| 维度 | 通信 | 频率 | 互联 |
-|---|---|---|---|
-| **TP** | AllReduce 激活（前向+反向，每层） | 频繁 | 节点内 NVLink（~300GB/s） |
-| **PP** | 点对点 send/recv（stage 间） | 稀疏 | 节点间 IB（~100GB/s） |
-| **DP** | AllReduce 梯度（反向后） | 中（每步） | 节点间 IB |
-
-映射原则：**TP 节点内**（需最快互联，因每层通信）、**PP/DP 跨节点**（通信稀疏/中频，容忍 IB）。这使 3D 充分利用集群拓扑。
+各维通信类型、频率与互联要求的完整对比见下方解答的量化表。映射原则：**TP 节点内**（需最快互联，因每层通信）、**PP/DP 跨节点**（通信稀疏/中频，容忍 IB）。这使 3D 充分利用集群拓扑。
 
 > [!note] 解答：为什么 TP 每层都要通信，而且必须用最快的 NVLink？
 >
@@ -140,7 +132,7 @@ ZeRO（[[Fully Sharded Data Parallel]]）在 DP 维进一步切优化器状态/�
 > - DeepSpeed 库里那个 → 叫 `DeepSpeed-ZeRO-3`，不叫 FSDP。
 >
 > ### 与本节（3D + ZeRO）的关系
-> 本笔记说的"3D + ZeRO-3"是指在 3D 并行 $(D,T,P)$ 的 **DP 维**上再叠 ZeRO-3（即 FSDP 式参数分片），把 DP 域的权重/梯度/优化器状态进一步切到 $D$ 份，每卡显存 $\sim P_{\text{total}}/(T\cdot P\cdot D^2)$，训万亿参数才可行。这里 ZeRO-3 与 FSDP 是**同一招**，写哪个名字都行，社区习惯写 ZeRO。
+> 本笔记说的"3D + ZeRO-3"是指在 3D 并行 $(D,T,P)$ 的 **DP 维**上再叠 ZeRO-3（即 FSDP 式参数分片，两者是同一招，社区习惯写 ZeRO），显存效果见 §3.5 末尾与 §8.4。
 >
 > 详见 [[Fully Sharded Data Parallel]]（FSDP 实现详解）、[[ZeRO (DeepSpeed)]]（三档算法详解，待展开）。
 
@@ -340,4 +332,4 @@ ZeRO-3：权重+梯度+优化器切 DP 域，每卡 $\frac{P_{\text{total}}}{TP\
 - PT 的 3D 与 rollout 的 TP 配置可不同（训练重吞吐，推理重延迟）。
 
 ---
-相关: [[并行范式]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[Fully Sharded Data Parallel]]、[[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[policy training (PT)]]、[[overlap strategy]]、[[compute vs communication bottleneck]]、[[activation memory]]
+相关: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[Fully Sharded Data Parallel]]、[[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[policy training (PT)]]、[[overlap strategy]]、[[compute vs communication bottleneck]]、[[activation memory]]

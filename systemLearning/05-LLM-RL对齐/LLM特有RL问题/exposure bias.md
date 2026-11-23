@@ -1,7 +1,7 @@
 # exposure bias
 
-> **所属章节**: [[LLM特有RL问题]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 易（概念清晰，是 LLM 训练经典问题）
 
 ## 1. 一句话定义
@@ -236,4 +236,4 @@ exposure bias 与 LLM 幻觉（hallucination）部分相关：
 - 加噪前缀后模型输出崩 → 未见错误前缀的暴露。
 
 ---
-相关: [[LLM特有RL问题]]、[[SFT]]、[[PPO optimization]]、[[RLHF (PPO)]]、[[DPO]]、[[MDP]]、[[mode collapse]]、[[policy collapse]]、[[reward hacking]]、[[KL explosion]]、[[RLAIF]]、[[teacher forcing]]、[[On-Policy Distillation]]
+相关: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]、[[SFT]]、[[PPO optimization]]、[[RLHF (PPO)]]、[[DPO]]、[[MDP]]、[[mode collapse]]、[[policy collapse]]、[[reward hacking]]、[[KL explosion]]、RLAIF、teacher forcing、[[On-Policy Distillation]]

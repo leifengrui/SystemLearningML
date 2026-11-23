@@ -1,14 +1,14 @@
 # C++生命周期与并发
 
-> **所属章节**: [[并发与生命周期]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#105. 并发与生命周期|并发与生命周期]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: C++ lifetime / RAII / shared_ptr / weak_ptr / std::thread / data race / UB / use-after-free / C++ 内存管理
 > **难度**: 中高（需懂 C++ 对象生命周期、智能指针、多线程同步、与 Python GC 对比、推理引擎/训练框架的 C++ 层）
 
 
 ## 1. 一句话定义
 
-**C++ 生命周期与并发**是 C++ 工程的两大核心地雷——**生命周期**指对象从构造（资源获取）到析构（资源释放）的全程，C++ **无 GC**（垃圾回收），全靠 **RAII（Resource Acquisition Is Initialization，资源获取即初始化）** 把资源（内存/fd/锁/socket/CUDA stream）绑定到对象——构造获取、析构释放、异常时栈展开自动析构（**异常安全**），配合 **`std::shared_ptr`（引用计数智能指针）** 自动管理共享对象的生命周期（最后一个引用归零自动释放，但**循环引用**需 `weak_ptr` 打断否则泄漏）；**并发**用 **`std::thread`**（多线程），多线程共享数据需 **mutex/atomic** 保护，否则 **data race（数据竞争）** 是 **UB（未定义行为，Undefined Behavior）**——程序可崩、可错、可"看起来对"随机失败，**极难复现调试**；C++ 的 **UB 三大杀手**：data race、use-after-free（悬垂指针 deref）、空指针/越界——它们不像 Python 抛异常，而是**静默错或随机崩**。在 ML 工程里，[[推理引擎源码|vLLM]]/Megatron/Torch 的 C++ 层（ATen/c10 kernel、CUDA stream 管理、block manager）踩 UB 会导致**间歇性崩溃/数值错乱**难定位——不像 Python 错误有 traceback，C++ 的 segfault 只给个 core dump，悬垂指针的 use-after-free 可能在**对象已释放后很久**才崩，调用栈对不上现场。是 [[Python multiprocessing与GIL]]（Python 端并发）的 C++ 端对照——Python 靠 GIL 保引用计数线程安全、靠 GC 环回收，C++ 靠 RAII + 智能指针 + 程序员自律，无安全网。
+**C++ 生命周期与并发**是 C++ 工程的两大核心地雷——**生命周期**指对象从构造（资源获取）到析构（资源释放）的全程，C++ **无 GC**（垃圾回收），全靠 **RAII（Resource Acquisition Is Initialization，资源获取即初始化）** 把资源（内存/fd/锁/socket/CUDA stream）绑定到对象——构造获取、析构释放、异常时栈展开自动析构（**异常安全**），配合 **`std::shared_ptr`（引用计数智能指针）** 自动管理共享对象的生命周期（最后一个引用归零自动释放，但**循环引用**需 `weak_ptr` 打断否则泄漏）；**并发**用 **`std::thread`**（多线程），多线程共享数据需 **mutex/atomic** 保护，否则 **data race（数据竞争）** 是 **UB（未定义行为，Undefined Behavior）**——程序可崩、可错、可"看起来对"随机失败，**极难复现调试**；C++ 的 **UB 三大杀手**：data race、use-after-free（悬垂指针 deref）、空指针/越界——它们不像 Python 抛异常，而是**静默错或随机崩**。在 ML 工程里，[[整体目录#十六、推理引擎源码|vLLM]]/Megatron/Torch 的 C++ 层（ATen/c10 kernel、CUDA stream 管理、block manager）踩 UB 会导致**间歇性崩溃/数值错乱**难定位——不像 Python 错误有 traceback，C++ 的 segfault 只给个 core dump，悬垂指针的 use-after-free 可能在**对象已释放后很久**才崩，调用栈对不上现场。是 [[Python multiprocessing与GIL]]（Python 端并发）的 C++ 端对照——Python 靠 GIL 保引用计数线程安全、靠 GC 环回收，C++ 靠 RAII + 智能指针 + 程序员自律，无安全网。
 
 > [!note] 三句话定位
 > - **是什么**：C++ 无 GC，对象生命周期全靠 RAII（构造获取/析构释放/异常安全）+ 智能指针（shared_ptr 引用计数）管；并发靠 std::thread + mutex/atomic，无保护的数据竞争是 UB。
@@ -273,7 +273,7 @@ void kernel_launch() {
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: C++ 对象模型、操作系统进程/线程/锁、CUDA stream/event 生命周期
-- **下游（应用）**: [[推理引擎源码|vLLM]]/Megatron/Torch ATen 的 C++ 层、CUDA stream/event 管理、block manager 的 C++、性能优化（无锁数据结构）
+- **下游（应用）**: [[整体目录#十六、推理引擎源码|vLLM]]/Megatron/Torch ATen 的 C++ 层、CUDA stream/event 管理、block manager 的 C++、性能优化（无锁数据结构）
 - **对比 / 易混**:
   - **C++ 无 GC vs Python GC**：C++ 靠 RAII/智能指针 + 程序员，Python 靠引用计数 + GC（GIL 保引用计数线程安全）。C++ 错是 UB（难调），Python 错是异常（易调）。
   - **shared_ptr vs Python 引用计数**：两者都是引用计数，但 Python 的 ob_refcnt 由 GIL 保线程安全（无竞争），shared_ptr 的 refcnt 用 atomic（多线程安全但开销略大）。
@@ -353,4 +353,4 @@ ML 工程的并发体系：Python 层用 multiprocessing（绕 GIL）+ asyncio�
 
 
 ---
-相关: [[并发与生命周期]] | [[Python multiprocessing与GIL]] | [[asyncio]] | [[20-可靠性与开源工程]] | [[推理引擎源码]] | [[torch.distributed]] | [[数值类型与精度]]
+相关: [[整体目录#105. 并发与生命周期|并发与生命周期]] | [[Python multiprocessing与GIL]] | [[asyncio]] | [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]] | [[整体目录#十六、推理引擎源码|推理引擎源码]] | [[torch.distributed]] | [[数值类型与精度]]

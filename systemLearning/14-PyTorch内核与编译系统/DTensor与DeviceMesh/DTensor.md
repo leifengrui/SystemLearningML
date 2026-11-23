@@ -1,14 +1,14 @@
 # DTensor
 
-> **所属章节**: [[DTensor与DeviceMesh]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#54. DTensor 与 DeviceMesh|DTensor与DeviceMesh]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: DTensor / Distributed Tensor / 分布式张量 / placement / Shard / Replicate / Partial / local tensor / global tensor / SPMD
 > **难度**: 高（需懂 [[DeviceMesh]] + [[Fully Sharded Data Parallel]] + [[3D parallelism]]）
 
 
 ## 1. 一句话定义
 
-**DTensor（Distributed Tensor）** 是 PyTorch 2.x 的**分布式张量抽象**——一个 DTensor 代表**逻辑上的全局张量**（global tensor，完整 shape），但物理上沿 [[DeviceMesh]] 的某些维 **shard**（切分）或 **replicate**（复制）到各 rank 的 local tensor。每个 tensor 维的分布用 **placement** 描述：`Shard(dim)`（该维沿某 mesh 维切分，每 rank 持一片）、`Replicate()`（该维全 replicate，每 rank 持完整副本）、`Partial()`（该维是 partial sum，需 all-reduce 才完整，典型用于 DP 梯度）。DTensor op（如 `x @ w`）是 **SPMD**（单程序多数据）——用户写全局语义的 `x @ w`，runtime 据 placement 自动插入 all-gather/reduce-scatter/all-reduce 让结果 placement 正确。它是 [[FSDP2]] per-parameter sharding、[[3D parallelism]] 统一表达、[[distributed checkpoint]] 跨拓扑 resharding 的基础抽象，取代了手写 `RowParallelLinear`/`ColumnParallelLinear` 的 Megatron 风格。
+**DTensor（Distributed Tensor）** 是 PyTorch 2.x 的**分布式张量抽象**——一个 DTensor 代表**逻辑上的全局张量**（global tensor，完整 shape），但物理上沿 [[DeviceMesh]] 的某些维 **shard**（切分）或 **replicate**（复制）到各 rank 的 local tensor。每个 tensor 维的分布用 **placement** 描述：`Shard(dim)`（该维沿某 mesh 维切分，每 rank 持一片）、`Replicate()`（该维全 replicate，每 rank 持完整副本）、`Partial()`（该维是 partial sum，需 all-reduce 才完整，典型用于 DP 梯度）。DTensor op（如 `x @ w`）是 **SPMD**（单程序多数据）——用户写全局语义的 `x @ w`，runtime 据 placement 自动插入 all-gather/reduce-scatter/all-reduce 让结果 placement 正确。它是 [[FSDP2]] per-parameter sharding、[[3D parallelism]] 统一表达、[[distributed checkpoint]] 跨拓扑 resharding 的基础抽象。
 
 > [!note] 三句话定位
 > - **是什么**：全局张量 + 沿 DeviceMesh 的 placement（Shard/Replicate/Partial），op 自动插通信保 placement 正确。
@@ -40,7 +40,7 @@ DTensor + [[DeviceMesh]] 表达 TP（Shard weight 维沿 tp mesh）+ DP（Shard 
 
 ### 2.6 取代手写 module
 
-Megatron 的 `ColumnParallelLinear` 等手写 module 仍可用（性能极致），但 DTensor 是 PyTorch 原生主线（与 FSDP2/torch.compile 集成）。新代码用 DTensor，极致性能场景仍可手写（与 DTensor 互补）。
+Megatron 的 `ColumnParallelLinear` 等手写 module 仍可用（极致场景可能微优），但 DTensor 是 PyTorch 原生主线（与 FSDP2/torch.compile 集成），新代码优先 DTensor，两者互补。
 
 
 ## 3. 核心概念详解
@@ -91,13 +91,7 @@ vs DP 梯度场景：
 
 ### 3.4 placement 推导规则
 
-每 op 有 placement 推导规则（propagate）：输入 placement → 输出 placement + 需通信。如：
-- `x @ w`：x `[Shard(0)]` + w `[Replicate()]` → y `[Shard(0)]`，无通信。
-- `x @ w`：x `[Replicate()]` + w `[Shard(1)]` → y `[Replicate()]`，无通信（TP row parallel）。
-- `x @ w`：x `[Shard(0)]` + w `[Shard(1)]` → y `[Partial()]`，需 all-reduce（TP 后）。
-- `x @ w`：x `[Shard(1)]` + w `[Shard(0)]` → 需 all-gather x 先（resharding）。
-
-这些规则在 DTensor op 注册（[[Custom C++ CUDA Operator]] 的 TORCH_LIBRARY 风格）。runtime 查规则插通信。
+每 op 有 placement 推导规则（propagate）：输入 placement → 输出 placement + 需通信。matmul 四个典型组合的推导表见 §4.4（§3.7/§3.8 是其在 TP/DP 场景的应用）。这些规则在 DTensor op 注册（[[Custom C++ CUDA Operator]] 的 TORCH_LIBRARY 风格），runtime 查规则插通信。
 
 ### 3.5 resharding
 
@@ -259,7 +253,7 @@ y = x @ w_full.to_local()
 
 ### 8.1 DTensor 的 op 注册
 
-DTensor op 用 `torch.distributed.tensor.ops` 的注册机制（类似 [[Custom C++ CUDA Operator]] 的 TORCH_LIBRARY，但加 placement 推导规则）。custom op 要 DTensor-aware 需注册规则（输入 placement → 输出 placement + 通信）。
+DTensor op 用 `torch.distributed.tensor.ops` 的注册机制（类似 [[Custom C++ CUDA Operator]] 的 TORCH_LIBRARY，但加 placement 推导规则）。
 
 ### 8.2 DTensor 与 eager autograd
 
@@ -278,4 +272,4 @@ DTensor 是 PyTorch 2.x 的实验性 API（`torch.distributed.tensor`），API �
 DTensor 整理自 PyTorch dev docs "DTensor"、`torch/distributed/tensor/` 源码、RFC "PyTorch DTensor"。placement 推导规则见 `torch/distributed/tensor/ops/`。与 FSDP2/Megatron 的关系见 [[FSDP2]]/[[Megatron-LM]]。
 
 ---
-相关: [[DTensor与DeviceMesh]] | [[DeviceMesh]] | [[FSDP2]] | [[Fully Sharded Data Parallel]] | [[3D parallelism]] | [[Megatron-LM]] | [[distributed checkpoint]] | [[torch.compile]] | [[TorchDynamo]] | [[Custom C++ CUDA Operator]] | [[AllGather]] | [[reduce-scatter]] | [[all-reduce]] | [[Tensor]] | [[ATen与c10]] | [[Autograd Engine]] | [[ZeRO (DeepSpeed)]]
+相关: [[整体目录#54. DTensor 与 DeviceMesh|DTensor与DeviceMesh]] | [[DeviceMesh]] | [[FSDP2]] | [[Fully Sharded Data Parallel]] | [[3D parallelism]] | [[Megatron-LM]] | [[distributed checkpoint]] | [[torch.compile]] | [[TorchDynamo]] | [[Custom C++ CUDA Operator]] | [[AllGather]] | [[reduce-scatter]] | [[all-reduce]] | [[Tensor]] | [[ATen与c10]] | [[Autograd Engine]] | [[ZeRO (DeepSpeed)]]

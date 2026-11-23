@@ -1,14 +1,14 @@
 # 推理 CUDA Graph
 
-> **所属章节**: [[CUDA Graph执行]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#71. CUDA Graph 执行|CUDA Graph执行]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: 推理 CUDA Graph / decode graph capture / graph replay / 推理图捕获与回放 / CUDA Graph pool / cudagraph
 > **难度**: 中高（需懂 [[CUDA Graph与graph capture]] + [[kernel launch overhead]] + [[vLLM scheduler]] + [[PagedAttention]] + [[continuous batching的调度实现]]）
 
 
 ## 1. 一句话定义
 
-**推理 CUDA Graph** 是 vLLM / SGLang 等推理引擎在 **decode 路径**上把"一次 forward 内的一串 kernel launch"**捕获成一张可重放的 CUDA Graph**，之后每生成一个 token 只调一次 `cudaGraphLaunch` 整图回放（replay），从而把每步几十个 kernel 的 CPU **launch 开销**从"逐个提交"压成"一次提交"——**capture 一次、replay 多次**，是消除 [[kernel launch overhead]] 在推理侧的落地实现。它的前提是 decode 的 **shape 固定**（每个请求 query_len=1、batch 在一个 bucket 内 padding 后不变），所以图可以锁死参数/地址；运行时只把 `positions / block_table / seq_lens / input_ids` 等**数据** copy 进静态 buffer 再回放。与十三节的 [[CUDA Graph与graph capture]]（讲 CUDA 层 capture/replay 通用机制）不同，本条专讲**推理引擎如何把这套机制工程化**：多 batch bucket 预捕获、graph pool 共享显存、piecewise vs full、causal mask 与动态位置的回放处理、vLLM 的 `CUDAGraphWrapper`/`CudagraphDispatcher`/`BatchDescriptor` 与 SGLang 的 `DecodeCudaGraphRunner`/`cuda_graph_buffer_registry`。
+**推理 CUDA Graph** 是 vLLM / SGLang 等推理引擎在 **decode 路径**上把"一次 forward 内的一串 kernel launch"**捕获成一张可重放的 CUDA Graph**，之后每生成一个 token 只调一次 `cudaGraphLaunch` 整图回放（replay），从而把每步几十个 kernel 的 CPU **launch 开销**从"逐个提交"压成"一次提交"——**capture 一次、replay 多次**，是消除 [[kernel launch overhead]] 在推理侧的落地实现。它的前提是 decode 的 **shape 固定**（query_len=1、batch 在 bucket 内 padding 后不变），图可锁死参数/地址；运行时只把 `positions / block_table / seq_lens / input_ids` 等**数据** copy 进静态 buffer 再回放。与十三节 [[CUDA Graph与graph capture]]（通用机制）不同，本条专讲**推理引擎的工程化**：多 batch bucket 预捕获、graph pool 共享显存、piecewise vs full、causal mask 与动态位置的回放处理、vLLM 与 SGLang 的对应组件。
 
 > [!note] 三句话定位
 > - **是什么**：把 decode 一次 forward 的所有 kernel 捕获成图，replay 时一次 `cudaGraphLaunch` 执行全图，省逐 kernel launch 开销。
@@ -27,7 +27,7 @@ LLM 自回归 **decode** 每生成一个 token 要跑：embedding lookup → 多
 1. **小**：decode 的 GEMM 是 `[batch, 1, hidden] × [hidden, hidden]`，batch 小（如 32）时算力几 μs，但 [[kernel launch overhead]] 每次 2–5 μs（CPU 解析参数、走 runtime/driver、提交命令队列）。GPU 端算 1 μs、launch 5 μs → **80%+ 时间浪费在 launch**。
 2. **shape 固定**：同一 batch bucket 内，每步的 tensor shape 完全一样（`[B,1,H]`、`[B,1,n_head,head_dim]`），地址也可固定（用静态 buffer）。
 
-→ 完美匹配 CUDA Graph 的"捕获一次、参数锁死、replay 多次"模型。数百 kernel 的 launch 从 `300×5μs≈1.5ms` 压到一次 `~5μs`，**decode 吞吐提几十倍**。这是 vLLM/SGLang decode 路径的核心加速，没有它 decode 会被 CPU launch 主导。
+→ 完美匹配 CUDA Graph 的"捕获一次、参数锁死、replay 多次"模型。数百 kernel 的 launch 从 `300×5μs≈1.5ms` 压到一次 `~5μs`，**decode 吞吐提几十倍**。
 
 > [!warning] 误区：以为 CUDA Graph 是"加速 GPU 计算"
 > 不是。graph **不改 GPU 端 kernel 的执行耗时**（同一个 GEMM 在图内/图外跑一样快）。它省的是 **CPU 侧逐次 launch 的固定开销**——把 N 次 launch 提交压成 1 次。所以收益在"kernel 多而小、launch 占比高"的 decode 上巨大，在"kernel 少而大、算力主导"的 prefill 上很小。
@@ -333,10 +333,10 @@ out = model.generate(["My name is John and"],
 > 能改 **数据**（值），不能改 **地址/shape**。`static_buf.copy_(real)` 是标准做法；但要换 tensor 地址/shape 必须重捕图。
 
 > [!warning] 误区3：以为 graph 加速 GPU 计算
-> graph 不改 kernel 执行耗时，只省 CPU launch。prefill 大 GEMM 算力主导，开 graph 几乎无收益甚至因 capture 浪费显存。
+> 不是（见 2.1 warning 与 4.1 推导）。prefill 大 GEMM 算力主导，开 graph 几乎无收益甚至因 capture 浪费显存。
 
 > [!warning] 误区4：捕获时忘记 warmup / 走错 attention 分支
-> capture 时若 attention metadata 不代表运行时（如把 decode 当 prefill 捕获），图内 kernel 分支错，replay 结果错。vLLM warmup 显式用 `NONE` mode eager 跑一遍（含 attention）再捕获。
+> capture 时若 attention metadata 不代表运行时（如把 decode 当 prefill 捕获），图内 kernel 分支错，replay 结果错。vLLM 的 warmup 流程见 3.5 捕获时机。
 
 > [!warning] 误区5：多 bucket 全独立分配显存
 > 不用 `graph_pool_handle()` 共享会爆显存。必须让 per-bucket 图共享 pool。
@@ -356,4 +356,4 @@ out = model.generate(["My name is John and"],
 - **TTFT/TPOT 影响**：graph 主要降 **TPOT**（每 token 延迟，decode 更快）；对 **TTFT**（首 token，走 prefill/eager）影响小。相关 [[TTFT与TPOT]]。
 
 ---
-相关: [[CUDA Graph执行]]、[[model runner]]、[[worker与executor]]、[[PagedAttention]]、[[continuous batching的调度实现]]、[[vLLM scheduler]]、[[CUDA Graph与graph capture]]、[[kernel launch overhead]]
+相关: [[整体目录#71. CUDA Graph 执行|CUDA Graph执行]]、[[model runner]]、[[worker与executor]]、[[PagedAttention]]、[[continuous batching的调度实现]]、[[vLLM scheduler]]、[[CUDA Graph与graph capture]]、[[kernel launch overhead]]

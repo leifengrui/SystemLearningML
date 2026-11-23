@@ -1,12 +1,12 @@
 # policy deployment (PD)
 
-> **所属章节**: [[训推分离]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#20. 训推分离|训推分离]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（总览性，与 PT 对称，整合推理服务）
 
 ## 1. 一句话定义
 
-**policy deployment（PD，策略部署侧）** 是 [[训推分离]] 的**部署侧**：加载 [[policy training (PT)]] 训好的 $\theta$，用 [[inference worker]] 服务用户请求，返回生成结果。PD 专注**部署优化**（vLLM/TensorRT-LLM 的延迟优化、[[量化]]、多副本负载均衡），通过 [[weight sync mechanism]] 从 PT 接收新 $\theta$ 版本，**热切换**升级。与 PT 分离是因为训练与部署的负载/框架/资源/优化点完全不同——PD 重延迟并发、要求高可用零停机。PD 是用户接触 LLM 的"前台"，是 [[inference worker]] 的整体编排（多副本 + 负载均衡 + 版本管理 + SLO 保障）。
+**policy deployment（PD，策略部署侧）** 是 [[训推分离]] 的**部署侧**：加载 [[policy training (PT)]] 训好的 $\theta$，用 [[inference worker]] 服务用户请求，返回生成结果。PD 专注**部署优化**（vLLM/TensorRT-LLM 的延迟优化、[[整体目录#75. 量化|量化]]、多副本负载均衡），通过 [[weight sync mechanism]] 从 PT 接收新 $\theta$ 版本，**热切换**升级。与 PT 分离是因为训练与部署的负载/框架/资源/优化点完全不同——PD 重延迟并发、要求高可用零停机。PD 是用户接触 LLM 的"前台"，是 [[inference worker]] 的整体编排（多副本 + 负载均衡 + 版本管理 + SLO 保障）。
 
 > [!note] PD vs [[inference worker]]
 > - **PD（本篇）**：部署侧**整体**——多 inference worker 副本 + 负载均衡 + 版本管理 + SLO。
@@ -19,7 +19,7 @@ LLM 训练完后需持续服务用户，但部署与训练的负载截然不同�
 1. **延迟敏感**：用户等不起秒级延迟，PD 需压低 TTFT/TPOT；
 2. **高并发**：多用户同时请求，PD 需多副本 + 负载均衡扛并发；
 3. **高可用**：PD 需 7×24 零停机（PT 容忍重启，PD 不行）；
-4. **推理优化专门**：[[量化]]（INT8/INT4）、[[speculative decoding]]、prefix caching 等推理优化，训练框架不优；
+4. **推理优化专门**：[[整体目录#75. 量化|量化]]（INT8/INT4）、[[speculative decoding]]、prefix caching 等推理优化，训练框架不优；
 5. **版本管理**：PT 持续训新版本，PD 需热切换不停机；
 6. **资源异构**：PD 用服务 GPU 副本（低延迟网络），PT 用训练大集群（IB 网络）。
 
@@ -123,7 +123,7 @@ $$
 | INT8 | $P/2$ | $K/2$ | 小 |
 | INT4 | $P/4$ | $K$（常保 FP16） | 中 |
 
-显存减 → 并发增 → 吞吐升。详见 [[量化]]（待展开）。
+显存减 → 并发增 → 吞吐升。详见 [[整体目录#75. 量化|量化]]（待展开）。
 
 ### 4.4 PD 的版本滞后
 
@@ -203,7 +203,7 @@ print("PD 持续服务,零停机升级")
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[policy training (PT)]]（PD 的 $\theta$ 来源）、[[weight sync mechanism]]（PT→PD 接口）、[[inference worker]]（PD 的执行单元）、[[continuous batching]]、[[KV cache management]]、[[量化]]、[[speculative decoding]]。
+- **上游（依赖）**: [[policy training (PT)]]（PD 的 $\theta$ 来源）、[[weight sync mechanism]]（PT→PD 接口）、[[inference worker]]（PD 的执行单元）、[[continuous batching]]、[[KV cache management]]、[[整体目录#75. 量化|量化]]、[[speculative decoding]]。
 - **下游（应用）**: LLM 服务（ChatGPT/Claude/API）、A/B 测试、灰度发布、SRE/LLMOps。
 - **对比 / 易混**:
   - **PD vs [[policy training (PT)]]**：部署侧 vs 训练侧。对称对照，负载/框架/资源全不同。
@@ -240,7 +240,7 @@ print("PD 持续服务,零停机升级")
 - **INT4（AWQ/GPTQ）**：显存 1/4，大模型部署主流；
 - **FP8**：H100，精度损极小，新一代主流；
 - **KV cache 量化**：减 KV 显存，提并发。
-量化是 PD 部署大模型的核心，详见 [[量化]]（待展开）。
+量化是 PD 部署大模型的核心，详见 [[整体目录#75. 量化|量化]]（待展开）。
 
 ### 8.3 PD 的弹性扩缩
 
@@ -251,10 +251,7 @@ print("PD 持续服务,零停机升级")
 
 ### 8.4 A/B 测试与灰度
 
-- **A/B**：部分流量切新 $\theta$，对比 SLO/人评；
-- **canary**：1% → 10% → 50% → 100% 渐进切，异常回滚；
-- **shadow**：新版本影子跑（不返用户），只对比指标；
-- 这些是 PD 版本升级的安全网。
+A/B（部分流量切新 $\theta$ 对比 SLO/人评）、canary（1% → 10% → 50% → 100% 渐进切，异常回滚）、**shadow**（新版本影子跑，不返用户，只对比指标）——三者机制相近（见 §3.4 版本管理表，shadow 为本节补充），是 PD 版本升级的安全网。
 
 ### 8.5 PD 的 stale policy（PT-PD 变体）
 
@@ -274,4 +271,4 @@ PD 服务 $\theta_{\text{PD}}$，PT 已训到 $\theta_{\text{PT}}$。若 lag 大
 PD 的成本是 LLM 服务运营的关键。
 
 ---
-相关: [[训推分离]]、[[policy training (PT)]]、[[weight sync mechanism]]、[[stale policy problem]]、[[inference worker]]、[[rollout worker]]、[[continuous batching]]、[[KV cache management]]、[[量化]]、[[speculative decoding]]、[[Tensor Parallel]]、[[exposure bias]]
+相关: [[训推分离]]、[[policy training (PT)]]、[[weight sync mechanism]]、[[stale policy problem]]、[[inference worker]]、[[rollout worker]]、[[continuous batching]]、[[KV cache management]]、[[整体目录#75. 量化|量化]]、[[speculative decoding]]、[[Tensor Parallel]]、[[exposure bias]]

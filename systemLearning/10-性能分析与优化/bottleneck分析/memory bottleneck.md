@@ -1,7 +1,7 @@
 # memory bottleneck
 
-> **所属章节**: [[bottleneck分析]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#33. bottleneck分析|bottleneck分析]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: memory bottleneck / 内存瓶颈 / memory-bound / 带宽瓶颈
 > **难度**: 中（需懂 [[memory bandwidth]] + [[SM utilization]] + roofline）
 
@@ -176,7 +176,7 @@ print(f'  (加算力不提 memory-bound throughput, 带宽是瓶颈)')
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[memory bandwidth]]（瓶颈的物理基础）、[[SM utilization]]（occupancy 决定能否饱和带宽）、roofline。
-- **下游（应用）**: [[compute bottleneck]]/[[communication bottleneck]]/[[CPU-GPU pipeline stall]]（其他瓶颈类型）、[[torch profiler]]/[[nsys]]/ncu（测带宽利用率）、[[FlashAttention]]（tiling 减 HBM 访问）、[[量化]]（减数据量）、[[continuous batching]]/[[prefix caching]]（提 $I$）、[[kernel launch overhead]]（fusion 同时优化 launch 和带宽）、[[gradient checkpointing]]（trade 算力/带宽）。
+- **下游（应用）**: [[compute bottleneck]]/[[communication bottleneck]]/[[CPU-GPU pipeline stall]]（其他瓶颈类型）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]/ncu（测带宽利用率）、[[FlashAttention]]（tiling 减 HBM 访问）、[[整体目录#75. 量化|量化]]（减数据量）、[[continuous batching]]/[[prefix caching]]（提 $I$）、[[kernel launch overhead]]（fusion 同时优化 launch 和带宽）、[[gradient checkpointing]]（trade 算力/带宽）。
 - **对比 / 易混**:
   - **memory vs [[compute bottleneck]]**：带宽限 vs 算力限。$I$ vs ridge point 判定。优化方向相反（减数据 vs 提算力）。**最核心对比**。
   - **memory vs [[communication bottleneck]]**：单卡 HBM 带宽限 vs 多卡通信带宽限。单卡测 memory，多卡测 communication。
@@ -247,4 +247,4 @@ memory bottleneck（动态带宽）vs 显存不足（静态容量）是不同问
 LLM 推理常两者并存（权重 + KV cache 占满显存 + 读权重慢）。需 [[GPU memory snapshot]]（静态）+ roofline（动态）结合诊断。
 
 ---
-相关: [[bottleneck分析]] | [[memory bandwidth]] | [[SM utilization]] | [[compute bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]] | [[torch profiler]] | [[nsys]] | [[FlashAttention]] | [[量化]] | [[continuous batching]] | [[prefix caching]] | [[kernel launch overhead]] | [[gradient checkpointing]] | [[GPU memory snapshot]] | [[GPU utilization]]
+相关: [[整体目录#33. bottleneck分析|bottleneck分析]] | [[memory bandwidth]] | [[SM utilization]] | [[compute bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]] | [[torch profiler]] | [[nsys (Nsight Systems)|nsys]] | [[FlashAttention]] | [[整体目录#75. 量化|量化]] | [[continuous batching]] | [[prefix caching]] | [[kernel launch overhead]] | [[gradient checkpointing]] | [[GPU memory snapshot]] | [[GPU utilization]]

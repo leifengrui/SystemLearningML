@@ -1,7 +1,7 @@
 # projector
 
-> **所属章节**: [[VLM架构]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#99. VLM 架构|VLM架构]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: projector / 投影层 / connector / 连接器 / vision-language adapter / visual projection / 视觉对齐层 / linear projector / MLP projector / resampler / Q-Former / Perceiver
 > **难度**: 中（需懂 [[ViT与vision encoder]]、[[early与late fusion]]、[[自注意力]]、[[FFN]]、[[decoder-only architecture]]）
 
@@ -322,4 +322,4 @@ stage 1 projector 是唯一可学模块，收敛快、不毁两边预训练知�
 整理自 LLaVA / LLaVA-1.5 / LLaVA-NeXt 论文与代码（`llava/model/` 的 `mlp_proj` / `mq_proj`）、BLIP-2 Q-Former 论文、Flamingo Perceiver Resampler 论文、Qwen-VL / Qwen2-VL 技术报告、CogVLM 论文。具体超参（query 数、层数）以原论文为准。
 
 ---
-相关: [[VLM架构]]、[[ViT与vision encoder]]、[[early与late fusion]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]、[[多模态MoE路由]]
+相关: [[整体目录#99. VLM 架构|VLM架构]]、[[ViT与vision encoder]]、[[early与late fusion]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]、[[多模态MoE路由]]

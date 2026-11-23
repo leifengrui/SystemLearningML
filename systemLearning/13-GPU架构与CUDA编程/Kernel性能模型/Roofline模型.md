@@ -1,13 +1,13 @@
 # Roofline模型
 
-> **所属章节**: [[Kernel性能模型]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#43. Kernel 性能模型|Kernel性能模型]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: Roofline / 屋顶线模型 / 算术强度 / arithmetic intensity / ridge point / compute-bound vs memory-bound
 > **难度**: 中（需懂 [[GPU内存层级]] + 算力/带宽特性）
 
 
 ## 1. 一句话定义
-![[Pasted image 20260719163119.png]]
+![[images/Pasted image 20260719163119.png]]
 
 **Roofline 模型** 是用一张图判定一个 kernel 在某 GPU 上能跑多快的性能模型——横轴是**算术强度** $I$（每读 1 byte 内存做多少 FLOP，单位 FLOP/byte），纵轴是**可达算力**（FLOP/s），曲线由两段"屋顶"构成：低 $I$ 时受**内存带宽**限（$\text{FLOP/s} = \text{带宽}\times I$，斜线段，memory-bound），高 $I$ 时受**峰值算力**限（水平段，compute-bound），转折点叫 **ridge point** $R = \text{峰值}/\text{带宽}$。它一句话回答"我的 kernel 是 compute-bound 还是 memory-bound、瓶颈在哪"，是 kernel 优化的第一步诊断，也是 [[MFU与算术强度]] 在 kernel 维度的物理依据。
 
@@ -237,4 +237,4 @@ H100 fp8 峰值 1979 TFLOPs（bf16 的 2×），但带宽不变 → $R$ 翻倍 �
 Roofline 模型整理自 Williams et al. "Roofline: An Insightful Visual Performance Model" (2009)，GPU 规格见 NVIDIA A100/H100/B200 whitepaper，与 [[MFU与算术强度]] 互补。
 
 ---
-相关: [[Kernel性能模型]] | [[GPU内存层级]] | [[MFU与算术强度]] | [[SM utilization]] | [[occupancy分析]] | [[FlashAttention]] | [[fused kernel融合算子]] | [[compute bottleneck]] | [[memory bottleneck]] | [[memory bandwidth]] | [[ncu (Nsight Compute)]] | [[alpha-beta性能模型]]
+相关: [[整体目录#43. Kernel 性能模型|Kernel性能模型]] | [[GPU内存层级]] | [[MFU与算术强度]] | [[SM utilization]] | [[occupancy分析]] | [[FlashAttention]] | [[fused kernel融合算子]] | [[compute bottleneck]] | [[memory bottleneck]] | [[memory bandwidth]] | [[ncu (Nsight Compute)]] | [[alpha-beta性能模型]]

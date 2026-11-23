@@ -1,7 +1,7 @@
 # IPO
 
-> **所属章节**: [[对齐算法]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#17. 对齐算法|对齐算法]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 中（DPO 的小改进，关键是理解为何 DPO 会过拟合 + IPO 的 target margin）
 
 ## 1. 一句话定义
@@ -177,7 +177,7 @@ print("IPO 训练完成:margin 收敛到 target 1/(2β),防 DPO 的过推")
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[DPO]]（IPO 是其损失改进版，同目标同闭式解）、[[SFT]]、[[KL penalty与KL control]]、[[Bradley-Terry模型]]（DPO 用它，IPO 替换它）。
+- **上游（依赖）**: [[DPO]]（IPO 是其损失改进版，同目标同闭式解）、[[SFT]]、[[KL penalty与KL control]]、Bradley-Terry模型（DPO 用它，IPO 替换它）。
 - **下游（应用）**: 对齐后 LLM（IPO 版，实践中不如 DPO 主流）、[[KTO]]（另一 DPO 变体，非成对）。
 - **对比 / 易混**:
   - **IPO vs [[DPO]]**：同目标同数据同模型，**唯一区别是损失**（squared vs BT）。IPO 防 DPO 的 margin 过推。
@@ -230,4 +230,4 @@ IPO 在学术上重要（揭示 DPO 的概率过拟合问题 + 提供一般框�
 这些是 DPO 损失的变体，目标与闭式解全同，只改最后的损失形式。
 
 ---
-相关: [[对齐算法]]、[[DPO]]、[[RLHF (PPO)]]、[[SFT]]、[[KL penalty与KL control]]、[[Bradley-Terry模型]]、[[KTO]]、[[reward hacking]]、[[KL explosion]]
+相关: [[整体目录#17. 对齐算法|对齐算法]]、[[DPO]]、[[RLHF (PPO)]]、[[SFT]]、[[KL penalty与KL control]]、Bradley-Terry模型、[[KTO]]、[[reward hacking]]、[[KL explosion]]

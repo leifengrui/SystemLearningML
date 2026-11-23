@@ -1,7 +1,7 @@
 # resource request
 
-> **所属章节**: [[Ray基础]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#28. Ray基础|Ray基础]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: resource request / 资源声明 / resource requirement / num_gpus num_cpus
 > **难度**: 中（需懂 [[remote function]] + 调度基础）
 
@@ -212,4 +212,4 @@ Ray 支持 `resources={"memory": 1e9}` 等自定义软约束。`num_gpus=0` 的 
 `num_gpus=1` 是**调度配额**（保证不超额调度），不是**实际利用率**。task 声明 1 GPU 但可能只算 10% 时间（利用率低）。利用率看 [[GPU utilization]]（roofline、SM 占用）。资源声明解决"分多少"，利用率解决"用多狠"。
 
 ---
-相关: [[Ray基础]] | [[remote function]] | [[placement group]] | [[scheduling策略]] | [[GPU绑定]] | [[actor model]] | [[task model]] | [[policy training (PT)]] | [[rollout worker]] | [[GPU utilization]]
+相关: [[整体目录#28. Ray基础|Ray基础]] | [[remote function]] | [[placement group]] | [[scheduling策略]] | [[GPU绑定]] | [[actor model]] | [[task model]] | [[policy training (PT)]] | [[rollout worker]] | [[GPU utilization]]

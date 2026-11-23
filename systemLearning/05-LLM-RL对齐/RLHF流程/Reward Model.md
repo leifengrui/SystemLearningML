@@ -1,7 +1,7 @@
 # Reward Model
 
-> **所属章节**: [[RLHF流程]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#16. RLHF流程|RLHF流程]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 中等偏难（RLHF 第二阶段，偏好→标量的桥梁）
 
 ## 1. 一句话定义
@@ -54,7 +54,7 @@ $$
 - $r_c=r_l$ → $P=0.5$，平手；
 - 分数差越大，偏好概率越接近 1。
 
-BT 是 RM 把"相对偏好"变成"绝对分数"的关键假设——它把"哪个好"建模成"分数差的 sigmoid"。**局限**：BT 假设偏好可传递（A>B, B>C → A>C），现实中人类偏好有时不可传递/有噪声。
+BT 是 RM 把"相对偏好"变成"绝对分数"的关键假设——它把"哪个好"建模成"分数差的 sigmoid"。**局限**：传递性假设在多维/噪声偏好下失准，详见 §4.3。
 
 ### 3.3 RM 损失（pairwise ranking loss）
 
@@ -63,8 +63,7 @@ $$
 $$
 
 - 最大化 chosen 与 rejected 的分数差（让 $\sigma(r_c-r_l)\to1$）；
-- 等价于"chosen 应比 rejected 分高"的 log-loss；
-- 梯度：$\nabla\mathcal{L}=-(1-\sigma(r_c-r_l))\cdot(\nabla r_l-\nabla r_c)$，即"分数差不够大时拉大"。
+- 等价于"chosen 应比 rejected 分高"的 log-loss。
 
 > [!note] 只学相对，不学绝对
 > RM 损失只约束 $r_c-r_l$（差），不约束 $r_c$、$r_l$ 的**绝对值**。故 RM 的分数是**相对的**——整体可加任意常数（$r\to r+C$ 不改变损失）。PPO 用 RM 时主要看相对差（advantage 减 baseline 后更只看相对），故绝对值漂移不致命，但需 reward normalization（[[reward normalization]]）稳尺度。
@@ -140,7 +139,7 @@ BT 假设偏好可传递（$A>B,B>C\Rightarrow A>C$）。但人类偏好有时�
 
 ### 4.4 RM 分数的尺度不定
 
-$\mathcal{L}_{\text{RM}}$ 只约束 $r_c-r_l$，对 $r\to r+C$ 不变（差不变）。故 RM 分数有"平移自由度"。PPO 用时配合 [[reward normalization]]（除 running std）稳尺度。但不影响相对排序与 advantage（advantage 减 baseline 后平移消去）。
+即 §3.3 callout 所述的**平移自由度**（$r\to r+C$ 不改变损失）：不影响相对排序与 advantage（advantage 减 baseline 后平移消去），但 PPO 用时需配合 [[reward normalization]]（除 running std）稳尺度。
 
 ### 4.5 从 RM 到 PPO reward
 
@@ -248,7 +247,7 @@ Anthropic Constitutional AI：用 AI（更强模型或宪法规则）生成偏�
 1. 用 AI 对 response 两两比较打偏好（"哪个更helpful/安全"）；
 2. 拿 AI 偏好训 RM；
 3. PPO 用该 RM。
-成本大降、规模化，但 RM 偏差继承自裁判 AI（"AI 偏好放大"）。详见 [[RLAIF]]（待展开）。
+成本大降、规模化，但 RM 偏差继承自裁判 AI（"AI 偏好放大"）。详见 RLAIF（待展开）。
 
 ### 8.5 RM 的评估
 
@@ -262,11 +261,7 @@ RM 是 ORM（仅末尾打分），PPO 要把它倒推到每个 token（靠 [[GAE
 
 ### 8.7 DPO 绕过 RM 的代价
 
-DPO 不训 RM，省工程与算力，但：
-- 不能学 RM 训练数据外的偏好（无在线 rollout）；
-- 不能用 PRM 的步级信号（DPO 是序列级）；
-- 偏好数据外的"探索性"行为学不到。
-故在线 RM + PPO 在"持续探索/在线 reward"场景仍不可替代（[[PPO optimization]] §8.4）。
+DPO 不训 RM 省工程与算力，代价见 §3.7（不能学偏好数据外的行为、无在线探索）。额外一点：**不能用 PRM 的步级信号**（DPO 是序列级）。故在线 RM + PPO 在"持续探索/在线 reward"场景仍不可替代（[[PPO optimization]] §8.4）。
 
 ---
-相关: [[RLHF流程]]、[[SFT]]、[[PPO optimization]]、[[reward hacking]]、[[KL penalty与KL control]]、[[DPO]]、[[reward normalization]]、[[损失函数分类]]、[[GAE]]、[[value network]]
+相关: [[整体目录#16. RLHF流程|RLHF流程]]、[[SFT]]、[[PPO optimization]]、[[reward hacking]]、[[KL penalty与KL control]]、[[DPO]]、[[reward normalization]]、[[损失函数分类]]、[[GAE]]、[[value network]]

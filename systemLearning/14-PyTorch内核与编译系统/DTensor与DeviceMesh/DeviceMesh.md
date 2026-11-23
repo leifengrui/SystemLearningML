@@ -1,7 +1,7 @@
 # DeviceMesh
 
-> **所属章节**: [[DTensor与DeviceMesh]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#54. DTensor 与 DeviceMesh|DTensor与DeviceMesh]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: DeviceMesh / device mesh / mesh / nested mesh / 逻辑拓扑 / DeviceMesh HSDP / mesh 维度
 > **难度**: 中高（需懂 [[torch.distributed]] + [[process group]] + [[3D parallelism]]）
 
@@ -32,7 +32,7 @@ HSDP（Hybrid Sharded DP）：DP 外层（跨机）+ FSDP 内层（机内）。�
 
 ### 2.4 取代 process group 的扁平模型
 
-旧 `process group`：`dist.init_process_group` 建一个 world pg，再 `dist.new_group(ranks)` 建子 pg。多维并行手拼多 pg，用户代码 `if tp_group: all_reduce(...)`。DeviceMesh：建 mesh，DTensor sharding 声明沿哪维，runtime 自动通信。mesh 是 pg 的**多维 + 拓扑感知**升级，是 [[DTensor]]/[[FSDP2]] 的基础设施。
+旧做法：`dist.init_process_group` 建 world pg，`dist.new_group(ranks)` 手拼子 pg，用户代码 `if tp_group: all_reduce(...)`。DeviceMesh：建 mesh，sharding 声明沿哪维，runtime 自动通信。mesh 是 pg 的**多维 + 拓扑感知**升级（详见 §3.7），是 [[DTensor]]/[[FSDP2]] 的基础设施。
 
 ### 2.5 与 NCCL 拓扑协同
 
@@ -110,14 +110,7 @@ mesh = init_device_mesh("cuda", (pp, dp, tp), mesh_dim_names=("pp","dp","tp"))
 
 ### 3.6 拓扑感知建 mesh
 
-```python
-# 从 hardware topology 建 mesh, 让维对齐 NVLink/IB 层级
-# torch.distributed 的 DeviceMesh 可读 NCCL topology
-# 让 tp 维在 NVLink 域内 (快), dp 维跨 IB (慢但必要)
-# 通信自动走最优路径
-```
-
-mesh 的建可考虑硬件拓扑，让高带宽通信（NVLink）对齐需高频通信的维（如 tp 的 all-reduce）。
+建 mesh 可读 NCCL topology（`init_device_mesh` 实验性参数，见 §8.4），让高带宽的 NVLink 对齐需高频通信的维（如 tp 维在 NVLink 域内），dp 维跨 IB，通信自动走最优路径。
 
 ### 3.7 mesh 与 process group 的关系
 
@@ -265,4 +258,4 @@ DeviceMesh/DTensor 可被 [[TorchDynamo]] trace（DTensor op 是 registered op�
 DeviceMesh 整理自 PyTorch dev docs "DeviceMesh"、`torch/distributed/device_mesh/` 源码、RFC "PyTorch DTensor + DeviceMesh"。nested mesh/HSDP 见 FSDP2 design doc。
 
 ---
-相关: [[DTensor与DeviceMesh]] | [[DTensor]] | [[FSDP2]] | [[3D parallelism]] | [[torch.distributed]] | [[process group]] | [[NCCL通信拓扑]] | [[Megatron-LM]] | [[distributed checkpoint]] | [[Fully Sharded Data Parallel]] | [[AllGather]] | [[reduce-scatter]] | [[all-reduce]]
+相关: [[整体目录#54. DTensor 与 DeviceMesh|DTensor与DeviceMesh]] | [[DTensor]] | [[FSDP2]] | [[3D parallelism]] | [[torch.distributed]] | [[process group]] | [[NCCL通信拓扑]] | [[Megatron-LM]] | [[distributed checkpoint]] | [[Fully Sharded Data Parallel]] | [[AllGather]] | [[reduce-scatter]] | [[all-reduce]]

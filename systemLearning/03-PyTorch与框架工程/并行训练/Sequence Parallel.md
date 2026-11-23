@@ -1,17 +1,17 @@
 # Sequence Parallel
 
-> **所属章节**: [[并行训练]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#11. 并行训练|并行训练]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **别名**: Sequence Parallel / SP / 序列并行 / 激活分片 / AllGather-ReduceScatter 协同 TP
 > **难度**: 中高（需懂 [[Tensor Parallel]] + [[ColumnParallelLinear]]/[[RowParallelLinear]] + [[AllGather]]/[[reduce-scatter]]）
 
 
 ## 1. 一句话定义
 
-**Sequence Parallel（SP）** 是 [[Megatron-LM]] 对 [[Tensor Parallel]] 的**激活显存优化扩展**——把 TP 块**非切分区**（norm、dropout、softmax 等"本应 replicate 的激活"）沿 **sequence 维**也切分成 $T$ 片，每 rank 只持 $1/T$ 的 sequence 激活，把 [[ColumnParallelLinear]] 前向的输入由"replicate 激活"改为"先 `all-gather` 合 sequence 再算"、把 [[RowParallelLinear]] 前向末尾的 `all-reduce`（合完整输出）换成 **`reduce-scatter`**（合部分和后沿 sequence 切回分片，输出仍 sharded）。这样整个 transformer 层的激活（norm 区 + attention/MLP 区）几乎全部分片，activation memory 降 $\approx T$ 倍（大序列长模型的显存瓶颈），通信量从一次 `all-reduce` 变 `all-gather`+`reduce-scatter`（总量相近，但 all-gather 可与上游 overlap）。SP 只切"norm 区"激活（attention/MLP 的 matmul 区仍 TP 切 weight，激活在那是 replicated 输入），是 TP 的显存补充，不独立使用（与 TP 强耦合）。Ulysses/DeepSpeed-Ulysses 是 SP 的一种变体（沿 head 维切 + all-to-all），思路类似。
+**Sequence Parallel（SP）** 是 [[Megatron-LM]] 对 [[Tensor Parallel]] 的**激活显存优化扩展**——把 TP 块**非切分区**（norm、dropout 等 element-wise 算子的激活）沿 **sequence 维**也切分成 $T$ 片，每 rank 只持 $1/T$ 的 sequence 激活；[[ColumnParallelLinear]] 前向的输入改为"先 `all-gather` 合 sequence 再算"、[[RowParallelLinear]] 末尾的 `all-reduce` 换成 **`reduce-scatter`**（合部分和后沿 sequence 切回分片，输出仍 sharded）。这样整层激活（norm 区 + matmul 区临时合用完即散）几乎全部分片，activation memory 降 $\approx T$ 倍，通信总量相近（细算见 §3.7）。SP 只切"norm 区"激活、与 TP 强耦合不独立使用；Ulysses/DeepSpeed-Ulysses 是沿 head 维切 + all-to-all 的 SP 变体。
 
 > [!note] 论文出处（联网核实）
-> SP 出自 NVIDIA 论文 **"Reducing Activation Recomputation in Large Transformer Models"**（arXiv:2205.05198，Korthikanti, Casper, Lym, McAfee, Andersch, Shoeybi, Catanzaro，MLSys 2023）。该论文**同时提出两项技术**：① **Sequence Parallelism**（本笔记）；② **Selective Activation Recomputation**（重算 attention scores，见 §8.5）。两者叠加使激活显存降 **5×**、recompute 计算开销从 30-40% 降到 ~3%，530B 模型 2240 张 A100 上 MFU 从 42.1% → 54.2%（+29%）。实现已并入 Megatron-LM 与 NeMo-Megatron。
+> SP 出自 NVIDIA 论文 **"Reducing Activation Recomputation in Large Transformer Models"**（arXiv:2205.05198，Korthikanti, Casper, Lym, McAfee, Andersch, Shoeybi, Catanzaro，MLSys 2023）。该论文**同时提出两项技术**：① **Sequence Parallelism**（本笔记）；② **Selective Activation Recomputation**（重算 attention scores，见 §8.5）。实现已并入 Megatron-LM 与 NeMo-Megatron。
 
 > [!note] 三句话定位
 > - **是什么**：把 TP 块的 norm/dropout/softmax 区激活沿 sequence 维分片，配 all-gather（前向前）/reduce-scatter（前向后）协同 TP，activation 降 $T$ 倍。
@@ -55,7 +55,7 @@ TP 块原 all-reduce（合完整 $[B,S,d]$）→ SP 的 all-gather（合 sequenc
 
 ### 2.5 all-gather 可 overlap
 
-SP 的 all-gather（前向前合 sequence）可与上游计算 overlap（[[overlap strategy]]）。reduce-scatter（前向后切）也可 overlap。vs all-reduce 难 overlap（同层依赖）。通信可藏。
+SP 的 all-gather/reduce-scatter 可与上下游计算 overlap（vs all-reduce 难 overlap，同层依赖），详见 §4.5 与误区 4。
 
 ### 2.6 长序列/大 batch 的刚需
 
@@ -223,10 +223,10 @@ y_shard = scatter_to_sequence_parallel_region(y_partial)  # reduce-scatter -> [B
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：SP 是独立并行
-> SP 不独立。是 TP 的扩展（norm 区激活切），matmul 区仍 TP。无 TP 的 SP 无意义（不切 weight，全 replicate，省得少）。SP 必须配 TP。
+> SP 不独立，是 TP 的扩展（norm 区激活切），matmul 区仍 TP。无 TP 的 SP 无意义（省得少），见 §3.6。
 
 > [!warning] 误区 2：SP 切 attention 内部
-> SP 不切 attention 内部（QK^T/softmax/PV 需完整 sequence，每 head 算所有 token）。SP 只切 norm 区（element-wise 可切）。attention 前 all-gather 合 sequence 用，attention 用完整 sequence 算。
+> SP 不切 attention 内部（QK^T/softmax/PV 需完整 sequence），只切 norm 区（element-wise 可切）；attention 前 all-gather 合回完整 sequence，见 §3.10。
 
 > [!warning] 误区 3：SP 通信比 TP 多
 > 通信量相近（all-gather+reduce-scatter $\approx$ all-reduce）。SP 用相近通信换显存 $T$ 倍省。不是"多通信换显存"，是"等通信换显存"。
@@ -260,7 +260,7 @@ SP 切 dropout 区（dropout 是 element-wise，可逐 sequence 片算）。但 
 
 ### 8.4 内容来源
 
-Sequence Parallel 出自 NVIDIA 论文 **"Reducing Activation Recomputation in Large Transformer Models"**（arXiv:2205.05198，Korthikanti et al., MLSys 2023），实现见 `megatron/core/tensor_parallel/mappings.py`（`gather_from_sequence_parallel_region` / `reduce_scatter_to_sequence_parallel_region`）与 `layers.py`（`ColumnParallelLinear`/`RowParallelLinear` 的 `sequence_parallel` 选项）。与 TP 的协同、g/ḡ 算子推导见论文 §4.2.2。DeepSpeed-Ulysses 见其论文。与 [[gradient checkpointing]] 的叠加见 [[gradient checkpointing]]。
+论文出处与作者见 §1 callout（arXiv:2205.05198，MLSys 2023）；实现见 `megatron/core/tensor_parallel/mappings.py`（`gather_from_sequence_parallel_region` / `reduce_scatter_to_sequence_parallel_region`）与 `layers.py`（`ColumnParallelLinear`/`RowParallelLinear` 的 `sequence_parallel` 选项）。与 TP 的协同、g/ḡ 算子推导见论文 §4.2.2。DeepSpeed-Ulysses 见其论文。与 [[gradient checkpointing]] 的叠加见 [[gradient checkpointing]]。
 
 ### 8.5 Selective Activation Recomputation（论文的姊妹技术，联网核实）
 

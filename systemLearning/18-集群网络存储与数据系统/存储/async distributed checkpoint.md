@@ -1,14 +1,14 @@
 # async distributed checkpoint
 
-> **所属章节**: [[存储]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#94. 存储|存储]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: async ckpt / 异步 checkpoint / background save / 后台保存 / 训练不阻塞 ckpt / async save
 > **难度**: 中（需懂 [[distributed checkpoint]] + [[state_dict分片]] + [[训练显存估计]] + [[本地NVMe与对象存储]] + 显存/带宽模型）
 
 
 ## 1. 一句话定义
 
-**async distributed checkpoint（异步 checkpoint）** 是把大模型 checkpoint 的**落盘（写 NVMe / 上传对象存储）放到后台线程或独立进程**、**训练不等它就继续跑下一 step** 的策略——因为大模型 ckpt 极大（70B bf16 权重 140 GB、含 fp32 master + Adam(m,v) 全状态约 700–980 GB，见 [[训练显存估计]]），**同步保存**会把训练卡住几十秒到分钟，GPU 空转烧钱；async ckpt 的机制是**先把当前参数/优化器状态做一个快照副本（snapshot copy，detach+clone 到独立显存/内存）**，保证落盘期间原始参数继续被优化器更新也不会污染 ckpt 的**一致性**，然后**后台线程把快照异步写盘 / 传对象存储**，落盘完成后再通知（回调 / 标志位）训练侧。**关键认知**：不能简单异步——因为参数每 step 都在更新，若直接后台引用原 state_dict 会读到"半新半旧"的不一致权重，必须先 **snapshot 保证一致性**；与 [[distributed checkpoint]] 的关系是分工而非同义——后者是 **PyTorch DTensor 元数据跨拓扑 resharding 的保存格式**（解决"换 GPU 数/并行度时 ckpt 怎么存/载"），本条讲的是**落盘的异步调度策略**（解决"存盘不卡训练"），两者正交可叠加。
+**async distributed checkpoint（异步 checkpoint）** 是把大模型 checkpoint 的**落盘（写 NVMe / 上传对象存储）放到后台线程或独立进程**、**训练不等它就继续跑下一 step** 的策略——因为大模型 ckpt 极大（70B bf16 权重 140 GB、含 fp32 master + Adam(m,v) 全状态约 700–980 GB，见 [[训练显存估计]]），**同步保存**会把训练卡住几十秒到分钟，GPU 空转烧钱；async ckpt 的机制是**先把当前参数/优化器状态做一个快照副本（snapshot copy，detach+clone 到独立显存/内存）**保证一致性（否则后台会读到"半新半旧"的更新中权重，见 §2.3），然后**后台线程把快照异步写盘 / 传对象存储**，落盘完成后再通知（回调 / 标志位）训练侧。与 [[distributed checkpoint]] 的关系是分工而非同义——后者是 **PyTorch DTensor 元数据跨拓扑 resharding 的保存格式**（解决"换 GPU 数/并行度时 ckpt 怎么存/载"），本条讲的是**落盘的异步调度策略**（解决"存盘不卡训练"），两者正交可叠加（对比见 §3.5）。
 
 > [!note] 三句话定位
 > - **是什么**：ckpt 落盘放后台，训练不等就跑下一 step；落盘前先 snapshot 保证一致性。
@@ -35,7 +35,7 @@ $T_{\text{save}}=D/BW_{\text{w}}$。700 GB 写单盘 NVMe 3 GB/s → ~233 s；�
 分布式训练每 rank 只存自己的 state 分片（[[state_dict分片]] / [[distributed checkpoint]]），多 rank 并发写各自文件。async ckpt 还需协调：所有 rank 的快照在**同一 step** 取（barrier 保证 step 一致），各自后台写，全部写完后才算这次 ckpt 完成（rank 0 汇总标志）。
 
 > [!warning] 误区：async ckpt 就是 `torch.save` 放线程里
-> 不够。直接放线程会读到不一致的更新中权重。必须先 snapshot（detach+clone 快照），后台写的是快照。否则 ckpt 损坏。
+> 不够——直接放线程会读到更新中的不一致权重，必须先 snapshot（机制见 §2.3，同误区 1）。
 
 
 ## 3. 核心概念详解
@@ -201,7 +201,7 @@ def save_two_stage(state, step, local_dir, s3_bucket, s3_prefix):
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[state_dict分片]]（每 rank 存自己分片）、[[distributed checkpoint]]（存什么格式）、[[训练显存估计]]（ckpt 数据量）、[[本地NVMe与对象存储]]（落盘目标）。
-- **下游（应用）**: 大模型训练 ckpt 不阻塞、RL 框架（[[verl]] / Megatron）actor 训练连续、配合 [[checkpoint转换]] 导出推理格式。
+- **下游（应用）**: 大模型训练 ckpt 不阻塞、RL 框架（verl / Megatron）actor 训练连续、配合 [[checkpoint转换]] 导出推理格式。
 - **对比 / 易混**:
   - **async ckpt vs [[distributed checkpoint]]**：前者是落盘调度（何时存不卡训练），后者是存/载格式（跨拓扑 reshard）。正交可叠加。
   - **async ckpt vs [[offloading (CPU-NVMe)]]**：offload 是 step 间把 state 卸 NVMe 换显存（高频 prefetch）；async ckpt 是周期性保存整份 ckpt（低频）。都涉及 NVMe，但频率/目的不同。
@@ -211,7 +211,7 @@ def save_two_stage(state, step, local_dir, s3_bucket, s3_prefix):
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：async 就是 `torch.save` 放线程
-> 不够。参数在更新，直接后台引用原 state_dict 会读到不一致权重。必须先 snapshot（detach+clone）保证一致性。
+> 不够（机制见 §2.3）。参数每 step 在更新，必须先 snapshot（detach+clone）保证一致性，否则 ckpt 损坏。
 
 > [!warning] 误区 2：async ckpt 不占额外内存
 > snapshot 至少多一份 state 副本（700 GB 级），CPU 内存/显存要预留。分片 + 流式写盘可降低峰值，但仍有中转代价。
@@ -220,7 +220,7 @@ def save_two_stage(state, step, local_dir, s3_bucket, s3_prefix):
 > 必须跑赢下次保存间隔 $D/BW < N\cdot T_{\text{step}}$，否则快照积压撑爆内存/磁盘。带宽不够要加 $N$ 或多盘。
 
 > [!warning] 误区 4：async ckpt 和 distributed checkpoint 是一回事
-> 不是。distributed checkpoint 管格式/跨拓扑 reshard，async 管何时落盘。正交。Megatron 可同时用 DCP 格式 + async 调度。
+> 不是（分工对比见 §3.5）。Megatron 可同时用 DCP 格式 + async 调度。
 
 > [!warning] 误区 5：snapshot 用 `v.clone()` 不够
 > `clone()` 复制值但不 detach 仍可能共享计算图/梯度。应 `detach().clone()` 切断图，且最好 `.cpu()` 或移到独立 buffer，避免显存占住。
@@ -240,11 +240,11 @@ CPU 密集（如 CPU 上的 optimizer state 序列化）用多进程避 GIL；�
 
 ### 8.2 与 RL 框架的结合
 
-verl 等 RL 框架训练循环里 actor/critic 频繁更新，ckpt 大，async save 让训练不阻塞，rollout 可继续。权重同步（[[权重同步]]）与 ckpt save 配合：save 后可触发权重下发到 rollout 引擎。
+verl 等 RL 框架训练循环里 actor/critic 频繁更新，ckpt 大，async save 让训练不阻塞，rollout 可继续。权重同步（[[整体目录#82. 权重同步|权重同步]]）与 ckpt save 配合：save 后可触发权重下发到 rollout 引擎。
 
 ### 8.3 内容来源
 
 ckpt 数据量与落盘时间来自 [[训练显存估计]] 与 [[本地NVMe与对象存储]] 的带宽模型。PyTorch `torch.distributed.checkpoint.async_save`、Megatron `--async-save` 为真实 API。snapshot 一致性、两段式本地+对象存储策略参考 DeepSpeed/Megatron/verl 工程实践。具体带宽/延迟随硬件，关键数量级（秒级 vs 分钟级、GB/s）稳定。
 
 ---
-相关: [[存储]] | [[distributed checkpoint]] | [[state_dict分片]] | [[checkpoint转换]] | [[训练显存估计]] | [[本地NVMe与对象存储]] | [[offloading (CPU-NVMe)]] | [[ZeRO (DeepSpeed)]] | [[FLOPs计算]] | [[batch与mini-batch]]
+相关: [[整体目录#94. 存储|存储]] | [[distributed checkpoint]] | [[state_dict分片]] | [[checkpoint转换]] | [[训练显存估计]] | [[本地NVMe与对象存储]] | [[offloading (CPU-NVMe)]] | [[ZeRO (DeepSpeed)]] | [[FLOPs计算]] | [[batch与mini-batch]]

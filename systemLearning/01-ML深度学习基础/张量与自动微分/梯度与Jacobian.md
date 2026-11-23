@@ -1,7 +1,7 @@
 # 梯度与Jacobian
 
-> **所属章节**: [[张量与自动微分]]
-> **所属模块**: [[01-ML深度学习基础]]
+> **所属章节**: [[整体目录#1. 张量与自动微分|张量与自动微分]]
+> **所属模块**: [[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 > **难度**: 进阶
 
 ## 1. 一句话定义
@@ -174,11 +174,11 @@ print(tangents)             # J·[1,1,1] = [2,4,6]·[1,1,1] = 12
 
 ### 8.3 自然梯度 / Fisher 信息
 
-不直接走 $-\nabla L$，而走 $-F^{-1}\nabla L$（$F$ 为 Fisher 信息矩阵），考虑了参数空间的"概率几何"。与 KL 散度控制、TRPO/KL penalty 相关，见 [[PPO]] 与 [[KL penalty]]。
+不直接走 $-\nabla L$，而走 $-F^{-1}\nabla L$（$F$ 为 Fisher 信息矩阵），考虑了参数空间的"概率几何"。与 KL 散度控制、TRPO/KL penalty 相关，见 [[整体目录#15. PPO（核心）|PPO]] 与 [[KL penalty与KL control|KL penalty]]。
 
 ### 8.4 梯度的数值估计
 
 RL 里 reward 不可微，无法用 autograd 拿 $\nabla_\theta J$，于是用**梯度估计（gradient estimator）**：$\nabla_\theta \mathbb{E}[R] = \mathbb{E}[\nabla_\theta \log\pi \cdot R]$（REINFORCE/score function estimator）。这是 policy gradient 的数学根基。
 
 ---
-相关: [[张量与自动微分]]、[[autograd机制]]、[[backward过程]]
+相关: [[整体目录#1. 张量与自动微分|张量与自动微分]]、[[autograd机制]]、[[backward过程]]

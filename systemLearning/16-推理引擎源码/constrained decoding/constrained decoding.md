@@ -1,14 +1,14 @@
 # constrained decoding
 
-> **所属章节**: [[constrained decoding]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#74. constrained decoding|constrained decoding]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: constrained decoding / 约束解码 / logit mask / logit masking / guided decoding / FSM-guided generation / grammar-guided decoding / 约束采样
 > **难度**: 中（需懂 [[autoregressive decoding]] + [[采样策略]] + [[logits generation]] + [[tokenization]]）
 
 
 ## 1. 一句话定义
 
-**constrained decoding（约束解码）** 是 LLM [[autoregressive decoding|自回归生成]] 时的一种**采样期干预技术**——在每一步对词表做采样之前，根据某个外部约束（语法 / 格式 / 词表子集），把"违反约束的 token"的 **logit 置为 $-\infty$**，从而令其 softmax 概率严格为 0，使模型**只能在合法 token 子集中采样**，最终输出 **100% 满足约束**的序列。它是 [[structured output]]（结构化输出）的**底层技术手段总称**，而 structured output 是它的**应用目标**（保证输出是合法 JSON / 正则 / EBNF / schema）。在 vLLM / SGLang 等推理引擎里，它以 **logits processor 钩子** 的形式挂进 [[logits generation]] 与 [[采样策略]] 之间。
+**constrained decoding（约束解码）** 是 LLM [[autoregressive decoding|自回归生成]] 时的一种**采样期干预技术**——在每一步对词表做采样之前，根据某个外部约束（语法 / 格式 / 词表子集），把"违反约束的 token"的 **logit 置为 $-\infty$**，从而令其 softmax 概率严格为 0，使模型**只能在合法 token 子集中采样**，最终输出 **100% 满足约束**的序列。它是 [[structured output]]（结构化输出，保证输出是合法 JSON / 正则 / EBNF / schema）的**底层技术手段**。在 vLLM / SGLang 等推理引擎里，它以 **logits processor 钩子** 的形式挂进 [[logits generation]] 与 [[采样策略]] 之间。
 
 > [!note] 三句话定位
 > - **是什么**：采样前把违反约束的 token logit 置 $-\infty$，令其概率为 0，模型只能在合法集内采。
@@ -353,16 +353,16 @@ print(out[0].outputs[0].text)
 ## 7. 常见误区与易错点
 
 > [!warning] 误区1：约束解码 = greedy
-> 错。约束只缩小候选集，采样策略照旧。完全可以约束 + temperature=1.0 随机采（合法集内随机）。greedy 只是合法集内 argmax 的一种特例。
+> 错。约束只缩小候选集，采样策略照旧（见 3.4）。完全可以约束 + temperature=1.0 随机采（合法集内随机）。
 
 > [!warning] 误区2：约束解码能提升模型"质量"
 > 不一定。约束只保证**结构合法**，不保证**内容正确**。模型可能输出合法但语义错的 JSON（`{"age": -999}` 合法但荒谬）。语义质量仍靠模型本身 + prompt。
 
 > [!warning] 误区3：mask 全 0 会优雅降级
-> 不会，会 `nan`。若约束矛盾（schema 写死、FSM 死锁，某状态无合法 token），softmax 出 nan 导致整 batch 崩。引擎必须在编译期校验可达性 / 提供 fallback（如允许任意 token + 警告）。
+> 不会，会 `nan`（见 4.1 数值实现 note）。引擎必须在编译期校验可达性 / 提供 fallback（如允许任意 token + 警告）。
 
 > [!warning] 误区4：token 级 mask = 字符级 mask
-> 错。FSM 是字符级转移，LLM 采 token（多字符、BPE 合并、UTF-8 多字节）。必须做 **token 对齐**：预计算每个 token 在每个 FSM 状态下是否合法。这是 outlines/xgrammar 的核心工程，不是简单 set 查询。
+> 错。FSM 是字符级转移，LLM 采 token（多字符、BPE 合并、UTF-8 多字节），必须做 **token 对齐**（见 3.3 note 与 8.2）。
 
 > [!tip] 实践：约束越紧，多样性越低
 > 约束把概率质量重分配给合法集。约束太紧（如 schema 字段极多）→ 合法集极小 → 采样几乎 greedy → 输出高度重复、缺乏创造性。生成代码 / JSON 宜紧，生成创意文本不宜上约束。
@@ -375,7 +375,7 @@ print(out[0].outputs[0].text)
 
 ### 8.1 mask 计算的 CPU 开销与 GPU sync
 
-每步要：① 在 CPU 上跑 FSM / grammar engine 算 `legal_tokens(state)`（涉及词表遍历、状态查表）；② 把 bool mask 传到 GPU；③ `logits.masked_fill`；④ 采样后把采到的 token 传回 CPU 推进状态。**②④是 CPU↔GPU 往返**，每 token 两次 sync，破坏 [[CUDA Graph执行|CUDA Graph]] 的捕获（Graph 要求静态控制流，mask 每步变）。xgrammar 用 **bitmask + GPU kernel** 把 mask 计算搬上 GPU，降到 near-zero overhead（其论文卖点）。vLLM v1 的 structured output worker 也在 GPU 端维护 grammar state 以减 sync。
+每步要：① 在 CPU 上跑 FSM / grammar engine 算 `legal_tokens(state)`（涉及词表遍历、状态查表）；② 把 bool mask 传到 GPU；③ `logits.masked_fill`；④ 采样后把采到的 token 传回 CPU 推进状态。**②④是 CPU↔GPU 往返**，每 token 两次 sync，破坏 [[整体目录#71. CUDA Graph 执行|CUDA Graph]] 的捕获（Graph 要求静态控制流，mask 每步变）。xgrammar 用 **bitmask + GPU kernel** 把 mask 计算搬上 GPU，降到 near-zero overhead（其论文卖点）。vLLM v1 的 structured output worker 也在 GPU 端维护 grammar state 以减 sync。
 
 ### 8.2 token 对齐的预计算
 
@@ -395,7 +395,7 @@ guidance（微软）库走另一路：用"闭标签"语法 + token healing，部
 
 ### 8.6 SGLang 的实现（待核实具体参数名）
 
-SGLang 的 `SamplingParams` 支持 `json_schema` / `regex` / `ebnf`（EBNF 文法）/ `choice` 等字段（参数名以官方文档为准，待核实），server 端 OpenAI 兼容接口经 `extra_body` 传。默认 grammar backend 为 **xgrammar**（2024/11 起 xgrammar 官方宣布集成进 SGLang），也可选 outlines / llguidance。底层同样是 logits processor 钩子，挂进 [[model runner]] 的 sampler 前。
+SGLang 的 `SamplingParams` 支持 `json_schema` / `regex` / `ebnf`（EBNF 文法）/ `choice` 等字段（参数名以官方文档为准，待核实），server 端 OpenAI 兼容接口经 `extra_body` 传。默认 grammar backend 为 **xgrammar**（2024/11 起 xgrammar 官方宣布集成进 SGLang），也可选 outlines / llguidance。
 
 ---
 相关: [[structured output]] | [[采样策略]] | [[autoregressive decoding]] | [[logits generation]] | [[beam search]] | [[speculative decoding]] | [[tokenization]] | [[vLLM scheduler]] | [[model runner]] | [[OpenAI API server]]

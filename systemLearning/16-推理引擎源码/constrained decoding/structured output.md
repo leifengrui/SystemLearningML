@@ -1,7 +1,7 @@
 # structured output
 
-> **所属章节**: [[constrained decoding]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#74. constrained decoding|constrained decoding]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: structured output / 结构化输出 / structured generation / guided decoding / guided generation / grammar-constrained generation / schema-constrained output
 > **难度**: 中（需懂 [[constrained decoding]] + [[autoregressive decoding]] + [[logits generation]] + [[tokenization]]）
 
@@ -125,7 +125,7 @@ client.chat.completions.create(
 ### 3.8 性能影响（mask 计算开销、GPU sync）
 
 - **CPU 开销**：每步在 CPU 跑 FSM/grammar engine 算 mask（xgrammar 用 GPU kernel 缓解）。
-- **GPU sync**：mask 传 GPU、token 传回 CPU 推进状态，每步两次 CPU↔GPU 往返，破坏 [[CUDA Graph执行|CUDA Graph]] 捕获（控制流每步变）。xgrammar 的 GPU-side state 维护就是为减这个 sync。
+- **GPU sync**：mask 传 GPU、token 传回 CPU 推进状态，每步两次 CPU↔GPU 往返，破坏 [[整体目录#71. CUDA Graph 执行|CUDA Graph]] 捕获（控制流每步变）。xgrammar 的 GPU-side state 维护就是为减这个 sync。
 - **吞吐**：JSON 生成 xgrammar 已做到 near-zero overhead（其论文）；复杂 CFG / 大 schema 仍有可见降速（10–30% 量级，待核实具体数）。
 - **首 token 延迟**：schema 编译 + token 对齐表预计算一次性开销（几秒级，cache 复用）。
 
@@ -156,13 +156,7 @@ $$
 
 ### 4.2 logit mask → 概率为 0（同 [[constrained decoding]]）
 
-mask $\mathbf{m}\in\{0,1\}^{|V|}$，$z'_i=m_i z_i+(1-m_i)(-\infty)$，softmax：
-
-$$
-p_i=\frac{e^{z'_i}}{\sum_j e^{z'_j}}\quad\Rightarrow\quad p_i=0\ \text{当}\ m_i=0
-$$
-
-（$e^{-\infty}=0$，非法 token 概率严格 0；合法 token 概率在合法集上 renormalize。）推导细节见 [[constrained decoding]] §4.1。
+mask $\mathbf{m}\in\{0,1\}^{|V|}$，$z'_i=m_i z_i+(1-m_i)(-\infty)$，softmax 后 $p_i=0$ 当 $m_i=0$（$e^{-\infty}=0$），合法 token 概率在合法集上 renormalize。推导细节见 [[constrained decoding]] §4.1。
 
 ### 4.3 FSM / CFG 状态转移
 
@@ -307,10 +301,10 @@ matcher = xgr.GrammarMatcher(compiled)
 > 错。只保证**结构合法**（是合法 JSON / 符合 schema 字段名类型），不保证**语义正确**。`{"age":-999}` 合法但荒谬。语义质量仍靠模型 + prompt。
 
 > [!warning] 误区2：structured output 与 constrained decoding 是同义词
-> 概念上不同：constrained decoding 是**技术手段**（logit mask / FSM / grammar engine 的统称），structured output 是**应用目标**（输出符合 schema）。引擎文档常混用，但严谨说"结构化输出 = 约束解码 + 语法编译 + 接口封装"。详见 [[constrained decoding]] §3 与本条 §3.9。
+> 概念上不同：前者是**应用目标**，后者是**技术手段**。详见本条 §3.9 与 [[constrained decoding]]。
 
 > [!warning] 误区3：用旧的 guided_json 参数
-> vLLM v0.12.0 起移除 `guided_json` / `guided_regex` / `guided_choice` / `guided_grammar` / `guided_whitespace_pattern` / `structural_tag` / `guided_decoding_backend`。新代码用 `StructuredOutputsParams(...)` 或 `extra_body={"structured_outputs":{...}}`，启动用 `--structured-outputs-config.backend=...` 选后端。
+> 已移除，见 3.7 的 warning。新代码用 `StructuredOutputsParams(...)` 或 `extra_body={"structured_outputs":{...}}`，启动用 `--structured-outputs-config.backend=...` 选后端。
 
 > [!warning] 误区4：正则用 Python re 语法
 > 不同 backend 正则方言不同：xgrammar / guidance / outlines 用 **Rust 风格正则**（`regex` crate，不支持回溯、反向引用），lm-format-enforcer 用 Python `re`。跨 backend 迁移正则可能失效（如 `\d` vs `[0-9]`、lookahead 不支持）。vLLM 文档明确提示这点。

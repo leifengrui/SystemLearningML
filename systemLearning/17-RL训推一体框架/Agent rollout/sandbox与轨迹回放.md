@@ -1,7 +1,7 @@
 # sandbox与轨迹回放
 
-> **所属章节**: [[Agent rollout]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#87. Agent rollout|Agent rollout]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: sandbox / 沙箱 / 环境状态隔离 / trajectory replay / 轨迹回放 / env state isolation / 多轮环境隔离 / action-observation replay / observation replay / 重算 logp 时的 observation 还原
 > **难度**: 高（需懂 [[多轮Agent rollout与tool calling]]、[[rollout train reference logprob一致性]]、[[R3 rollout routing replay]]、[[verifier与function reward]]、[[synchronous与asynchronous rollout]]、[[rollout worker]]、[[sandbox与轨迹回放]]）
 
@@ -10,10 +10,9 @@
 
 ## 1. 一句话定义
 
-**sandbox 与轨迹回放** 是 [[多轮Agent rollout与tool calling]] 的两个关键工程支柱——① **sandbox（沙箱 / 环境状态隔离）**：在并行采 $N$ 条多轮 trajectory 时，**每条 trajectory 的环境状态必须独立隔离**——代码执行的全局变量、文件系统改动、网络会话、数据库连接等不能跨 trajectory 串扰，否则 trajectory A 调 `os.environ["X"]=1` 会污染 trajectory B 的代码执行结果，observation 错乱、reward 算错；隔离手段是**容器（Docker namespace）/ 进程（subprocess）/ cgroups（资源限制）/ seccomp（系统调用白名单）**，并配**超时与 CPU/内存/网络资源上限**防止恶意/死循环代码拖垮 rollout 池。② **轨迹回放（trajectory replay / observation replay）**：在 trainer 端**重算 logp 时要还原 rollout 时 LLM 看到的完整 context**——因为多轮 trajectory 的 context 里夹着 env 返回的 observation token，这些 token 不是 LLM 生成的、不进梯度，但 LLM 生成 $A_k$ 时**依赖**它们（context 包含 $O_1,\ldots,O_{k-1}$）。trainer 用新 $\theta_{new}$ 重算 $\log\pi_{\theta_{new}}$ 时，必须把 rollout 时记下的 observation **原样拼回 context**，否则 LLM token 的 logp 算错（context 对不上）。回放 vs 重算的关键区分：**回放只重现 env 输出（observation 不变，因为 env 不是 $\pi_\theta$ 决定的）、重算 logp 用新 $\theta$（LLM token 的 logp 随 $\theta$ 变）**——observation 是确定性回放、logp 是用新权重重算。它与 [[R3 rollout routing replay]] 都叫"回放"但对象不同：**R3 回放的是 MoE 的路由选择（专家索引），本条回放的是 env 的 observation（环境输出）**。是 [[多轮Agent rollout与tool calling]] §3.4 trajectory 结构与 §4.2 logp mask 的工程落地——让"多轮 trajectory 能并行采、能在 trainer 端忠实重算 logp"的两块基础设施。
+**sandbox 与轨迹回放** 是 [[多轮Agent rollout与tool calling]] 的两个关键工程支柱——① **sandbox（沙箱 / 环境状态隔离）**：在并行采 $N$ 条多轮 trajectory 时，**每条 trajectory 的环境状态必须独立隔离**——代码执行的全局变量、文件系统改动、网络会话、数据库连接等不能跨 trajectory 串扰，否则 trajectory A 调 `os.environ["X"]=1` 会污染 trajectory B 的代码执行结果，observation 错乱、reward 算错；隔离手段是**容器（Docker namespace）/ 进程（subprocess）/ cgroups（资源限制）/ seccomp（系统调用白名单）**，并配**超时与 CPU/内存/网络资源上限**防止恶意/死循环代码拖垮 rollout 池。② **轨迹回放（trajectory replay / observation replay）**：在 trainer 端**重算 logp 时要还原 rollout 时 LLM 看到的完整 context**——因为多轮 trajectory 的 context 里夹着 env 返回的 observation token，这些 token 不是 LLM 生成的、不进梯度，但 LLM 生成 $A_k$ 时**依赖**它们（context 包含 $O_1,\ldots,O_{k-1}$）。trainer 用新 $\theta_{new}$ 重算 $\log\pi_{\theta_{new}}$ 时，必须把 rollout 时记下的 observation **原样拼回 context**，否则 LLM token 的 logp 算错（context 对不上）。回放 vs 重算的关键区分：**回放只重现 env 输出（observation 不变，因为 env 不是 $\pi_\theta$ 决定的）、重算 logp 用新 $\theta$（LLM token 的 logp 随 $\theta$ 变）**。它与 [[R3 rollout routing replay]] 都叫"回放"但对象不同：**R3 回放的是 MoE 的路由选择（专家索引），本条回放的是 env 的 observation（环境输出）**。是 [[多轮Agent rollout与tool calling]] §3.4 trajectory 结构与 §4.2 logp mask 的工程落地——让"多轮 trajectory 能并行采、能在 trainer 端忠实重算 logp"的两块基础设施。
 
 > [!note] 三句话定位
-> - **是什么**：① sandbox 给每条并行 trajectory 一个隔离的 env（容器/进程/cgroups/seccomp，超时+资源限），防状态串扰；② 轨迹回放把 rollout 时 env 返回的 observation 原样拼回 context，让 trainer 用新 θ 重算 logp 时 context 与 rollout 时一致（observation 确定性回放、logp 用新权重重算）。
 > - **为什么**：并行采 N 条 trajectory 若共享 env 状态会互相污染（trajectory A 改的全局变量影响 B），observation/reward 错乱；trainer 重算 logp 若不还原 observation，LLM token 的 context 对不上、logp 算错 → ratio 失真 → 梯度有偏（[[rollout train reference logprob一致性]] 在多轮的特化）。
 > - **与 [[R3 rollout routing replay]] 关系**：都叫"回放"但 R3 回放 MoE 路由（专家索引，保训推选同专家），本条回放 env observation（环境输出，保重算 logp 时 context 一致）。对象不同，机制也不同。
 
@@ -145,7 +144,7 @@ trajectory["observations"] = [obs1, obs2, ...]   # rollout 时记
 ```
 
 > [!tip] 实践：优先记 observation 文本而非种子
-> RL 的 env 常不可复现（搜索 API 结果每次不同、代码执行有副作用、网络波动）。记种子要求 env 给定种子+action 序列 observation 唯一——网络 API 做不到。故**主流是记 observation 文本**，trainer 回放时直接拼回，不重跑 env。简单、稳健、env 不可复现也能用。代价是 observation 文本占存储（trajectory 越长越大），但比重跑 env 靠谱。
+> 记种子要求 env 给定种子+action 序列 observation 唯一——网络 API 做不到。代价是 observation 文本占存储（trajectory 越长越大），但比重跑 env 靠谱。
 
 ### 3.5 与 R3 rollout routing replay 的区分
 
@@ -379,7 +378,7 @@ class DockerSandbox:
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[多轮Agent rollout与tool calling]]（sandbox 与回放是多轮 rollout 的两个支柱）、[[verifier与function reward]]（code sandbox 是 function reward 的执行环境，本条是其在多轮并行场景的强化）、[[rollout train reference logprob一致性]]（回放是 logp 一致性在多轮的特化——observation 回放保 context 一致）、[[rollout worker]]（rollout 端要管理 sandbox 池与 observation 记录）。
-- **下游（应用）**: [[synchronous与asynchronous rollout]]（异步采样下 sandbox 与回放更复杂——trajectory 跨 θ 版本，observation 仍按各自版本记）、[[sequence packing与动态采样]]（多条多轮 trajectory packing 时 observation mask + block-diagonal 隔离）、[[RL worker故障恢复]]（sandbox 崩了要能续、observation 回放支持 checkpoint 恢复）、[[17-RL训推一体框架]]（多轮 Agent RL 的基础设施）。
+- **下游（应用）**: [[synchronous与asynchronous rollout]]（异步采样下 sandbox 与回放更复杂——trajectory 跨 θ 版本，observation 仍按各自版本记）、[[sequence packing与动态采样]]（多条多轮 trajectory packing 时 observation mask + block-diagonal 隔离）、[[RL worker故障恢复]]（sandbox 崩了要能续、observation 回放支持 checkpoint 恢复）、[[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]（多轮 Agent RL 的基础设施）。
 - **对比 / 易混**:
   - **[[R3 rollout routing replay]] vs 本条 trajectory replay**：R3 回放 MoE 路由（专家索引，保训推选同专家），本条回放 env observation（环境输出，保重算 logp context 一致）。对象、目的、机制均不同。见 §3.5。
   - **sandbox（状态隔离）vs checkpoint（状态保存）**：sandbox 防并行 trajectory 间串扰（空间隔离），checkpoint 防故障后状态丢失（时间保存）。一个防并发污染、一个防崩溃丢失。
@@ -392,14 +391,8 @@ class DockerSandbox:
 > [!warning] 误区 1：多轮 rollout 共享一个 env 实例
 > 错。共享 env 让 trajectory 间状态串扰（A 改的全局变量影响 B）。必须**每条 trajectory 独立 sandbox 实例**（独立进程/容器）。即使 env "看起来无状态"（如计算器），代码执行类 env 一定有状态（全局变量、文件、import 缓存）。默认隔离，别赌无状态。
 
-> [!warning] 误区 2：回放 = 重跑 env
-> 错。回放是**重放已记录的 observation 文本**，不是重新调 env。env 可能不可复现（网络 API、随机、有状态）。记 observation 文本、原样拼回。除非 env 是确定性可复现的（游戏环境 + 种子），才重跑。主流是记文本。见 §3.4、§2.4。
-
-> [!warning] 误区 3：observation 可以截断/改写以省存储
-> 错。回放要求 observation **原样**——截断让 $c^{\text{train}}\ne c^{\text{rollout}}$，logp 算错。要省存储应在 rollout 时就截断（LLM 看截断版、回放也截断版，一致），不能 rollout 看全文、回放截断。见 §4.5。
-
-> [!warning] 误区 4：subprocess + 禁 import 就是沙箱
-> 不够。`sys.modules[m]=None` 挡不住 `__import__('o'+'s')`、`builtins.__import__`、`ctypes` 直接 syscall。生产级必须 Docker 容器 + cgroups + seccomp。详见 [[verifier与function reward]] §3.4。原型可 subprocess，生产别。
+> [!warning] 误区 2：subprocess + 禁 import 就是沙箱
+> 不够。`sys.modules[m]=None` 挡不住 `__import__('o'+'s')`、`builtins.__import__`、`ctypes` 直接 syscall。生产级必须 Docker 容器 + cgroups + seccomp。详见 [[verifier与function reward]] §3.4。原型可 subprocess，生产别。（"回放=重跑 env"与"observation 截断"两个误区见 §2.4、§4.5 的 callout。）
 
 > [!tip] 实践：沙箱池化降启动开销
 > Docker 容器启动 100ms-1s，若 trajectory 短、每条都启容器，$T_{\text{init}}$ 占比大。解法：**预启动一批容器池**，采 trajectory 时从池取、用完归还复用（不 `--rm` 销毁、而是 reset 状态后复用）。或用 subprocess/轻量沙箱降开销。见 §4.4、§8.2。
@@ -481,4 +474,4 @@ MoE 模型做多轮 Agent RL 时，trainer 重算 logp 需**同时**：
 sandbox 与回放设计综合自多轮 Agent RL 工程实践（verl/OpenRLHF code rollout、SWE-agent 沙箱）与 [[verifier与function reward]] §3.4（沙箱执行安全隔离）。observation 回放与 logp 一致性的关系基于 [[rollout train reference logprob一致性]] 的 recompute 体系在多轮的特化。与 [[R3 rollout routing replay]] 的区分基于 R3（arXiv:2510.11370）回放 MoE 路由、本条回放 env observation 的对象差异。沙箱池化、cgroups/seccomp/namespace 层级综合自容器安全标准。verl 多轮数据结构的具体字段以最新官方代码为准，已标注待核实项。截至 2026-07。
 
 ---
-相关: [[Agent rollout]] | [[多轮Agent rollout与tool calling]] | [[RL worker故障恢复]] | [[verifier与function reward]] | [[rollout train reference logprob一致性]] | [[R3 rollout routing replay]] | [[synchronous与asynchronous rollout]] | [[sequence packing与动态采样]] | [[rollout worker]] | [[17-RL训推一体框架]]
+相关: [[整体目录#87. Agent rollout|Agent rollout]] | [[多轮Agent rollout与tool calling]] | [[RL worker故障恢复]] | [[verifier与function reward]] | [[rollout train reference logprob一致性]] | [[R3 rollout routing replay]] | [[synchronous与asynchronous rollout]] | [[sequence packing与动态采样]] | [[rollout worker]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

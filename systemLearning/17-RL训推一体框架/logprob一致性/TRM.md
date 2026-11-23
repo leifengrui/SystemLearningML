@@ -1,7 +1,7 @@
 # TRM
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: Trust Region Masking / 序列级信任域 masking / 长程 trust region
 > **难度**: 高（需懂 [[importance sampling与off-policy correction]]、[[PPO clipped objective]]、[[rollout train reference logprob一致性]]、trust region / Kakade-Langford 性能差恒等式）
@@ -133,4 +133,4 @@ def trm_mask(kl_per_pos, delta=0.05):
 $O(T^2)$ vacuous 推导、$B_{PM}^{KL}/B_{Mix}^{KL}/B_{Coup}/B_{Adap^*}$、$T=4096$ 数值（8.2 vs 4.1）、序列 mask $M(x,y)$、Qwen3-8B-Base 实验均来自 arXiv:2512.23075 全文已联网核实。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[importance sampling与off-policy correction]] | [[PPO clipped objective]] | [[rollout train reference logprob一致性]] | [[DPPO]] | [[IcePop]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[importance sampling与off-policy correction]] | [[PPO clipped objective]] | [[rollout train reference logprob一致性]] | [[DPPO]] | [[IcePop]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

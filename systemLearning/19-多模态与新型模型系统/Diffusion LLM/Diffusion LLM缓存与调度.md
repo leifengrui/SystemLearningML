@@ -1,14 +1,14 @@
 # Diffusion LLM 缓存与调度
 
-> **所属章节**: [[Diffusion LLM]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#103. Diffusion LLM|Diffusion LLM]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: dLLM 推理系统 / Diffusion KV cache 适配 / iteration 调度 / dLLM continuous batching / Fast-dLLM / dKV-Cache
 > **难度**: 高（需懂 [[KV cache]] + [[continuous batching的调度实现]] + [[iterative与parallel decoding]] + [[PagedAttention]] + prefill/decode 区分）
 
 
 ## 1. 一句话定义
 
-**Diffusion LLM 缓存与调度** 是把为 [[autoregressive decoding]] 设计的推理系统（vLLM/SGLang 的 [[PagedAttention]]、[[KV cache]]、[[continuous batching的调度实现]]、[[chunked prefill]]）适配到 Diffusion LLM 去噪推理的工程命题——核心三挑战：① **KV cache 适配**：Diffusion 每个去噪步**全序列 forward** 且**每个步都可能改动任意位置的 token**（双向 attention，提交一个 token 会改变其他位置的 KV 激活），AR 的 KV cache（增量、只增不减、token 确定即永久缓存）**不能直接复用**，需"近似缓存"（Fast-dLLM/dKV-Cache：刷新部分 KV、跨步复用）或"块级缓存"（block 内确定即缓存）；② **调度**：每个请求的**迭代步数固定但可早停**（confidence 收敛即停），多请求的 iteration 调度是 [[continuous batching]] 在 Diffusion 下的变体——每个请求处在不同去噪步 $t$，batch 混合不同 $t$ 的请求（而非 AR 的不同 decode 长度），连续 batching 需按"iteration 维度"而非"token 维度"管理；③ **算子**：Diffusion 用**双向全序列 attention**（非 AR 的 causal），attention 算子是 full（无 causal mask），且每步全序列 forward 是 compute-bound（像 prefill 而非 decode）。**与 AR 系统的关系**：[[PagedAttention]] 的非 contiguous 变长支持可复用，但 KV 增量假设失效；[[continuous batching的调度实现]] 的动态进出可复用，但调度单位从"token/decode step"变成"diffusion iteration"；[[chunked prefill]] 的 prefill+decode 混合在 Diffusion 下变形为"反复 prefill"（每步都像 prefill，无传统 decode 的 1 token 模式）。算力模型：Diffusion 总延迟 $\approx T_{\text{步数}} \times \text{单步 prefill 式 FLOPs}$（vs AR 的 $L \times \text{decode FLOPs}$）。是 [[Diffusion LLM]] 落地 serving 的系统瓶颈。
+**Diffusion LLM 缓存与调度** 是把为 [[autoregressive decoding]] 设计的推理系统（vLLM/SGLang 的 [[PagedAttention]]、[[KV cache]]、[[continuous batching的调度实现]]、[[chunked prefill]]）适配到 Diffusion LLM 去噪推理的工程命题——核心三挑战：① **KV cache 适配**：Diffusion 每个去噪步**全序列 forward** 且**每个步都可能改动任意位置的 token**（双向 attention，提交一个 token 会改变其他位置的 KV 激活），AR 的 KV cache（增量、只增不减、token 确定即永久缓存）**不能直接复用**，需"近似缓存"（Fast-dLLM/dKV-Cache：刷新部分 KV、跨步复用）或"块级缓存"（block 内确定即缓存）；② **调度**：每个请求的**迭代步数固定但可早停**（confidence 收敛即停），多请求的 iteration 调度是 [[continuous batching]] 在 Diffusion 下的变体——每个请求处在不同去噪步 $t$，batch 混合不同 $t$ 的请求（而非 AR 的不同 decode 长度），连续 batching 需按"iteration 维度"而非"token 维度"管理；③ **算子**：Diffusion 用**双向全序列 attention**（非 AR 的 causal），attention 算子是 full（无 causal mask），且每步全序列 forward 是 compute-bound（像 prefill 而非 decode）。**与 AR 系统的关系**：[[PagedAttention]] 的非 contiguous 变长支持可复用，但 KV 增量假设失效；[[continuous batching的调度实现]] 的动态进出可复用，但调度单位从"token/decode step"变成"diffusion iteration"；[[chunked prefill]] 的 prefill+decode 混合在 Diffusion 下变形为"反复 prefill"（每步都像 prefill，无传统 decode 的 1 token 模式）。算力模型：Diffusion 总延迟 $\approx T_{\text{步数}} \times \text{单步 prefill 式 FLOPs}$（vs AR 的 $L \times \text{decode FLOPs}$）。是 [[整体目录#103. Diffusion LLM|Diffusion LLM]] 落地 serving 的系统瓶颈。
 
 > [!note] 三句话定位
 > - **是什么**：把 AR serving 的 KV cache / continuous batching / chunked prefill 改适配 Diffusion 去噪——双向 attention 使 KV 难增量复用、调度单位变 iteration、算子是 full attention 每步 prefill 式。
@@ -242,4 +242,4 @@ dLLM 并行提交多 token（mean-field 分布），AR 的 constrained decoding�
 整理自 Fast-dLLM、dKV-Cache、Sangam（arXiv:2607.04206，编号待核实）、SimSD、TACG 等 2025-2026 dLLM serving 工作及 LLaDA/Dream 部署实践。与 AR serving 组件对照据 [[continuous batching的调度实现]]、[[chunked prefill]]、[[KV cache]]、[[PagedAttention]]。
 
 ---
-相关: [[Diffusion LLM]] | [[Diffusion LLM训练目标]] | [[iterative与parallel decoding]] | [[KV cache]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[PagedAttention]] | [[FlashAttention]] | [[speculative decoding]] | [[autoregressive decoding]]
+相关: [[整体目录#103. Diffusion LLM|Diffusion LLM]] | [[Diffusion LLM训练目标]] | [[iterative与parallel decoding]] | [[KV cache]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[PagedAttention]] | [[FlashAttention]] | [[speculative decoding]] | [[autoregressive decoding]]

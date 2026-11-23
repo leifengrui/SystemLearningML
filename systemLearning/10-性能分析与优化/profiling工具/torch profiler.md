@@ -1,19 +1,19 @@
 # torch profiler
 
-> **所属章节**: [[profiling工具]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#32. profiling工具|profiling工具]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: torch profiler / PyTorch Profiler / torch.profiler / Kineto
 > **难度**: 中（需懂 PyTorch + 性能分析基础）
 
 
 ## 1. 一句话定义
 
-**torch profiler** 是 PyTorch 内置的**性能分析工具**（`torch.profiler.profile`），基于底层 Kineto 框架，一站式采集 **CPU 算子**（Python/C++ op）、**CUDA kernel**（启动、执行、耗时）、**内存**（分配、释放、峰值显存）、**通信**（NCCL all-reduce 等）等事件，输出 **Chrome JSON trace** 供 `chrome://tracing` 或 Perfetto 可视化。它是 PyTorch 用户最常用的 profiler——无需换工具、与 PyTorch 无缝集成、可视化 trace 直观定位瓶颈（CPU 算子慢？kernel launch 间隙？显存峰值？NCCL 等待？）。与 [[nsys]]（系统级、更底层）、ncu（kernel 级）互补：torch profiler 是**应用层入口**，先定位到哪类瓶颈，再决定是否下钻 nsys/ncu。
+**torch profiler** 是 PyTorch 内置的**性能分析工具**（`torch.profiler.profile`），基于底层 Kineto 框架，一站式采集 **CPU 算子**（Python/C++ op）、**CUDA kernel**（启动、执行、耗时）、**内存**（分配、释放、峰值显存）、**通信**（NCCL all-reduce 等）等事件，输出 **Chrome JSON trace** 供 `chrome://tracing` 或 Perfetto 可视化。它是 PyTorch 用户最常用的 profiler——无需换工具、与 PyTorch 无缝集成、可视化 trace 直观定位瓶颈（CPU 算子慢？kernel launch 间隙？显存峰值？NCCL 等待？）。与 [[nsys (Nsight Systems)|nsys]]（系统级、更底层）、ncu（kernel 级）互补：torch profiler 是**应用层入口**，先定位到哪类瓶颈，再决定是否下钻 nsys/ncu。
 
 > [!note] 三句话定位
 > - **是什么**：PyTorch 内置 profiler，采集 CPU/GPU/内存/通信事件，输出 Chrome trace 可视化。
 > - **为什么**：训练/推理慢需定位瓶颈类型（CPU/GPU/launch/内存/通信），torch profiler 一站式、与 PyTorch 无缝。
-> - **与 [[nsys]]/ncu 的关系**：应用层入口（先定位瓶颈类型），下钻用 nsys（系统级）或 ncu（kernel 级）。
+> - **与 [[nsys (Nsight Systems)|nsys]]/ncu 的关系**：应用层入口（先定位瓶颈类型），下钻用 nsys（系统级）或 ncu（kernel 级）。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -57,7 +57,7 @@ prof.export_chrome_trace('trace.json')
 ### 2.4 与 nsys/ncu 的分工
 
 - **torch profiler**：应用层，采集 PyTorch op + CUDA + 内存 + 通信。易上手、可视化。但开销较大、精度不如底层。
-- **[[nsys]]**：系统级，采 CUDA runtime/driver + NCCL + CPU 所有线程。更底层、更全、开销小。
+- **[[nsys (Nsight Systems)|nsys]]**：系统级，采 CUDA runtime/driver + NCCL + CPU 所有线程。更底层、更全、开销小。
 - **ncu**：kernel 级，单 kernel 深入（寄存器、occupancy、bandwidth）。最细但慢。
 
 典型流程：torch profiler 先定位瓶颈类型 → 下钻 nsys（系统级细节）或 ncu（单 kernel 优化）。
@@ -184,9 +184,9 @@ for e in p.events:
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: PyTorch、Kineto（底层采集引擎）、CUDA runtime、NCCL。
-- **下游（应用）**: [[nsys]]（系统级下钻）、[[GPU memory snapshot]]（内存深入）、[[SM utilization]]/[[memory bandwidth]]（kernel 指标解释）、[[kernel launch overhead]]（trace 看 launch 间隙）、[[compute bottleneck]]/[[memory bottleneck]]/[[CPU-GPU pipeline stall]]（瓶颈类型定位）。
+- **下游（应用）**: [[nsys (Nsight Systems)|nsys]]（系统级下钻）、[[GPU memory snapshot]]（内存深入）、[[SM utilization]]/[[memory bandwidth]]（kernel 指标解释）、[[kernel launch overhead]]（trace 看 launch 间隙）、[[compute bottleneck]]/[[memory bottleneck]]/[[CPU-GPU pipeline stall]]（瓶颈类型定位）。
 - **对比 / 易混**:
-  - **torch profiler vs [[nsys]]**：torch profiler 应用层（PyTorch op + CUDA），nsys 系统级（CUDA runtime + NCCL + 全 CPU 线程）。torch profiler 易上手，nsys 更全更底层。
+  - **torch profiler vs [[nsys (Nsight Systems)|nsys]]**：torch profiler 应用层（PyTorch op + CUDA），nsys 系统级（CUDA runtime + NCCL + 全 CPU 线程）。torch profiler 易上手，nsys 更全更底层。
   - **torch profiler vs ncu**：torch profiler 全 trace（多 kernel），ncu 单 kernel 深入（寄存器/occupancy）。
   - **torch profiler vs [[GPU memory snapshot]]**：前者宽（CPU/GPU/内存/通信），后者专内存结构化。
 
@@ -202,7 +202,7 @@ for e in p.events:
 > [!warning] 误区 3：忽略 warmup
 > 前几步有 JIT 编译、cache 冷启动，采到的不代表稳态。schedule 的 warmup 丢弃前几步，active 才正式采。
 
-> [!warning] 误区 4：混淆 torch profiler 与 [[nsys]]
+> [!warning] 误区 4：混淆 torch profiler 与 [[nsys (Nsight Systems)|nsys]]
 > torch profiler 是 PyTorch 应用层（PyTorch op 视角），nsys 是系统级（CUDA runtime/全线程视角）。torch profiler 看不到非 PyTorch 的 CUDA 调用（如自定义 C++ 扩展的底层），nsys 能看全。深度调优用 nsys。
 
 > [!warning] 误区 5：trace 看不懂
@@ -241,4 +241,4 @@ Chrome trace 格式（JSON）正被 **Perfetto**（Google 开源）替代/增强
 深度调优先 torch profiler 定位，再 nsys/ncu 下钻。
 
 ---
-相关: [[profiling工具]] | [[nsys]] | [[GPU memory snapshot]] | [[SM utilization]] | [[memory bandwidth]] | [[kernel launch overhead]] | [[compute bottleneck]] | [[memory bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]]
+相关: [[整体目录#32. profiling工具|profiling工具]] | [[nsys (Nsight Systems)|nsys]] | [[GPU memory snapshot]] | [[SM utilization]] | [[memory bandwidth]] | [[kernel launch overhead]] | [[compute bottleneck]] | [[memory bottleneck]] | [[communication bottleneck]] | [[CPU-GPU pipeline stall]]

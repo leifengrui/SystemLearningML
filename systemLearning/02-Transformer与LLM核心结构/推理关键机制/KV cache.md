@@ -1,7 +1,7 @@
 # KV cache
 
-> **所属章节**: [[推理关键机制]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#7. 推理关键机制|推理关键机制]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中高级
 
 ## 1. 一句话定义
@@ -14,8 +14,6 @@
 
 - **无 cache**：每生成一词，重新对全部 $1..t$ 位置跑一遍 attention 的 Q/K/V 投影 → 历史 K/V 被反复重算，算力随生成长度平方增长，完全不可行。
 - **有 cache**：历史 K/V 算一次就存住，每步只算新 token 的 Q/K/V，新 K/V append 到 cache，新 Q 与 cache 的 K 算 attention。算力随长度**线性**增长。
-
-KV cache 是用**显存**（存历史 K/V）换**算力**（不重算），让自回归推理从 $O(n^2)$ 降到 $O(n)$。代价：长序列下 cache 显存巨大，成为推理显存瓶颈（催生 GQA/PagedAttention/量化等优化）。
 > [!note] 解答：训练时有 KV cache 吗？
 > 
 > **没有，也不需要。KV cache 是推理专属优化，训练时不存在**，根因有三：
@@ -38,19 +36,13 @@ KV cache 是用**显存**（存历史 K/V）换**算力**（不重算），让�
 
 > [!note] 解答：KV cache 占多少显存？推理时有 KV cache 吗？
 > 
-> **先回答"推理时有没有"**：**有，且是默认标配**。所有主流 LLM 推理引擎（vLLM / TGI / TensorRT-LLM / HuggingFace Transformers 的 `use_cache=True`）都默认开 KV cache——不开则每生成一个词都要对所有历史位置重算 K/V，算力随长度平方增长，完全不可行（见 [[#2. 为什么需要它（动机与背景）]]）。只有**训练**时不叫"cache"：训练一次性对整序列前向，K/V 是中间激活，不跨步复用。**推理 = 一定有 KV cache**。
+> **先回答"推理时有没有"**：**有，且是默认标配**。所有主流 LLM 推理引擎（vLLM / TGI / TensorRT-LLM / HuggingFace Transformers 的 `use_cache=True`）都默认开 KV cache——不开则算力随长度平方增长，完全不可行（见 [[#2. 为什么需要它（动机与背景）]]）。训练侧为何没有，见上一条解答。**推理 = 一定有 KV cache**。
 > 
-> **占多少显存——公式**：
+> **占多少显存——公式**（推导与出处见 [[#4. 数学原理 / 公式]]）：
 > 
 > $$M_{\text{KV}} = 2 \cdot B \cdot L \cdot n_{\text{kv}} \cdot n_{\text{seq}} \cdot d_h \cdot b$$
 > 
-> - 2：K 和 V 两份。
-> - $B$：batch size。
-> - $L$：Transformer 层数。
-> - $n_{\text{kv}}$：**KV 头数**（GQA 下远小于 Q 头数，见 [[#3.4 GQA/MQA 省 cache]]）。
-> - $n_{\text{seq}}$：当前序列长度（随 decode 线性增长）。
-> - $d_h$：每头维度。
-> - $b$：每元素字节数（fp16/bf16=2, fp8=1, int4=0.5）。
+> > $n_{\text{kv}}$ 是 **KV 头数**（GQA 下远小于 Q 头数，见 [[#3.4 GQA/MQA 省 cache]]），$b$ 是每元素字节数（fp16/bf16=2, fp8=1, int4=0.5）。
 > 
 > **速算口诀**：每 token 的 KV cache 显存 ≈ $2 \cdot L \cdot n_{\text{kv}} \cdot d_h \cdot b$ 字节。
 > 
@@ -66,10 +58,9 @@ KV cache 是用**显存**（存历史 K/V）换**算力**（不重算），让�
 > 
 > **要点**：
 > 
-> - **随序列线性增长**：$M_{\text{KV}} \propto n_{\text{seq}}$，长上下文下 cache 显存可**超过模型权重本身**（如 Llama-3-70B 权重 fp16 约 140 GB，128k 上下文单 batch cache 就 40 GB，多 batch 更甚）——这是长上下文推理的最大显存瓶颈（[[#3.5 长上下文的 cache 瓶颈]]）。
-> - **GQA 是省 cache 的关键**：Llama-2-7B（MHA, 32 KV 头）每 token 512 KB，Llama-3-8B（GQA, 8 KV 头）仅 128 KB，**省 4 倍**——这是 Llama-3 全系上 GQA 的主因之一。
+> - **随序列线性增长**：$M_{\text{KV}} \propto n_{\text{seq}}$，长上下文下 cache 显存可**超过模型权重本身**（如 Llama-3-70B 权重 fp16 约 140 GB，128k 上下文单 batch cache 就 40 GB，多 batch 更甚）——长上下文推理的最大显存瓶颈（[[#3.5 长上下文的 cache 瓶颈]]）。
+> - **GQA 是省 cache 的关键**（§3.4）：Llama-2-7B（MHA, 32 KV 头）每 token 512 KB，Llama-3-8B（GQA, 8 KV 头）仅 128 KB，**省 4 倍**。
 > - **batch 越大 cache 越爆**：服务端高吞吐靠大 batch，但 cache 也 ×B，是显存主要消耗项，催生 PagedAttention（[[#8.1 PagedAttention（vLLM）]]）、KV 量化（[[#8.2 KV cache 量化]]）、prefix 共享（[[#8.3 prefix caching / RADIT]]）、sliding window（[[#8.4 sliding window cache]]）等优化。
-> - **与权重对比**：权重是参数（不变，常驻显存），cache 是激活（随请求长度/批量动态增长）。短请求 cache < 权重，长请求/大 batch cache > 权重。
 > 
 > 相关：[[#4. 数学原理 / 公式]]（显存公式出处）、[[多头注意力]]（GQA/MQA）、[[参数量计算]]。
 ## 3. 核心概念详解
@@ -81,7 +72,7 @@ LLM 推理分两阶段：
 1. **prefill（预填充）**：处理输入 prompt，一次前向算出所有 prompt 位置的 K/V，存入 cache。这一步是**并行**的（一次算多个 token），compute-bound。
 2. **decode（解码）**：逐词生成。每步：新 token → 各层 forward（用 cache，只算新位置 K/V 并 append）→ 取最后 logits → 采样 → append。每步算量小但读全部权重，memory-bound。
 > [!note] 已展开为独立笔记：[[PD分离]]
-> 本条批注的"pd分离"指 **Prefill-Decode Disaggregation**（预填充-解码分离部署），是推理系统把 prefill 与 decode 两阶段物理分离到不同实例的架构——正是上面 §3.1 两阶段算力特征相反（prefill compute-bound、decode memory-bound）的直接推论。完整内容（动机、KV cache 迁移、池化、代表系统、与 continuous batching / prefix caching / 训推分离的关系）见 [[PD分离]]（归入 [[08-推理系统]]/推理优化）。
+> 本条批注的"pd分离"指 **Prefill-Decode Disaggregation**（预填充-解码分离部署），是推理系统把 prefill 与 decode 两阶段物理分离到不同实例的架构——正是上面 §3.1 两阶段算力特征相反（prefill compute-bound、decode memory-bound）的直接推论。完整内容（动机、KV cache 迁移、池化、代表系统、与 continuous batching / prefix caching / 训推分离的关系）见 [[PD分离]]（归入 [[整体目录#八、推理系统（Inference System）|08-推理系统]]/推理优化）。
 > 
 > > [!warning] 注意"PD"撞名：本条 PD = Prefill-Decode（推理内部阶段分离），**不是** [[policy deployment (PD)|Policy Deployment]]（训推分离，第二十章）。
 ### 3.2 cache 的内容与结构
@@ -159,8 +150,6 @@ cache 显存按 $n_{\text{kv}}/h$ 缩减。这是 Llama 系选 GQA 的主因之�
 - **无 cache**：每步重算全部，总 $\sum_{t=1}^n c t^2 d = O(n^3 L d)$ → 不可行。
 - **有 cache**：prefill $O(n_0^2 L d)$ + decode 每步 $O(n\cdot L d)$（新 Q 与 cache K 的 attention 是 $O(n)$），总 $O(n^2 L d)$ → 实用。
 
-核心：cache 把"每步重算历史"省掉，历史 K/V 只算一次。
-
 ### 显存公式
 
 $$
@@ -222,7 +211,7 @@ for step in range(5):
 - **下游（应用）**: [[autoregressive decoding]]（每步复用 cache）、推理服务系统（vLLM/TensorRT-LM 的核心优化对象）、长上下文工程。
 - **对比 / 易混**:
   - **KV cache vs 模型权重**：权重是参数（不变），cache 是激活（随序列增长）。
-  - **KV cache vs activation cache**：前者特指 K/V，后者泛指中间激活（[[gradient-checkpointing]] 那种）。
+  - **KV cache vs activation cache**：前者特指 K/V，后者泛指中间激活（[[gradient checkpointing|gradient-checkpointing]] 那种）。
   - **prefill cache vs decode cache**：同一个 cache，prefill 初始化、decode 增量更新。
 
 ## 7. 常见误区与易错点
@@ -256,11 +245,11 @@ cache 显存大 → 用 fp8/int4 存 cache，省 2~4 倍显存，质量损失可
 
 ### 8.5 cache 与 attention kernel
 
-decode 时新 Q (1 个) 对 cache K ($n$ 个) 的 attention 是 "Q 短 K 长" 的 GEMV/小 GEMM，memory-bound（读全部 cache 与权重）。flash decoding、split-K 等优化针对该模式。见 [[flash attention]] 延伸。
+decode 时新 Q (1 个) 对 cache K ($n$ 个) 的 attention 是 "Q 短 K 长" 的 GEMV/小 GEMM，memory-bound（读全部 cache 与权重）。flash decoding、split-K 等优化针对该模式。见 [[FlashAttention|flash attention]] 延伸。
 
 ### 8.6 多模态的 cache
 
 视觉/音频 token 也进 KV cache，长视频/高分辨率图像下视觉 cache 显存巨大，是多模态推理的新瓶颈。
 
 ---
-相关: [[推理关键机制]]、[[autoregressive decoding]]、[[多头注意力]]、[[自注意力]]、[[causal mask]]、[[flash attention]]、[[decoder-only architecture]]
+相关: [[整体目录#7. 推理关键机制|推理关键机制]]、[[autoregressive decoding]]、[[多头注意力]]、[[自注意力]]、[[causal mask]]、[[FlashAttention|flash attention]]、[[decoder-only architecture]]

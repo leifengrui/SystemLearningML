@@ -1,14 +1,14 @@
 # NVLink与NVSwitch
 
-> **所属章节**: [[GPU互连]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#89. GPU 互连|GPU互连]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: NVLink / NVSwitch / NVLink-C2C / NVLink-Network / NVL72
-> **难度**: 中高(需懂 [[PCIe]] / [[Tensor Parallel]] / [[all-reduce]] / [[NCCL核心机制]] / [[拓扑感知]])
+> **难度**: 中高(需懂 [[PCIe]] / [[Tensor Parallel]] / [[all-reduce]] / [[NCCL核心机制]] / [[整体目录#91. 拓扑感知|拓扑感知]])
 
 
 ## 1. 一句话定义
 
-**NVLink** 是 NVIDIA **GPU 间的高速专用点对点互连**(及 Grace CPU↔Hopper GPU 的 NVLink-C2C 变体),带宽逐代翻倍式增长——P100(1.0,160 GB/s 双向)、V100(2.0,300)、A100(3.0,600)、H100(4.0,900)、Blackwell B200(5.0,1800 GB/s = 1.8 TB/s 双向),**单向带宽约是 PCIe Gen5 x16 的 7~14 倍、延迟约 1/3**;**NVSwitch** 是 GPU 之间的片上 crossbar 交换芯片,让单机 8 卡(或多机 NVL72)**两两 NVLink 全连接**(否则 NVLink 是点对点,只能连有限邻居)。大模型训练的**张量并行(TP)强依赖 NVLink+NVSwitch**:TP 每层 all-reduce/all-gather 通信量 ∝ 激活,只有 NVLink 的几百 GB/s + 微秒延迟才能把通信开销压到可接受。**关键带宽数字(必背):NVLink 单向 = 各代总带宽/2:P100 80 / V100 150 / A100 300 / H100 450 / B200 900 GB/s 单向。**
+**NVLink** 是 NVIDIA **GPU 间的高速专用点对点互连**(及 Grace CPU↔Hopper GPU 的 NVLink-C2C 变体),带宽逐代翻倍式增长(各代规格全表见 §3.1),**单向带宽约是 PCIe Gen5 x16 的 7~14 倍、延迟约 1/3**(倍率推导见 §4.2);**NVSwitch** 是 GPU 之间的片上 crossbar 交换芯片,让单机 8 卡(或多机 NVL72)**两两 NVLink 全连接**(否则 NVLink 是点对点,只能连有限邻居)。大模型训练的**张量并行(TP)强依赖 NVLink+NVSwitch**:TP 每层 all-reduce/all-gather 通信量 ∝ 激活,只有 NVLink 的几百 GB/s + 微秒延迟才能把通信开销压到可接受。**关键带宽数字(必背):NVLink 单向 = 各代总带宽/2:P100 80 / V100 150 / A100 300 / H100 450 / B200 900 GB/s 单向。**
 
 > [!note] 三句话定位
 > - **是什么**:NVIDIA 私有的高速差分串行 GPU 互连(2-4 对线/lane,单 link 50~100 GB/s 双向)+ NVSwitch 片上 crossbar,实现单机/多机全连接 GPU 池。
@@ -159,7 +159,7 @@ NCCL_DEBUG=INFO ./all_reduce_perf ... 2>&1 | grep -E "Channel|via|NV"
 
 ## 6. 与其他知识点的关系
 
-- **上游(依赖)**: [[PCIe]](对比基准)、[[alpha-beta性能模型]](带宽延迟建模)、[[拓扑感知]](NVSwitch domain 放置)
+- **上游(依赖)**: [[PCIe]](对比基准)、[[alpha-beta性能模型]](带宽延迟建模)、[[整体目录#91. 拓扑感知|拓扑感知]](NVSwitch domain 放置)
 - **下游(应用)**: [[NCCL核心机制]](NCCL 选 NVLink 作 channel transport)、[[Tensor Parallel]](TP 强依赖 NVLink)、[[all-reduce]](ring/tree 打在 NVLink 上)、[[Megatron-LM]](TP/SP 调度按 NVSwitch domain 分组)、[[RDMA与GPUDirect]](机内 NVLink + 机外 RDMA 协同)
 - **对比 / 易混**: [[PCIe]](通用总线)、[[InfiniBand]]/[[RoCE]](跨机网络,NVLink 是机内)、NVLink-C2C(CPU↔GPU vs GPU↔GPU)
 
@@ -213,4 +213,4 @@ NVLink 单 link 物理上是多对差分线(V100 每对 25 GB/s,多对组成一 
 GH200 用 NVLink-C2C 让 CPU(LPBDDR)与 GPU(HBM)共享地址空间 + 一致性 cache,框架层无需手动 copy。这是 NVLink 从"GPU↔GPU 高速通道"演进到"异构一致性内存互联"的标志。Blackwell GH200/GB200 进一步扩展。与 [[memory bandwidth]] 协同:NVLink 解决卡间带宽,HBM 解决卡内带宽。
 
 ---
-相关: [[PCIe]] · [[RDMA与GPUDirect]] · [[InfiniBand]] · [[NCCL核心机制]] · [[Tensor Parallel]] · [[all-reduce]] · [[alpha-beta性能模型]] · [[拓扑感知]] · [[memory bandwidth]] · [[18-集群网络存储与数据系统]]
+相关: [[PCIe]] · [[RDMA与GPUDirect]] · [[InfiniBand]] · [[NCCL核心机制]] · [[Tensor Parallel]] · [[all-reduce]] · [[alpha-beta性能模型]] · [[整体目录#91. 拓扑感知|拓扑感知]] · [[memory bandwidth]] · [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

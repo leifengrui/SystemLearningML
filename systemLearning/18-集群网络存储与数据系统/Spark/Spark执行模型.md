@@ -1,14 +1,14 @@
 # Spark 执行模型
 
-> **所属章节**: [[Spark]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#96. Spark|Spark]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: Spark execution model / DAG 执行 / stage-task 模型 / Spark 运行时架构
 > **难度**: 中（需懂分布式数据并行 + RDD 抽象 + MapReduce 对比 + [[Ray与分布式调度]] 的通用调度思想）
 
 
 ## 1. 一句话定义
 
-**Spark 执行模型** 是 Apache Spark 把**用户写的 transformation/action 代码**编译成 **DAG（有向无环图）**、再由 **DAGScheduler** 按 shuffle 边把 DAG **切成 stage**、每个 stage 内按 partition **切成 task**、由常驻进程 **executor** 跑 task 的全流程——driver 负责 DAG 构建 + 调度、executor 负责实际计算、cluster manager（YARN/K8s/Standalone）负责资源分配，三层协作完成分布式批作业。核心抽象是 **RDD/DataFrame 的 transformation 懒执行建 DAG，action 触发实际执行**，**partition 是数据切片**，**stage 是 shuffle 边界划分的 task 集合**，**task 是单个 partition 上的计算单元**。相比 MapReduce 只能"一个 map → 一个 reduce"两段式、中间结果必落盘，Spark 用 **DAG + 内存缓存**把多个窄依赖算子**流水化在一个 stage 内**、shuffle 边界才落盘，大大减少磁盘 IO，是 Spark 比 MR 快一个数量级的关键。与 [[Ray与分布式调度]] 比，Spark 是**面向数据并行的批处理框架**（stage 落盘、actor 不常驻），Ray 是**面向通用 actor/task 的调度框架**（actor 常驻、低延迟、强化学习/推理友好），定位不同。
+**Spark 执行模型** 是 Apache Spark 把**用户写的 transformation/action 代码**编译成 **DAG（有向无环图）**、再由 **DAGScheduler** 按 shuffle 边把 DAG **切成 stage**、每个 stage 内按 partition **切成 task**、由常驻进程 **executor** 跑 task 的全流程——driver 负责 DAG 构建 + 调度、executor 负责实际计算、cluster manager（YARN/K8s/Standalone）负责资源分配，三层协作完成分布式批作业。核心抽象是 **RDD/DataFrame 的 transformation 懒执行建 DAG，action 触发实际执行**，**partition 是数据切片**，**stage 是 shuffle 边界划分的 task 集合**，**task 是单个 partition 上的计算单元**。相比 MapReduce 两段式（map → reduce）、中间结果必落盘，Spark 用 **DAG + 内存缓存**把多个窄依赖算子**流水化在一个 stage 内**、shuffle 边界才落盘，大大减少磁盘 IO，是 Spark 比 MR 快一个数量级的关键（对比见 §3.8）。与 [[Ray与分布式调度]] 定位不同：Spark 是**面向数据并行的批处理框架**（stage 落盘、task 一次性），Ray 是**面向通用 actor/task 的调度框架**（actor 常驻、低延迟、强化学习/推理友好），对比见 §3.9。
 
 > [!note] 三句话定位
 > - **是什么**：用户代码 → DAG → DAGScheduler 切 stage（按 shuffle 边）→ TaskScheduler 切 task（按 partition）→ executor 跑 task。
@@ -141,17 +141,7 @@ cluster manager (YARN/K8s/...)
 
 ### 3.7 为什么 DAG 切 stage
 
-切 stage 的唯一规则：**宽依赖（shuffle）边界**。
-
-- **窄依赖**：父 partition 一对一/多对一给子 partition（map/filter/union），**可流水**——同 task 内连续跑算子链，数据不落盘、不过网络。
-- **宽依赖**：父 partition 多对多给子 partition（reduceByKey/groupByKey/join），**必须 shuffle**——上游 task 写磁盘、下游 task 跨网络拉，**不能流水**。
-
-所以 DAGScheduler 在**每个宽依赖处切一刀**，**stage 内全是窄依赖、可流水**，**stage 间靠 shuffle 落盘**。这把"必须 shuffle 的次数"压到最少——可流水的算子全合并，**减少中间落盘**。
-
-```
-rdd.map(f).filter(g).reduceByKey(h).map(k).collect()
-  |___ stage 1 (map+filter 流水) ___|___ shuffle ___|___ stage 0 (map, final) ___|
-```
+切 stage 的唯一规则：**宽依赖（shuffle）边界**（窄/宽依赖定义见 §2.3）。DAGScheduler 在**每个宽依赖处切一刀**——stage 内全是窄依赖、可流水、不落盘，stage 间靠 shuffle 衔接。这把"必须 shuffle 的次数"压到最少——可流水的算子全合并，**减少中间落盘**。
 
 ### 3.8 与 MapReduce 对比
 
@@ -303,16 +293,16 @@ counts.unpersist()                      # 用完释放
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：transformation 会执行
-> 不会。`map/filter/reduceByKey` 都是懒，只建 DAG 节点。必须有 action（collect/count/save...）才触发执行。调试时"代码没报错没输出"往往是没 action。
+> 不会，transformation 都是懒（机制见 §3.1 误区框）。必须有 action（collect/count/save...）才触发执行；"代码没报错但没输出"往往是没 action。
 
 > [!warning] 误区 2：partition 数等于 CPU 核数
 > 不是。partition 数是数据切片数，决定并行度。CPU 核数决定能同时跑几个 task。partition > 核数则排队；partition < 核数则 CPU 闲。最优 partition 数 ≈ 核数 × 2-4（防长尾）。
 
 > [!warning] 误区 3：Spark 不用磁盘、全内存
-> 不是。shuffle 数据**默认写本地盘**、cache 满了 spill 磁盘、大 shuffle 也 spill。Spark 是"倾向内存 + 必要时落盘"，不是全内存。shuffle 落盘是性能大头（详见 [[Spark shuffle与partition]]）。
+> 不是（详见 §3.8 补充框与 [[Spark shuffle与partition]]）——shuffle 默认写本地盘、cache 满了 spill 磁盘。Spark 是"倾向内存 + 必要时落盘"。
 
 > [!warning] 误区 4：stage 0 是数据源端
-> 反了。DAGScheduler 从 action 端倒推切 stage，**最后（final stage）是 stage 0**，往前递增。stage 0 通常是输出/聚合端，最大 stage 编号靠数据源。
+> 反了（机制见 §3.3 补充框）——DAGScheduler 从 action 端倒推切 stage，**final stage 是 stage 0**、编号越大越靠数据源。
 
 > [!warning] 误区 5：driver 跑 task
 > 不跑。driver 只建 DAG + 调度 + 收结果。task 在 executor 跑。若 driver 也算大数据（如 `collect()` 把全量拉回 driver），driver OOM 挂。大数据用 `take(n)` 或 `saveAsTextFile`。

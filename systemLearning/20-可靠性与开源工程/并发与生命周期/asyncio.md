@@ -1,19 +1,19 @@
 # asyncio
 
-> **所属章节**: [[并发与生命周期]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#105. 并发与生命周期|并发与生命周期]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: asyncio / event loop / 事件循环 / coroutine / 协程 / async await / gather / async IO
 > **难度**: 中（需懂 [[Python multiprocessing与GIL]]、IO 并发模型、推理 server 的请求处理）
 
 
 ## 1. 一句话定义
 
-**asyncio** 是 Python 的**异步 IO 框架**——基于 **event loop（事件循环）** 调度 **coroutine（协程，`async`/`await` 标记的函数）**，在**单线程**内通过 **await 让出控制权**实现 **IO 并发**（一个进程同时处理成百上千个 IO 请求，等 IO 时不阻塞、切去处理别的请求）；**`asyncio.gather`** 并发执行多个协程并等全部完成；与多线程对比——协程单线程无 GIL 竞争、切换开销极小（用户态、无内核态切换），但 **CPU 密集任务仍受 GIL**（单线程无法多核并行）；在 ML 工程里它体现在——① **推理 API server 的高并发 IO**（一个进程处理多请求，`await` 等 GPU 推理/IO 时不阻塞其他请求，是 [[OpenAI API server]] 的核心并发模型），② **RL 框架的 async actor**（[[Ray与分布式调度]] 的 asyncio actor，一个 actor 内并发处理多 rollout/请求），③ **IO + 计算混合时与 multiprocessing 配合**（IO 用 asyncio、计算用进程）。最大陷阱：**阻塞调用会卡死 event loop**——在协程里调 `time.sleep` / 同步 `requests.get` / `torch.cuda.synchronize` 会把整个单线程 loop 冻结，所有请求都等它，必须用 `await asyncio.sleep` / `aiohttp` / 放线程池。注意 asyncio **不创造并行**（单线程，无多核加速），只创造 **IO 并发**（等待重叠）。
+**asyncio** 是 Python 的**异步 IO 框架**——基于 **event loop（事件循环）** 调度 **coroutine（协程，`async`/`await` 标记的函数）**，在**单线程**内通过 **await 让出控制权**实现 **IO 并发**（一个进程同时处理成百上千个 IO 请求，等 IO 时不阻塞、切去处理别的请求）；**`asyncio.gather`** 并发执行多个协程并等全部完成（§3.3）。与多线程对比——协程单线程无 GIL 竞争、切换开销极小（用户态），但 **CPU 密集任务仍受 GIL**：asyncio **不创造并行**（单线程，无多核加速），只创造 **IO 并发**（等待重叠，见误区 3）。在 ML 工程里的落点：① 推理 API server 的高并发 IO（[[OpenAI API server]] 的核心并发模型，§3.7），② RL 框架的 async actor（[[Ray与分布式调度]] 的 asyncio actor，§3.8），③ IO + 计算混合时与 multiprocessing 配合（§8.6）。最大陷阱：**阻塞调用会卡死 event loop**——协程里调 `time.sleep` / 同步 `requests.get` / `torch.cuda.synchronize` 会冻结整个单线程 loop，必须用 `await asyncio.sleep` / `aiohttp` / 放线程池（§3.5、误区 2）。
 
 > [!note] 三句话定位
 > - **是什么**：Python 单线程异步 IO 框架，event loop 调度 coroutine，`await` 让出控制权让别的协程跑，IO 不阻塞。
 > - **为什么**：高并发 IO 场景（推理 server、多 rollout 采样）一个进程要同时处理上千请求，多线程有 GIL + 切换开销、多进程太重，协程最轻。
-> - **与 multiprocessing 分工**：IO 用 asyncio（等的时候切走）、CPU 计算用 multiprocessing（绕 GIL 真并行）。RL 框架常两者叠：async actor 管 IO 调度、子进程/worker 管计算。
+> - **与 multiprocessing 分工**：IO 用 asyncio（等的时候切走）、CPU 计算用 multiprocessing（绕 GIL 真并行），RL 框架常两者叠加（§8.6）。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -110,7 +110,7 @@ async def bad3():
 ```
 
 > [!warning] 误区：asyncio 自动让阻塞变异步
-> 错。`async def` 里的**阻塞调用**（同步 IO、`time.sleep`、CPU 密集 for 循环、`torch.cuda.synchronize`）会**冻结整个 loop**。必须用异步 IO 库（aiohttp/aiofiles）、`await asyncio.sleep`、`await asyncio.to_thread(fn)` 把阻塞调用丢到线程池。这是 asyncio 最易踩的坑。
+> 错。`async def` 里的阻塞调用会**冻结整个 loop**，必须换异步 IO 库 / `await asyncio.sleep` / `to_thread` 丢线程池（同误区 2）。
 
 ### 3.6 asyncio vs threading vs multiprocessing
 
@@ -153,7 +153,7 @@ class AsyncActor:
 # 一个 AsyncActor 实例可并发处理多个 handle 调用 (asyncio 并发)
 ```
 
-verl/OpenRLHF 的 rollout worker 用 async actor——一个 actor 并发调度多个 sample 请求（等 vLLM forward 时切别的请求），用单 actor 跑满 IO 并发，配合多 actor（多进程）拿计算并行。是 **asyncio（IO）+ multiprocessing（计算）** 的典型叠加。详见 [[actor model]]、[[Ray与分布式调度]]。
+verl/OpenRLHF 的 rollout worker 用 async actor——一个 actor 并发调度多个 sample 请求（等 vLLM forward 时切别的请求），用单 actor 跑满 IO 并发，配合多 actor（多进程）拿计算并行，是 **asyncio（IO）+ multiprocessing（计算）** 的典型叠加（两层并发拓扑见 §8.5）。详见 [[actor model]]、[[Ray与分布式调度]]。
 
 
 ## 4. 数学原理 / 公式
@@ -179,7 +179,7 @@ event loop 是**协作式 + 单线程**——一个协程若不 `await`，独占
 
 ### 4.4 asyncio 的"伪并行"与 GIL
 
-asyncio 单线程，**GIL 不影响它**（无竞争）。但若协程里 `await asyncio.to_thread(cpu_heavy)` 把 CPU 活丢线程池，**线程池多线程仍受 GIL**——CPU 密集无法多核并行，只是 IO 不阻塞。真 CPU 并行必须 multiprocessing。这是 asyncio + CPU 的根本局限。
+asyncio 单线程，**GIL 不影响它**（无竞争）；但 `to_thread` 的线程池仍受 GIL，真 CPU 并行必须 multiprocessing（同误区 3）——这是 asyncio + CPU 的根本局限。
 
 ### 4.5 gather 的并发度与背压
 
@@ -328,10 +328,10 @@ web.run_app(app, port=8000)
 > `gather(*[...])` 一次起全部协程，大并发爆资源（fd、显存、内存）。高并发必须 `Semaphore` 限流，推理 server 用 batch scheduler 限制并发。
 
 > [!warning] 误区5：协程比线程快
-> 不绝对。单请求串行下协程略慢（await 开销）。协程优势在**高并发 IO**（切换轻、内存小）。低并发或 CPU 密集场景协程无优势。
+> 不绝对。单请求下协程略慢（await 开销，误区 1）；优势在**高并发 IO**（切换轻、内存小，§4.2）。低并发或 CPU 密集场景协程无优势。
 
 > [!tip] 实践：asyncio + 多进程的 ML 范式
-> 推理 server：单进程 asyncio event loop 处理多请求 IO + 必要时 `to_thread` 跑 GPU forward（kernel 放 GIL，loop 切别的请求前处理）。RL 框架：Ray async actor 管 IO 调度 + 多 sync actor（多进程）管计算并行。两者分工：asyncio 管等待重叠，multiprocessing 管多核并行。
+> asyncio 管等待重叠（IO），multiprocessing 管多核并行（计算）。推理 server（单进程 loop + `to_thread` 跑 forward）与 RL rollout（async actor + 多 sync actor）的叠加拓扑见 §8.5 / §8.6。
 
 > [!tip] 实践：CPU 密集段必须让出
 > 协程里跑 CPU 密集 for 循环会卡 loop。用 `await asyncio.sleep(0)`（让出一次）或 `await asyncio.to_thread(fn)` 丢线程池，让 loop 喘息。但真 CPU 并行仍需 multiprocessing。
@@ -379,4 +379,4 @@ Ray async actor 一个进程内并发多请求（IO 重叠），但 CPU 串行�
 
 
 ---
-相关: [[并发与生命周期]] | [[Python multiprocessing与GIL]] | [[C++生命周期与并发]] | [[OpenAI API server]] | [[actor model]] | [[Ray与分布式调度]] | [[torch.distributed]] | [[20-可靠性与开源工程]]
+相关: [[整体目录#105. 并发与生命周期|并发与生命周期]] | [[Python multiprocessing与GIL]] | [[C++生命周期与并发]] | [[OpenAI API server]] | [[actor model]] | [[Ray与分布式调度]] | [[torch.distributed]] | [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]

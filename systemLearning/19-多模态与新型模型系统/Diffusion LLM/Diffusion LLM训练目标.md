@@ -1,14 +1,14 @@
 # Diffusion LLM 训练目标
 
-> **所属章节**: [[Diffusion LLM]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#103. Diffusion LLM|Diffusion LLM]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: 离散扩散语言模型训练目标 / Diffusion Language Model objective / continuous diffusion LM / absorbing state diffusion / score entropy discrete diffusion / SEDD
-> **难度**: 高（需懂 [[autoregressive decoding]] + [[采样策略]] + 连续扩散 [[score matching]] + ELBO + 离散马尔可夫链）
+> **难度**: 高（需懂 [[autoregressive decoding]] + [[采样策略]] + 连续扩散 score matching + ELBO + 离散马尔可夫链）
 
 
 ## 1. 一句话定义
 
-**Diffusion LLM 训练目标** 是把"文本语言建模"从**自回归逐 token 预测**（[[autoregressive decoding]]，左到右、第 $i$ 个 token 只看前 $i-1$ 个）重构成一个**去噪扩散过程**（denoising diffusion）——给定一段真文本 $x_{1:L}$，先按某个**前向加噪核** $q(x_t \mid x_0)$ 把它逐步"弄脏"（连续版：在 token embedding 上加高斯噪声；离散版：把若干 token 替换成 `[mask]` 或随机 token），再训练一个网络 $\theta$ 去**反向预测**"被弄脏前的干净 token"，从而学到一个从噪声到数据的生成模型 $p_\theta(x_0)$；推理时从纯噪声出发，**多步迭代去噪**生成整段文本（可并行去噪多个位置，非 AR 的串行）。**与 AR 的根本区别**：AR 用链式分解 $p(x_{1:L})=\prod_i p(x_i\mid x_{<i})$，每个 token 只被前面约束、生成顺序固定左到右；Diffusion 用一个**全局去噪目标**（score matching / ELBO / 交叉熵等价形式），每个 token 都被"整段被噪声污染的上下文"双向约束，生成顺序可任意、可并行。当前主流有**三大训练目标路线**：① **continuous diffusion**（把 token embedding 当连续向量跑连续扩散，代表作 DiffuLLaMA/CDCD，arXiv:2410.17891）；② **absorbing state / masked diffusion**（离散吸收态，把 token 替换成 `[mask]` 再预测，代表作 MDLM，arXiv:2406.07524）；③ **SEDD（Score Entropy Discrete Diffusion，离散 score matching）**，把连续空间的 score matching 推广到离散词表，代表作 arXiv:2310.16834。三者训练 loss 数学上都能化简为某种"加权交叉熵"，但噪声类型（连续高斯 / 离散 mask / 离散随机转移）与推导路径不同。是 [[Diffusion LLM]] 范式的核心——训练目标决定了"什么算噪声、怎么去噪、能不能并行"。
+**Diffusion LLM 训练目标** 是把"文本语言建模"从**自回归逐 token 预测**（[[autoregressive decoding]]，左到右、第 $i$ 个 token 只看前 $i-1$ 个）重构成一个**去噪扩散过程**（denoising diffusion）——给定一段真文本 $x_{1:L}$，先按某个**前向加噪核** $q(x_t \mid x_0)$ 把它逐步"弄脏"（连续版：在 token embedding 上加高斯噪声；离散版：把若干 token 替换成 `[mask]` 或随机 token），再训练一个网络 $\theta$ 去**反向预测**"被弄脏前的干净 token"，从而学到一个从噪声到数据的生成模型 $p_\theta(x_0)$；推理时从纯噪声出发，**多步迭代去噪**生成整段文本（可并行去噪多个位置，非 AR 的串行）。**与 AR 的根本区别**：AR 用链式分解 $p(x_{1:L})=\prod_i p(x_i\mid x_{<i})$，每个 token 只被前面约束、生成顺序固定左到右；Diffusion 用一个**全局去噪目标**（score matching / ELBO / 交叉熵等价形式），每个 token 都被"整段被噪声污染的上下文"双向约束，生成顺序可任意、可并行。当前主流有**三大训练目标路线**：① **continuous diffusion**（把 token embedding 当连续向量跑连续扩散，代表作 DiffuLLaMA/CDCD，arXiv:2410.17891）；② **absorbing state / masked diffusion**（离散吸收态，把 token 替换成 `[mask]` 再预测，代表作 MDLM，arXiv:2406.07524）；③ **SEDD（Score Entropy Discrete Diffusion，离散 score matching）**，把连续空间的 score matching 推广到离散词表，代表作 arXiv:2310.16834。三者训练 loss 数学上都能化简为某种"加权交叉熵"，但噪声类型（连续高斯 / 离散 mask / 离散随机转移）与推导路径不同。是 [[整体目录#103. Diffusion LLM|Diffusion LLM]] 范式的核心——训练目标决定了"什么算噪声、怎么去噪、能不能并行"。
 
 > [!note] 三句话定位
 > - **是什么**：把语言建模重构成去噪扩散——加噪（mask / 高斯）→ 网络预测干净 token → 学到 $p_\theta(x_0)$。三大路线：continuous（连续高斯）、absorbing（mask 吸收态）、SEDD（离散 score entropy）。
@@ -28,7 +28,7 @@
 
 ### 2.2 扩散在图像上的成功
 
-扩散模型（DDPM/[[score matching]]）在图像生成上大获成功——加噪去噪、迭代 refine、可并行。自然问：**能否把扩散搬到离散文本上**？图像是连续像素值，直接加高斯噪声即可；文本是离散 token，"加噪"没那么自然，催生三大路线。
+扩散模型（DDPM/score matching）在图像生成上大获成功——加噪去噪、迭代 refine、可并行。自然问：**能否把扩散搬到离散文本上**？图像是连续像素值，直接加高斯噪声即可；文本是离散 token，"加噪"没那么自然，催生三大路线。
 
 ### 2.3 三大路线的分流
 
@@ -238,7 +238,7 @@ def round_to_token(hat_e0, embed_table, temperature=1.0):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[autoregressive decoding]]（AR 是 Diffusion 的对比基准）、[[采样策略]]（去噪采样类似 score-based 采样）、[[score matching]]（continuous/SEDD 的理论基础）、ELBO（变分下界，absorbing/SEDD 推导用）、[[自注意力]]（Diffusion LM 用双向 attention）。
+- **上游（依赖）**: [[autoregressive decoding]]（AR 是 Diffusion 的对比基准）、[[采样策略]]（去噪采样类似 score-based 采样）、score matching（continuous/SEDD 的理论基础）、ELBO（变分下界，absorbing/SEDD 推导用）、[[自注意力]]（Diffusion LM 用双向 attention）。
 - **下游（应用）**: [[iterative与parallel decoding]]（训练目标决定解码方式）、[[Diffusion LLM缓存与调度]]（双向 attention 使 KV cache 难复用）、LLaDA/Dream/iLLaDA 等开源 dLLM、fill-in-the-middle、可控生成。
 - **对比 / 易混**:
   - **Diffusion vs [[autoregressive decoding]]**：链式 vs 去噪；串行单向 vs 并行双向。见 3.6 表。
@@ -295,4 +295,4 @@ Diffusion LM 的训练目标本身是 likelihood-based（CE/score/ELBO）。要�
 整理自 SEDD (arXiv:2310.16834)、MDLM (arXiv:2406.07524)、DiffuLLaMA (arXiv:2410.17891) 论文及 LLaDA/Dream 开源工作。continuous/absorbing/SEDD 三分法是社区共识分类。具体模型编号（LLaDA arXiv:2502.09992）待核实。
 
 ---
-相关: [[Diffusion LLM]] | [[iterative与parallel decoding]] | [[Diffusion LLM缓存与调度]] | [[autoregressive decoding]] | [[采样策略]] | [[score matching]] | [[自注意力]] | [[位置编码]] | [[speculative decoding]]
+相关: [[整体目录#103. Diffusion LLM|Diffusion LLM]] | [[iterative与parallel decoding]] | [[Diffusion LLM缓存与调度]] | [[autoregressive decoding]] | [[采样策略]] | score matching | [[自注意力]] | [[位置编码]] | [[speculative decoding]]

@@ -1,7 +1,7 @@
 # resource starvation
 
-> **所属章节**: [[工程问题]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#30. 工程问题|工程问题]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: resource starvation / 资源饥饿 / 饿死 / starvation
 > **难度**: 中（需懂 [[scheduling策略]] + [[resource request]]）
 
@@ -224,9 +224,9 @@ K8s 的 scheduler 里 DRF 是常用公平算法（按主导资源）。Ray 的 f
 
 监控每 job 的**等待时间分布**：若某 job 的 task 等待时间持续增长、远超平均 → starvation 倾向。结合 [[task queue backlog]] 监控定位。
 
-### 8.6 与 [[object store]] 的关系
+### 8.6 与 object store 的关系
 
-starvation 不只 GPU/CPU——[[object store]] 容量也有限，大对象占满后小 task 写不进 → object store starvation。生产需监控 object store 用量。
+starvation 不只 GPU/CPU——object store 容量也有限，大对象占满后小 task 写不进 → object store starvation。生产需监控 object store 用量。
 
 ---
-相关: [[工程问题]] | [[scheduling策略]] | [[resource request]] | [[placement group]] | [[actor deadlock]] | [[task queue backlog]] | [[policy training (PT)]] | [[rollout worker]] | [[object store]]
+相关: [[整体目录#30. 工程问题|工程问题]] | [[scheduling策略]] | [[resource request]] | [[placement group]] | [[actor deadlock]] | [[task queue backlog]] | [[policy training (PT)]] | [[rollout worker]] | object store

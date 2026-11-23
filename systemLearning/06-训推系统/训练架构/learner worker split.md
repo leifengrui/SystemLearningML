@@ -1,7 +1,7 @@
 # learner worker split
 
-> **所属章节**: [[训练架构]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#19. 训练架构|训练架构]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（架构概念，需懂 RL 训练流程与大模型工程）
 
 ## 1. 一句话定义
@@ -13,7 +13,7 @@
 
 > [!note] 解答：训练=learner/trainer，但 worker≠"推理/部署"意义上的 inference——别把 split 和训推分离搞混
 > **先直接回答三连问：**
-> 1. **"训练就是 trainer？"** —— 是。learner = trainer = 训练器，跑 forward/backward/optimizer.step 更新参数 $\theta$。文中"learner（训练器）"和"trainer"是同义词，只是社区叫法不同（RL 圈习惯叫 learner，DL 圈习惯叫 trainer）。
+> 1. **"训练就是 trainer？"** —— 是。learner = trainer = 训练器，跑 forward/backward/optimizer.step 更新参数 $\theta$（RL 圈习惯叫 learner，DL 圈习惯叫 trainer，同义词）。
 > 2. **"推理就是 worker？"** —— **不准确，容易踩坑**。worker 确实在做"前向推理"（用 $\pi_\theta$ 生成 trajectory），但它做的是**为训练采数据的前向**，不是**为用户服务的前向**。两件事都叫"inference"，却属不同层次：
 >
 > | 维度 | worker 的"推理" | 部署侧的"推理"（inference worker） |
@@ -24,12 +24,8 @@
 > | 框架 | vLLM/SGLang（重生成吞吐） | vLLM/TGI/TRT-LLM（重服务延迟/吞吐） |
 > | 所属阶段 | PT（训练）内部 | PD（部署） |
 >
-> 所以 worker 是"训练流程里负责采样的进程"，它的推理只是**手段**（采样手段），不是**目的**（服务用户）。文中 §6 已把 [[rollout worker]]（RL 采样用）与 [[inference worker]]（部署服务用）分成两个专篇，正是为了堵这个混用。
-> 3. **"这是训推分离？"** —— **不是**。这是最容易混的点，本文 §6/§8.3 已专门辨析：
->    - **learner/worker split** = **训练（PT）内部**的"采样 vs 训练"分离，两端都在训练侧，产物是更新后的 $\theta$。
->    - **[[训推分离]]** = **训练（PT）与部署（PD）之间**的分离，把训好的 $\theta$ 拿去给用户服务。
->
-> 两者都涉及 weight sync（参数同步），但层次不同：split 是 PT 内部架构，训推分离是 PT↔PD 之间。一句话口诀：**"split 拆的是采与训，训推分离拆的是训与用"**。
+> 所以 worker 是"训练流程里负责采样的进程"，推理只是**手段**不是**目的**。文中 §6 已把 [[rollout worker]]（RL 采样用）与 [[inference worker]]（部署服务用）分成两个专篇，正是为了堵这个混用。
+> 3. **"这是训推分离？"** —— **不是**。split 是**训练（PT）内部**的"采样 vs 训练"分离（两端都在训练侧，产物是更新后的 $\theta$）；**[[训推分离]]** 是 PT↔PD 之间的分离（把训好的 $\theta$ 拿去服务用户）。详细辨析（层次嵌套、两条 weight sync 对比、口诀）见 §6 与 §8.3。
 >
 > **正名小结**：learner=trainer=训练器（更新 $\theta$）；worker=采样器/rollout worker（用 $\pi_\theta$ 采数据）；inference worker=部署推理（服务用户）。三者别混。详见 §3.1 角色表与 §6 关系小节。
 ## 2. 为什么需要它（动机与背景）
@@ -73,7 +69,7 @@
 > - 100B+、千亿、跨机大规模 → **Megatron-LM TP+PP**（必要时还可与 FSDP/ZeRO 混用，叫 3D parallel）。
 > - RLHF 的 learner 一般模型不太大（actor 7B/70B 居多），**FSDP/DeepSpeed 是 verl/OpenRLHF 的默认选择**；Megatron 主要用于预训练阶段。
 >
-> 详见 [[Fully Sharded Data Parallel]]、[[Megatron-LM]]、[[ZeRO]]（待展开）、[[DeepSpeed]]（待展开）。
+> 详见 [[Fully Sharded Data Parallel]]、[[Megatron-LM]]、[[ZeRO (DeepSpeed)|ZeRO]]（待展开）、DeepSpeed（待展开）。
 3. **资源异构**：生成吃显存（KV cache）少但延迟敏感，训练吃显存（activation+optimizer state）大但可切分，两者 GPU 配置最优不同；
 4. **在线 RL 需持续采新数据**：PPO 每轮需新 rollout（$\pi_\theta$ 更新后旧数据 stale），采与训需并行流水线提吞吐；
 5. **分布式扩展**：多 worker 并行采样（提数据吞吐），单/多 learner 聚合训练（提算力），split 让两者独立扩展。
@@ -193,7 +189,7 @@ IMPALA 用 V-trace 修正异步 split 的 stale data：用 $\rho_{\bar\theta}=\m
 >
 > **直觉记忆**：V-trace = "**截断 IS 修正 × 多步 TD 回溯**"。$\rho$ 截断防 IS 爆炸，$c$ 截断控回溯深度。两者分离，比 PPO 单一 clip 更细粒度（value 与 policy 不同力度），适合异步的轻度 stale。
 >
-> **在 LLM-RL 里的现状**：RLHF-PPO 多用 **PPO ratio clip + target_kl 早停**（比 V-trace 简单、社区熟），V-trace 在传统 RL（IMPALA/A3C 系）更主流。但思想一致——异步 split 必须修正 $\pi_{\theta_{\text{old}}}\to\pi_\theta$ 的分布偏移。AReaL（蚂蚁 2025，[[#9.3 业界进展调研]]）用 "staleness-enhanced PPO" 也是同一脉络。详见 [[stale policy problem]]、[[PPO clipped objective]]、[[variance reduction]]。
+> **在 LLM-RL 里的现状**：RLHF-PPO 多用 **PPO ratio clip + target_kl 早停**（比 V-trace 简单、社区熟），V-trace 在传统 RL（IMPALA/A3C 系）更主流。但思想一致——异步 split 必须修正 $\pi_{\theta_{\text{old}}}\to\pi_\theta$ 的分布偏移。AReaL（蚂蚁 2025，见 [[synchronous与asynchronous rollout]]）用 "staleness-enhanced PPO" 也是同一脉络。详见 [[stale policy problem]]、[[PPO clipped objective]]、[[variance reduction]]。
 
 ## 5. 代码示例
 
@@ -239,18 +235,13 @@ print("实际:worker=vLLM 生成,learner=FSDP 训练,buffer=Ray object store")
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[RLHF (PPO)]]、[[PPO optimization]]（split 的需求来源）、[[MDP]]（rollout = MDP 交互）、[[replay buffer]]（数据管道，待展开）。
+- **上游（依赖）**: [[RLHF (PPO)]]、[[PPO optimization]]（split 的需求来源）、[[MDP]]（rollout = MDP 交互）、replay buffer（数据管道，待展开）。
 - **下游（应用）**: [[rollout worker]]、[[inference worker]]、[[asynchronous training]]（split 的具体形态）、[[训推分离]]、[[weight sync mechanism]]、[[stale policy problem]]（异步的代价）、verl/OpenRLHF/IMPALA 实现。
 - **对比 / 易混**:
   - **learner/worker split vs actor-critic**：前者是**系统角色**（采样的不训），后者是**算法角色**（actor 出动作、critic 估价值）。不同维度，可叠加（worker 跑 actor 生成，learner 跑 actor+critic 训练）。
   - **learner/worker split vs [[训推分离]]**：前者是**训练内部**的采训分离（worker 采数据给 learner 训），后者是**训练与部署**的分离（PT 训练 vs PD 部署）。不同层次，split 是 PT 内部的架构。详见 [[训推分离]] §3.2——已展开为独立专章。
   > [!note] 已展开为独立笔记
-  > 训推分离已单独成章，见 [[训推分离]]（§20）。要点速览：
-  > - **层次嵌套**：训推分离 ⊃ split。split 是 PT 内部（采 vs 训）的分离，训推分离是 PT↔PD（训 vs 用）的分离。
-  > - **weight sync 节奏不同**：split 的 sync 是 learner→rollout worker，step 级高频；训推分离的 sync 是 PT→PD，版本级低频。
-  > - **撞名警告**：[[PD分离]]（Prefill-Decode，推理内部两阶段）也简称"PD 分离"，但 PD 在这里是 Policy Deployment，不是 Prefill-Decode。
-  > - **口诀**：split 拆采与训，训推分离拆训与用。
-  > 完整动机/角色表/weight sync 形态/版本管理/误区见 [[训推分离]]。
+  > 训推分离已单独成章，见 [[训推分离]]（§20）。速记：**训推分离 ⊃ split**——split 是 PT 内部"采 vs 训"（step 级高频 sync），训推分离是 PT↔PD"训 vs 用"（版本级低频 sync）；另注意 [[PD分离]]（Prefill-Decode 分离）与 Policy Deployment 的"PD"撞名。完整动机/角色表/weight sync 形态/版本管理/误区见该章。
   - **同步 split vs 异步 split**：见 §3.3。异步提吞吐但引入 stale data。
   - **worker vs [[rollout worker]] vs [[inference worker]]**：worker 是泛称，rollout worker 专跑 RL 生成，inference worker 专跑部署服务。详见各自专篇。
 
@@ -298,9 +289,7 @@ RLHF 的 verl/OpenRLHF 架构是其在大模型时代的延续。
 > **与延迟的区别**（常混）：吞吐 = "总产出/总时间"（重批量），延迟 = "单请求从进到出多久"（重单体）。rollout worker 重吞吐（大批并行），[[inference worker]] 重延迟（单请求快）。详见 [[sampling throughput]]、本文件 §4.1、[[rollout worker]] §4.2。
 ### 8.3 split 与训推分离的关系
 
-- **learner/worker split**：训练内部，worker 采数据给 learner 训（都在 PT 侧）；
-- **[[训推分离]]**：训练（PT）与部署（PD）的分离（PT 的 learner 训出的 θ 给 PD 的 inference worker 部署）。
-两者层次不同：split 是 PT 内部架构，训推分离是 PT-PD 之间。但都涉及 weight sync（参数同步）。
+split 是**训练内部**（PT 侧）的架构：worker 采数据给 learner 训；**[[训推分离]]** 是 PT↔PD 之间的分离（训出的 θ 给 PD 的 inference worker 部署服务）。两者都涉及 weight sync，但层次不同。同与不同、层次嵌套图、两条 weight sync 的完整对比见下方解答。
 > [!note] 解答：split 与训推分离的"展开细说"——同是分离、同是 weight sync，但层次/节奏/产物全不同
 > 这两句话最容易让人觉得"split 和训推分离是一回事，都分离、都 sync 参数"。其实它们是**两层嵌套**的分离，下面把"同与不同"一次讲透（完整版见专章 [[训推分离]] §3.2）。
 >
@@ -349,7 +338,7 @@ Ray 是 split 架构的主流调度框架：
 - buffer 用 Ray object store（共享内存，零拷贝）；
 - weight sync 用 Ray actor 的参数传递；
 - verl/OpenRLHF/RLlib 都基于 Ray。
-详见 [[Ray基础]]（待展开）。
+详见 [[整体目录#28. Ray基础|Ray基础]]（待展开）。
 
 ### 8.5 split 的瓶颈与优化
 
@@ -384,4 +373,4 @@ Ray 是 split 架构的主流调度框架：
 这些是 split 工程的调优点。
 
 ---
-相关: [[训练架构]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[rollout worker]]、[[inference worker]]、[[asynchronous training]]、[[训推分离]]、[[weight sync mechanism]]、[[stale policy problem]]、[[replay buffer]]、[[MDP]]、[[Ray基础]]
+相关: [[整体目录#19. 训练架构|训练架构]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[rollout worker]]、[[inference worker]]、[[asynchronous training]]、[[训推分离]]、[[weight sync mechanism]]、[[stale policy problem]]、replay buffer、[[MDP]]、[[整体目录#28. Ray基础|Ray基础]]

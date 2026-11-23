@@ -1,7 +1,7 @@
 # ATen与c10
 
-> **所属章节**: [[PyTorch内部架构]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#48. PyTorch 内部架构|PyTorch内部架构]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: ATen / c10 / Core 10 / A Tensor Library / TensorImpl / Storage / ScalarType / PyTorch C++ 内核
 > **难度**: 中高（需懂 C++ + [[Tensor]] 使用层）
 
@@ -239,4 +239,4 @@ Meta backend 返回空数据但带正确 shape 的 tensor。[[torch.compile]]/[[
 c10/ATen 架构整理自 PyTorch 源码 `c10/`、`aten/src/ATen/` 目录结构与 `native_functions.yaml`，以及 PyTorch ARCHITECTURE.md / dev docs 的分层说明。ScalarType/DispatchKey 见 `c10/core/`。
 
 ---
-相关: [[PyTorch内部架构]] | [[Dispatcher]] | [[Autograd Engine]] | [[Custom C++ CUDA Operator]] | [[torch.compile]] | [[Inductor]] | [[CUDA allocator与memory pool]] | [[Tensor]] | [[数值类型与精度]] | [[计算图]] | [[nn.Module]] | [[forward与backward]]
+相关: [[整体目录#48. PyTorch 内部架构|PyTorch内部架构]] | [[Dispatcher]] | [[Autograd Engine]] | [[Custom C++ CUDA Operator]] | [[torch.compile]] | [[Inductor]] | [[CUDA allocator与memory pool]] | [[Tensor]] | [[数值类型与精度]] | [[计算图]] | [[nn.Module]] | [[forward与backward]]

@@ -1,7 +1,7 @@
 # GSPO
 
-> **所属章节**: [[GRPO体系]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#79. GRPO 体系|GRPO体系]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §81
 > **别名**: Group Sequence Policy Optimization / 序列级 ratio / 几何均值 ratio
 > **难度**: 高（需懂 [[GRPO]]、[[importance sampling与off-policy correction]]、[[token-level与sequence-level objective]]、[[MoE路由]]、[[训推不一致]]）
@@ -104,4 +104,4 @@ VESPO（arXiv:2602.10693）理论分析：naive IS 无偏但高方差（序列�
 $s_i$ 公式、目标、MoE ~10% 专家跳变、裁剪比例高两个数量级、Qwen3 应用均来自 arXiv:2507.18071（2025-07-24）全文已联网核实。全文翻译见 [[GSPO论文全文中文翻译]]。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[GRPO]] | [[importance sampling与off-policy correction]] | [[token-level与sequence-level objective]] | [[R3 rollout routing replay]] | [[DPPO]] | [[DRPO]] | [[MoE路由]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[GRPO]] | [[importance sampling与off-policy correction]] | [[token-level与sequence-level objective]] | [[R3 rollout routing replay]] | [[DPPO]] | [[DRPO]] | [[MoE路由]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

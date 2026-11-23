@@ -1,10 +1,10 @@
 # INT8推理
 
-> **所属章节**: [[量化]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#75. 量化|量化]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: INT8 推理 / W8A8 / weight-only int8 / W8A16 / int8 量化推理 / 8-bit 定点推理
 > **难度**: 中高（需懂 [[数值类型与精度]] + [[memory bandwidth]] + [[Roofline模型]] + 激活 outlier + [[FP8量化方案]] 对照 + 量化基本式）
-> **关联**: 本笔记讲 INT8 推理的**两种模式**（weight-only int8 vs W8A8）、激活量化的 outlier 难点与 SmoothQuant、int8 GEMM kernel 与 FP8 的关系；与 [[AWQ]] / [[GPTQ]]（int4 weight-only）互补，与 [[FP8量化方案]]（浮点 8-bit）对照，同属 [[量化]] 体系。
+> **关联**: 本笔记讲 INT8 推理的**两种模式**（weight-only int8 vs W8A8）、激活量化的 outlier 难点与 SmoothQuant、int8 GEMM kernel 与 FP8 的关系；与 [[AWQ]] / [[GPTQ]]（int4 weight-only）互补，与 [[FP8量化方案]]（浮点 8-bit）对照，同属 [[整体目录#75. 量化|量化]] 体系。
 
 
 ## 1. 一句话定义
@@ -243,4 +243,4 @@ A100：bf16 312 TFLOPS，int8 624 TOPS（2×）。H100 SXM5：bf16/fp16 ~1979 TF
 INT8 推理整理自 SmoothQuant（Xiao et al. 2022）、TensorRT-LLM INT8/SmoothQuant 文档、vLLM `--quantization` 与 llm-compressor `scheme="W8A8"`、cuBLAS int8 GEMM、[[FP8量化方案]] 对照。算力数字来自 NVIDIA A100/H100 datasheet（标"待核实"者以官方为准）。
 
 ---
-相关: [[量化]] | [[AWQ]] | [[GPTQ]] | [[FP4与低比特]] | [[FP8量化方案]] | [[数值类型与精度]] | [[mixed precision training]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[sampling throughput]] | [[loss scaling]] | [[KV block manager]]
+相关: [[整体目录#75. 量化|量化]] | [[AWQ]] | [[GPTQ]] | [[FP4与低比特]] | [[FP8量化方案]] | [[数值类型与精度]] | [[mixed precision training]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[sampling throughput]] | [[loss scaling]] | [[KV block manager]]

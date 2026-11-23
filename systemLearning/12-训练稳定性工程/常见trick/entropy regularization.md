@@ -1,7 +1,7 @@
 # entropy regularization
 
-> **所属章节**: [[常见trick]]
-> **所属模块**: [[12-训练稳定性工程]]
+> **所属章节**: [[整体目录#38. 常见trick|常见trick]]
+> **所属模块**: [[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]
 > **别名**: entropy regularization / entropy bonus / entropy regularization / 熵正则
 > **难度**: 中（需懂 policy gradient + PPO + 信息熵）
 
@@ -271,4 +271,4 @@ entropy reg 缓解 mode collapse 型 reward hacking（policy 塌到某 hacking �
 SAC（Soft Actor-Critic）用最大熵 RL：目标 $= \mathbb{E}[r] + \alpha H$，$\alpha$ 是 temperature（自动调）。是 entropy reg 的极端形式（entropy 与 reward 同等地位）。SAC 的 $\alpha$ auto-tune 是 entropy reg 的自适应版。RLHF 的 entropy reg 较温和（$\beta_e$ 小，辅助）。
 
 ---
-相关: [[常见trick]] | [[KL divergence control]] | [[reward normalization]] | [[clipping strategies]] | [[loss spike handling]] | [[warmup]] | [[gradient explosion and vanishing]] | [[PPO]] | [[RLHF]] | [[DPO]] | [[reward model]] | [[A3C]] | [[SAC]] | [[temperature]] | [[policy gradient]] | [[advantage estimation]] | [[GAE]]
+相关: [[整体目录#38. 常见trick|常见trick]] | [[KL divergence control]] | [[reward normalization]] | [[clipping strategies]] | [[loss spike handling]] | [[warmup]] | [[gradient explosion and vanishing]] | [[整体目录#15. PPO（核心）|PPO]] | [[RLHF (PPO)|RLHF]] | [[DPO]] | [[Reward Model|reward model]] | A3C | SAC | [[采样策略|temperature]] | [[整体目录#13. Policy Gradient体系|policy gradient]] | [[advantage estimation]] | [[GAE]]

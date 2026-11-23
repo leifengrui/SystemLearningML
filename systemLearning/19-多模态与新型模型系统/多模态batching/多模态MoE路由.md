@@ -1,14 +1,14 @@
 # 多模态MoE路由
 
-> **所属章节**: [[多模态batching]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#101. 多模态 batching|多模态batching]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: 多模态 MoE 路由 / 模态专家 / modality-specific experts / 跨模态路由 / cross-modal routing / 多模态 Mixture-of-Experts / modality-aware routing / 视觉专家 / visual expert / MoE for VLM
 > **难度**: 中高（需懂 [[MoE]]、[[MoE路由]]、[[负载均衡损失]]、[[ViT与vision encoder]]、[[projector]]、[[early与late fusion]]、[[FFN]]、[[自注意力]]、[[多模态sequence packing]]）
 
 
 ## 1. 一句话定义
 
-**多模态 MoE 路由（modality-specific experts / 跨模态路由 / 模态专家）** 是把 [[MoE]] 用在多模态大模型（VLM / MLLM）上的路由范式——把 FFN 的专家**按模态分工**：**视觉专家**专吃视觉 token、**文本专家**专吃文本 token、（多模态扩展）**音频专家**专吃音频 token；路由器（router）不再只看 token 语义，还看 token **所属模态**（视觉 token 倾向走视觉专家、文本 token 走文本专家），也可做**跨模态路由**（让视觉 token 故意路由到文本专家，借文本专家的语言知识做跨模态对齐 / grounding）；其动机是**不同模态的算力需求与特征分布差异巨大**（视觉 token 稠密空间相关、文本 token 离散语义、音频 token 时序相关），单个 dense FFN 难兼顾，**专家分工**让模型"用对算力、各司其职"，提升容量同时控激活算力；核心风险是**模态专家坍缩**（某模态 token 全挤进一个专家、其余饿死），故多模态 MoE 在 [[负载均衡损失]] 基础上还要加**模态级负载均衡**（per-modality load balancing），逼路由器在每模态内均衡分配。代表：LIMoE（Google，模态专家**自发涌现**）、CogVLM（显式视觉专家 + 文本专家并联门控）、Uni-MoE（显式训练模态专家）、MoE-LLaVA（标准 MoE 路由用于 VLM）。
+**多模态 MoE 路由（modality-specific experts / 跨模态路由 / 模态专家）** 是把 [[MoE]] 用在多模态大模型（VLM / MLLM）上的路由范式——把 FFN 的专家**按模态分工**：**视觉专家**专吃视觉 token、**文本专家**专吃文本 token、（多模态扩展）**音频专家**专吃音频 token；路由器（router）不再只看 token 语义，还看 token **所属模态**（视觉 token 倾向走视觉专家、文本 token 走文本专家），也可做**跨模态路由**（让视觉 token 故意路由到文本专家，借文本专家的语言知识做跨模态对齐 / grounding）；其动机是**不同模态的算力需求与特征分布差异巨大**（视觉 token 稠密空间相关、文本 token 离散语义、音频 token 时序相关），单个 dense FFN 难兼顾，**专家分工**让模型"用对算力、各司其职"，提升容量同时控激活算力；核心风险是**模态专家坍缩**（某模态 token 全挤进一个专家、其余饿死），故在 [[负载均衡损失]] 基础上还要加**模态级负载均衡**（见 §3.6、§4.3）。代表：LIMoE（模态专家**自发涌现**）、CogVLM（显式视觉专家 + 文本专家并联门控）、Uni-MoE（显式训练模态专家）、MoE-LLaVA（标准 MoE 路由用于 VLM）。
 
 > [!note] 三句话定位
 > - **是什么**：MoE 的专家按模态分工（视觉专家 / 文本专家 / 音频专家），router 按 token 模态 + 语义选专家；可跨模态路由（视觉 token 走文本专家做对齐）。比 dense FFN 用对算力、提容量。
@@ -54,21 +54,15 @@ $f_v^*$ 与 $f_t^*$ 是两个**不同函数**（视觉变换 ≠ 语言变换）
 
 ### 2.3 容量提升同时控激活算力
 
-多模态模型要处理多模态需更大容量（视觉细节多、语言知识广）。dense scaling 是全参数全激活，贵。MoE 稀疏激活：总参数 $E \cdot d_{\text{expert}}$ 大（容量大），但每 token 只激活 $k$ 个专家（算力 $k \cdot d_{\text{expert}}$，恒定）。MoE-LLaVA（Lin et al., arXiv:2401.15947, 2024）用 ~3B 激活参数（总参数更大）达到 LLaVA-1.5-7B 性能，是稀疏激活控算力的代表。
+多模态模型要处理多模态需更大容量（视觉细节多、语言知识广）。dense scaling 是全参数全激活，贵。MoE 稀疏激活：总参数 $E \cdot d_{\text{expert}}$ 大（容量大），但每 token 只激活 $k$ 个专家（算力 $k \cdot d_{\text{expert}}$，恒定）。MoE-LLaVA 用 ~3B 激活参数达到 LLaVA-1.5-7B 性能（见 §3.9），是稀疏激活控算力的代表。
 
 ### 2.4 跨模态路由：视觉 token 借文本专家做对齐
 
-更深的设计：**不让视觉 token 只走视觉专家**。视觉 token 路由到文本专家，借文本专家的**语言知识**做 grounding（视觉特征与语言概念对齐）。这是跨模态路由——模态专家不必严格按模态分，router 可让 token 跨模态路由，专家学跨模态知识。这正是 LIMoE "modality-specific experts emerge" 的另一面：部分专家是**跨模态混合专家**（既处理视觉也处理文本），承担对齐职责。
+更深的设计：**不让视觉 token 只走视觉专家**——视觉 token 路由到文本专家，借其**语言知识**做 grounding（视觉特征与语言概念对齐）。部分专家由此成为**跨模态混合专家**（既处理视觉也处理文本），承担对齐职责（详见 §3.4）。
 
 ### 2.5 模态专家坍缩：多模态 MoE 的头号风险
 
-[[负载均衡损失]] 治的是单模态 MoE 的"专家坍缩"（router 总选少数专家）。多模态 MoE 多一层"**模态专家坍缩**"：
-
-- 某模态（如视觉）的 token **全挤进一个专家**（如 expert #3），其余视觉专家饿死；
-- 或某专家**只被一个模态选**（如 expert #3 全是视觉 token，文本 token 从不走它），专家模态化过强，失去跨模态能力；
-- 或 router 对某模态 token 输出**退化路由**（所有视觉 token 同样分数 → 同走 top-1），模态内无分工。
-
-故多模态 MoE 在 [[负载均衡损失]] 的"全局均衡"基础上，要加**模态级均衡**——每模态内各专家被选频次均匀，防模态专家坍缩。
+[[负载均衡损失]] 治的是单模态 MoE 的"专家坍缩"（router 总选少数专家）。多模态 MoE 多一层"**模态专家坍缩**"——某模态 token 全挤进一个专家、某专家被钉死单模态、或某模态路由退化（三种表现的形式化见 §3.5）。故在"全局均衡"基础上要加**模态级均衡**，防模态专家坍缩。
 
 ### 2.6 与 early fusion 的协同
 
@@ -97,7 +91,7 @@ $f_v^*$ 与 $f_t^*$ 是两个**不同函数**（视觉变换 ≠ 语言变换）
 | **显式分工训练** | 用各模态数据**单独预训练**对应专家（"激活专家偏好"），再合并 router | 训练阶段隐式 | Uni-MoE |
 | **显式并联分支** | LLM 每层并联视觉专家 FFN + 文本专家 FFN，门控按 token 路由 | 显式（架构层） | CogVLM |
 
-LIMoE 论文（arXiv:2206.02770）关键发现："the organic emergence of modality-specific experts"——**模态专家自发涌现**。即使 router 设计上不区分模态，训练后某些专家天然主要处理视觉 token、某些主要处理文本。这证明 MoE 架构**天然适合多模态**——专家分工是多模态数据的自然产物。
+LIMoE 论文（arXiv:2206.02770）关键发现："the organic emergence of modality-specific experts"（模态专家自发涌现，机制与实证见 §8.1）。这证明 MoE 架构**天然适合多模态**——专家分工是多模态数据的自然产物。
 
 ### 3.3 路由器：按模态 + 语义选专家
 
@@ -111,9 +105,8 @@ top-k 选 $k$ 个专家，softmax 加权（与 [[MoE路由]] §3.1 完全同构�
 
 ### 3.4 跨模态路由（视觉 token 走文本专家）
 
-关键设计：**不强制视觉 token 只走视觉专家**。router 可让视觉 token 路由到文本专家：
+关键设计：**不强制视觉 token 只走视觉专家**（动机见 §2.4）。要点：
 
-- **动机**：视觉 token 经文本专家变换，借文本专家的**语言知识**做 grounding——视觉特征与语言概念对齐。如视觉 token "猫的图"经文本专家变换后更接近"cat"的语言表示，便于 LLM 后续生成"cat"。
 - **实现**：不加模态硬约束（不强制 $b(m)$ 把视觉 token 钉死视觉专家），让 router 自由学习跨模态路由。
 - **风险**：跨模态路由过度则视觉专家饿死（视觉 token 都跑去文本专家），需模态级负载均衡约束。
 
@@ -133,13 +126,13 @@ top-k 选 $k$ 个专家，softmax 加权（与 [[MoE路由]] §3.1 完全同构�
 
 ### 3.6 模态级负载均衡
 
-[[负载均衡损失]] 的经典形式 $\mathcal{L}_{\text{aux}} = \alpha E \sum_e f_e P_e$（$P_e$ = router 给专家 $e$ 的平均概率）治全局均衡。多模态版加**模态级**项：
+[[负载均衡损失]] 的经典形式 $\mathcal{L}_{\text{aux}} = \alpha E \sum_e f_e P_e$（$P_e$ = router 给专家 $e$ 的平均概率）治全局均衡。多模态版加**模态级**项（完整公式与推导见 §4.3）：
 
 $$
-\boxed{\mathcal{L}_{\text{aux}}^{\text{MM}} = \alpha \cdot E \sum_e f_e P_e + \beta \sum_{m \in \mathcal{M}} \sum_e f_{e,m} P_{e,m}}
+\mathcal{L}_{\text{aux}}^{\text{MM}} = \alpha \cdot E \sum_e f_e P_e + \beta \sum_{m \in \mathcal{M}} \sum_e f_{e,m} P_{e,m}
 $$
 
-其中 $P_{e,m} = \frac{1}{T_m}\sum_{t \in m} \text{softmax}(\text{logits}_t)_e$（模态 $m$ 内 router 给专家 $e$ 的平均概率）。第一项全局均衡，第二项模态内均衡。$\beta$ 控模态级强度。这逼 router 在每模态内把 token 均匀分到各专家，防模态专家坍缩。
+第一项全局均衡，第二项模态内均衡（$P_{e,m}$ 为模态 $m$ 内 router 给专家 $e$ 的平均概率），$\beta$ 控模态级强度。这逼 router 在每模态内把 token 均匀分到各专家，防模态专家坍缩。
 
 > [!note] LIMoE 的 entropy-based 正则
 > LIMoE（arXiv:2206.02770）提出**基于熵的正则**替代经典 load balancing loss——最大化 router 输出分布的熵 $H = -\sum_e P_e \log P_e$（熵大 = 分布均匀 = 均衡），等价 push router 不坍缩。多模态版可对每模态内 router 分布加熵正则：$\mathcal{L}_{\text{ent}} = -\sum_m \sum_e P_{e,m} \log P_{e,m}$。与 [[负载均衡损失]] 的 $f_e P_e$ 形式不同但目的一致（防坍缩）。
@@ -374,7 +367,7 @@ def detect_modal_collapse(router_probs_per_modal, E):
 > **不对。** $\beta$ 过大则 router 在每模态内过度均匀，失去**语义分工**能力（同模态内不同 token 该走不同专家）。模态级均衡防"模态专家坍缩"，但要有度——目标是模态内**有分工但不坍缩**，不是模态内完全均匀。$\beta$ 是 trade-off，需调。
 
 > [!warning] 误区 5：多模态 MoE 的 router 与单模态完全不同
-> **router 机制相同。** top-k、softmax 加权、不可导处理（[[MoE路由]] §3.2）完全复用。多模态 MoE 的差异在：① router 输入可加模态偏置 $b(m)$（可选）；② 专家初始化 / 训练按模态分工（训练策略）；③ 负载均衡加模态级项。router 的数学形式不变。理解 [[MoE路由]] 是本条前提。
+> **router 机制相同。** top-k、softmax 加权、不可导处理完全复用 [[MoE路由]]；差异只在 $b(m)$ 模态偏置（可选）、专家训练策略、模态级负载均衡（见 §4.1）。理解 [[MoE路由]] 是本条前提。
 
 > [!warning] 误区 6：CogVLM 的视觉专家就是标准 MoE
 > **不完全。** CogVLM 视觉专家是**每层并联 FFN 分支 + 门控加权**（视觉专家分支 vs 文本主分支），门控 $g(x)$ 是连续加权（不是 top-k 离散选）。与标准 top-k MoE 的离散路由不同——CogVLM 是"软 MoE"（所有 token 都走两分支，加权合并），不是稀疏激活。CogVLM 容量大但**不省激活算力**（两分支都算）。是 MoE 思想的"稠密变体"。
@@ -397,7 +390,7 @@ LIMoE 是"多模态 MoE 路由"概念的事实奠基，后续 CogVLM / Uni-MoE /
 
 ### 8.2 CogVLM 视觉专家：架构层显式分工
 
-CogVLM（Wang et al., arXiv:2311.03079, 2023, 清华/智谱）的"Visual Expert for Pretrained Language Models"——LLM 每层 attention 与 FFN 都加可训练视觉专家分支（与冻结 / 主分支文本路径并联），门控加权。是"显式并联分支"路径的代表。CogVLM-17B 在 10 个跨模态 benchmark SOTA（NoCaps / Flickr30k captioning / RefCOCO / GQA / ScienceQA / VizWiz VQA / TDIUC 等），超或匹配 PaLI-X 55B。CogVLM2（arXiv:2408.16500）继承视觉专家 + 1344×1344 高分辨率 + 视频理解（CogVLM2-Video）。
+机制见 §3.7（每层并联视觉专家分支 + 门控）。结果：CogVLM-17B 在 10 个跨模态 benchmark SOTA（NoCaps / Flickr30k captioning / RefCOCO / GQA / ScienceQA / VizWiz VQA / TDIUC 等），超或匹配 PaLI-X 55B。CogVLM2（arXiv:2408.16500）继承视觉专家 + 1344×1344 高分辨率 + 视频理解（CogVLM2-Video）。
 
 ### 8.3 Uni-MoE 与 MoE-LLaVA：训练策略对比
 
@@ -417,11 +410,11 @@ CogVLM（Wang et al., arXiv:2311.03079, 2023, 清华/智谱）的"Visual Expert 
 
 ### 8.5 多模态 MoE 与 packing 的协同
 
-[[多模态sequence packing]] 把视觉+文本 token 拼进同序列。多模态 MoE 的 router 对这序列按 token 路由——视觉 token 走视觉专家、文本走文本专家。packing 的 sample_ids / 模态标签是 router 的输入（决定模态偏置 $b(m)$ 与模态级负载统计）。两者协同：packing 提 token 密度，MoE 提 FFN 容量，共同优化多模态训练 / 推理效率。
+[[多模态sequence packing]] 拼好的视觉+文本 token 序列由 router 按 token 模态路由；packing 的 sample_ids / 模态标签是 router 的输入（决定模态偏置 $b(m)$ 与模态级负载统计）。packing 提 token 密度，MoE 提 FFN 容量。
 
 ### 8.6 内容来源
 
 本条整理自 LIMoE（Mustafa et al., arXiv:2206.02770, 2022）、CogVLM（Wang et al., arXiv:2311.03079, 2023）、CogVLM2（arXiv:2408.16500, 2024）、Uni-MoE（Li et al., arXiv:2405.11273, 2024）、MoE-LLaVA（Lin et al., arXiv:2401.15947, 2024）等论文（arxiv 元数据已核实）。模态级负载均衡损失形式由 [[负载均衡损失]] 的全局形式推广而来。CogVLM 视觉专家描述参照 [[early与late fusion]] §8.2。具体实验数字以原论文为准，本条引用的均为论文摘要 / abstract 已确认值。
 
 ---
-相关: [[多模态batching]] | [[MoE]] | [[MoE路由]] | [[负载均衡损失]] | [[ViT与vision encoder]] | [[projector]] | [[early与late fusion]] | [[多模态sequence packing]] | [[VLM RL与多模态reward]] | [[FFN]] | [[自注意力]] | [[新模型接入]]
+相关: [[整体目录#101. 多模态 batching|多模态batching]] | [[MoE]] | [[MoE路由]] | [[负载均衡损失]] | [[ViT与vision encoder]] | [[projector]] | [[early与late fusion]] | [[多模态sequence packing]] | [[VLM RL与多模态reward]] | [[FFN]] | [[自注意力]] | [[新模型接入]]

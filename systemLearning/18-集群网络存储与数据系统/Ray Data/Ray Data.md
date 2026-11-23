@@ -1,14 +1,14 @@
 # Ray Data
 
-> **所属章节**: [[Ray Data]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#97. Ray Data|Ray Data]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: Ray Data / Ray 流式数据管道 / streaming execution / dataset pipeline / backpressure
 > **难度**: 中（需懂 [[Spark执行模型]] 的 stage/shuffle 对比 + [[Ray与分布式调度]] 的 actor/task 抽象 + [[WebDataset]] 的 shard 格式）
 
 
 ## 1. 一句话定义
 
-**Ray Data** 是 Ray 生态的**流式数据处理库**——基于 [[Ray与分布式调度]] 的 actor/task 模型，把数据集当**逐批流式处理**（**streaming execution**：不一次性载入内存、按需读一批处理一批，适合超大数据集）、内置 **backpressure**（下游慢则上游自动降速反压、防 OOM）、提供 **pipeline 算子链**（`map` / `batch` / `map_batches` / `filter` / `random_shuffle` / `split` 等）。它是 AI 训练/推理数据管道的核心：**读 shard（[[WebDataset]]/[[Parquet]]）→ 预处理（解码、增广、tokenize）→ batch → 喂 trainer**，全流式不停训练、内存可控、可分布式扩展。与 [[Spark执行模型]] 比，**Spark 是 stage 落盘 batch 模型**（shuffle 落盘、stage 边界有显式中断）、**Ray Data 是流式 + actor 进程模型**（actor 间直接传数据、无 stage 落盘、低延迟），**Ray Data 更适合喂 GPU 训练的低延迟流式**（训练 step 边产数据边消费、不停顿）、**Spark 更适合离线 ETL**（大 join、批统计、SQL 生态成熟）。是 [[Ray与分布式调度]] 在数据并行场景的专门库——把 actor 模型用于数据 pipeline，**消除 Spark 的 stage 边界**，让数据像流水线一样在 actor 间流动。
+**Ray Data** 是 Ray 生态的**流式数据处理库**——基于 [[Ray与分布式调度]] 的 actor/task 模型，把数据集当**逐批流式处理**（**streaming execution**：不一次性载入内存、按需读一批处理一批，适合超大数据集）、内置 **backpressure**（下游慢则上游自动降速反压、防 OOM）、提供 **pipeline 算子链**（`map` / `batch` / `map_batches` / `filter` / `random_shuffle` / `split` 等）。它是 AI 训练/推理数据管道的核心：**读 shard（[[WebDataset]]/[[Parquet]]）→ 预处理（解码、增广、tokenize）→ batch → 喂 trainer**，全流式不停训练、内存可控、可分布式扩展。与 [[Spark执行模型]]（stage 落盘 batch 模型、shuffle 落盘、有显式 stage 边界）相比，Ray Data 是**流式 + actor 进程模型**（actor 间直接传数据、无 stage 落盘、低延迟），**更适合喂 GPU 训练的低延迟流式**，Spark 更适合离线 ETL（对比表见 §3.7）。它是 [[Ray与分布式调度]] 在数据并行场景的专门库——把 actor 模型用于数据 pipeline，**消除 Spark 的 stage 边界**，让数据像流水线一样在 actor 间流动。
 
 > [!note] 三句话定位
 > - **是什么**：Ray Data = 流式数据处理库，逐批流式执行（不载全量）、背压防 OOM、actor 间直接传数据。
@@ -307,13 +307,13 @@ for batch in pipeline.iter_batches():
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：Ray Data 是 Spark 替代
-> 不完全是。Ray Data 优化"流式喂训练"，不优化"大 join / 复杂 SQL ETL"。Spark 的 shuffle 优化、Catalyst 优化器、SQL 生态 Ray Data 没有。**两者常配合**：Spark 离线 ETL → Parquet → Ray Data 流式读喂训练。
+> 不完全是。Ray Data 优化"流式喂训练"，不优化"大 join / 复杂 SQL ETL"。Spark 的 shuffle 优化、Catalyst 优化器、SQL 生态 Ray Data 没有。两者分工见 §3.7 实践框。
 
 > [!warning] 误区 2：Ray Data 全内存
 > Ray Data 内存占用是**有界**（buffer 有界），不是全载数据集。但若 batch 太大 / pipeline 太深 / buffer 设太大，仍可能 OOM。需调 `target_max_block_size`、`prefetch` 等。
 
 > [!warning] 误区 3：map 和 map_batches 等价
-> 不等价。`map` 逐元素、单样本处理、CPU 友好；`map_batches` 逐 batch、可向量化/GPU、减少 per-sample overhead。**GPU 加载重的算子必用 `map_batches` + actor 池**，否则每 task 重载模型慢死。
+> 不等价（对比见 §3.4）。**GPU 加载重的算子必用 `map_batches` + actor 池**，否则每 task 重载模型慢死。
 
 > [!warning] 误区 4：背压自动即无瓶颈
 > 背压防 OOM，但**不消除瓶颈**。最慢 actor 仍是瓶颈。要识别瓶颈 actor（profile）、并行化或调大其并行度（actor 池大小）。
@@ -344,7 +344,7 @@ Ray Data 支持流式 source（Kafka、Kinesis、文件流）——source 不停
 
 ### 8.4 与 [[trajectory generation]]（RL）
 
-强化学习 RL rollout：rollout worker 产 trajectory（state/action/reward），需流式喂 trainer 训 policy。Ray Data 的流式 + actor 模型适合——rollout worker 是 actor、产 trajectory 进 pipeline、trainer 消费。是 [[RL训推一体框架]] 的数据流基础。详见 [[trajectory generation]]。
+强化学习 RL rollout：rollout worker 产 trajectory（state/action/reward），需流式喂 trainer 训 policy。Ray Data 的流式 + actor 模型适合——rollout worker 是 actor、产 trajectory 进 pipeline、trainer 消费。是 [[整体目录#十七、RL 训推一体框架|RL训推一体框架]] 的数据流基础。详见 [[trajectory generation]]。
 
 ### 8.5 内容来源
 

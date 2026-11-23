@@ -1,7 +1,7 @@
 # PD分离
 
-> **所属章节**: [[推理优化]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#25. 推理优化|推理优化]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **难度**: 中高级
 
 ## 1. 一句话定义
@@ -285,4 +285,4 @@ class PDDisaggregatedServing:
 - **与 MoE、并行解码组合**：PD 分离 + [[MoE]] 专家路由 + [[parallel decoding]]，构成新一代高吞吐推理栈。
 
 ---
-相关: [[推理优化]]、[[KV cache]]、[[KV cache management]]、[[continuous batching]]、[[prefix caching]]、[[policy deployment (PD)]]、[[speculative decoding]]
+相关: [[整体目录#25. 推理优化|推理优化]]、[[KV cache]]、[[KV cache management]]、[[continuous batching]]、[[prefix caching]]、[[policy deployment (PD)]]、[[speculative decoding]]

@@ -1,7 +1,7 @@
 # GPU绑定
 
-> **所属章节**: [[调度机制]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#29. 调度机制|调度机制]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: GPU绑定 / GPU affinity / GPU pinning / CUDA_VISIBLE_DEVICES / visible_cuda_devices
 > **难度**: 中（需懂 [[resource request]] + GPU 物理）
 
@@ -236,4 +236,4 @@ verl/OpenRLHF 的典型：
 高级绑定考虑 NVLink 拓扑（哪些卡对 NVLink 直连、哪些走 PCIe）。NVML 查询拓扑，绑定优先 NVLink 直连的卡对（TP 各 rank）。这是 [[NCCL通信拓扑]] 的上层应用。
 
 ---
-相关: [[调度机制]] | [[resource request]] | [[placement group]] | [[scheduling策略]] | [[policy training (PT)]] | [[policy deployment (PD)]] | [[Tensor Parallel]] | [[weight sync mechanism]] | [[NCCL通信拓扑]] | [[KV cache management]] | [[GPU utilization]]
+相关: [[整体目录#29. 调度机制|调度机制]] | [[resource request]] | [[placement group]] | [[scheduling策略]] | [[policy training (PT)]] | [[policy deployment (PD)]] | [[Tensor Parallel]] | [[weight sync mechanism]] | [[NCCL通信拓扑]] | [[KV cache management]] | [[GPU utilization]]

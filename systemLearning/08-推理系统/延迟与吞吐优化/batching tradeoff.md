@@ -1,7 +1,7 @@
 # batching tradeoff
 
-> **所属章节**: [[延迟与吞吐优化]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#27. 延迟/吞吐优化|延迟与吞吐优化]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: batching tradeoff / 批大小权衡 / throughput-latency tradeoff
 > **难度**: 中（需懂 [[continuous batching]] + 排队论基础）
 
@@ -285,4 +285,4 @@ print('max batch:', max_batch(20, 32, 4096, 2048, 2))   # ~18
 生产中需实测 throughput-latency 曲线（不同 batch 跑 benchmark），找拐点。受模型大小、序列分布、GPU 型号影响，无通用最优 batch，需 per-deployment 调参。
 
 ---
-相关: [[延迟与吞吐优化]] | [[continuous batching]] | [[KV cache management]] | [[GPU utilization]] | [[sampling throughput]]
+相关: [[整体目录#27. 延迟/吞吐优化|延迟与吞吐优化]] | [[continuous batching]] | [[KV cache management]] | [[GPU utilization]] | [[sampling throughput]]

@@ -1,7 +1,7 @@
 # Bitwise-consistent-RL
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: Bitwise Consistent Train-Inference / batch-invariant RL / bit 级一致 RL
 > **难度**: 高（需懂 [[训推不一致]]、[[forward与backward]]、[[torch.compile]]、vLLM/TorchTitan）
@@ -118,4 +118,4 @@ vLLM 的 batch-invariant kernel（matmul 固定配置避 Split-K、RMSNorm 数�
 三步实现、KL=0、2.4× 慢、Qwen3-1.7B demo、"替代非互补"定位均来自 vLLM blog 2025-11-10 已联网核实。batch invariance 根因来自 Thinking Machines blog 2025-09-10。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[FP16-fix]] | [[VeXact]] | [[R3 rollout routing replay]] | [[forward与backward]] | [[torch.compile]] | [[rollout train reference logprob一致性]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[FP16-fix]] | [[VeXact]] | [[R3 rollout routing replay]] | [[forward与backward]] | [[torch.compile]] | [[rollout train reference logprob一致性]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

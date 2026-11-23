@@ -1,7 +1,7 @@
 # communication bottleneck
 
-> **所属章节**: [[bottleneck分析]]
-> **所属模块**: [[10-性能分析与优化]]
+> **所属章节**: [[整体目录#33. bottleneck分析|bottleneck分析]]
+> **所属模块**: [[整体目录#十、性能分析与系统优化|10-性能分析与优化]]
 > **别名**: communication bottleneck / 通信瓶颈 / comm-bound
 > **难度**: 中高（需懂 [[NCCL通信拓扑]] + 分布式训练 + [[overlap strategy]]）
 
@@ -190,7 +190,7 @@ print(f'overlap η=0.8: step = {(t_compute+exposed)*1e3:.1f}ms, 通信占 {expos
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[NCCL通信拓扑]]（通信的物理基础）、[[rank与world size]]/[[process group]]/[[torch.distributed]]（分布式基础）、ring/tree allreduce 算法。
-- **下游（应用）**: [[compute bottleneck]]/[[memory bottleneck]]/[[CPU-GPU pipeline stall]]（其他瓶颈）、[[overlap strategy]]（核心优化）、[[Data Parallel]]/[[Fully Sharded Data Parallel]]/[[Tensor Parallel]]/[[3D parallelism]]/[[Pipeline Parallel]]（各并行的通信特征）、[[torch profiler]]/[[nsys]]（测通信/计算重叠）、LLM 训练/推理的并行策略选择。
+- **下游（应用）**: [[compute bottleneck]]/[[memory bottleneck]]/[[CPU-GPU pipeline stall]]（其他瓶颈）、[[overlap strategy]]（核心优化）、[[Data Parallel]]/[[Fully Sharded Data Parallel]]/[[Tensor Parallel]]/[[3D parallelism]]/[[Pipeline Parallel]]（各并行的通信特征）、[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（测通信/计算重叠）、LLM 训练/推理的并行策略选择。
 - **对比 / 易混**:
   - **comm vs [[compute bottleneck]]**：多卡通信限 vs 单卡算力限。多卡测 comm，单卡测 compute。
   - **comm vs [[memory bottleneck]]**：GPU 间带宽限 vs 单卡 HBM 带宽限。多卡 vs 单卡。
@@ -268,4 +268,4 @@ comm-bound 时减通信量：
 压缩有精度风险，训练稳定性敏感，慎用。
 
 ---
-相关: [[bottleneck分析]] | [[NCCL通信拓扑]] | [[overlap strategy]] | [[compute bottleneck]] | [[memory bottleneck]] | [[CPU-GPU pipeline stall]] | [[Data Parallel]] | [[Fully Sharded Data Parallel]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[3D parallelism]] | [[torch profiler]] | [[nsys]] | [[rank与world size]] | [[process group]] | [[torch.distributed]]
+相关: [[整体目录#33. bottleneck分析|bottleneck分析]] | [[NCCL通信拓扑]] | [[overlap strategy]] | [[compute bottleneck]] | [[memory bottleneck]] | [[CPU-GPU pipeline stall]] | [[Data Parallel]] | [[Fully Sharded Data Parallel]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[3D parallelism]] | [[torch profiler]] | [[nsys (Nsight Systems)|nsys]] | [[rank与world size]] | [[process group]] | [[torch.distributed]]

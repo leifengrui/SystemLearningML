@@ -1,7 +1,7 @@
 # Radix Tree prefix cache
 
-> **所属章节**: [[Prefix Cache]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#70. Prefix / Radix Cache|Prefix Cache]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: Radix Tree prefix cache / RadixAttention / SGLang 前缀树缓存 / 前缀复用树 / 自动 prefix caching
 > **难度**: 中高（需懂 [[PagedAttention]] + [[KV block manager]] + [[prefix caching]] + [[KV cache]] + 数据结构 Radix Tree）
 
@@ -255,4 +255,4 @@ RLHF 训练中权重更新，旧 prefix cache 的 KV 失效（新权重算不同
 Radix Tree prefix cache 整理自 SGLang `sglang/srt/mem_cache/radix_cache.py` 源码、SGLang 论文（"SGLang: Efficient Execution of LLM Programs"）、社区对比（turion.ai/inference.net 2026）。与 ch08 [[prefix caching]] 的关系见该笔记。与 PagedAttention 的分层见 [[PagedAttention]]。
 
 ---
-相关: [[Prefix Cache]] | [[prefix caching]] | [[PagedAttention]] | [[KV block manager]] | [[cache eviction与swap offload]] | [[KV cache]] | [[chunked prefill]] | [[continuous batching的调度实现]] | [[vLLM scheduler]] | [[weight sync mechanism]] | [[训推不一致]]
+相关: [[整体目录#70. Prefix / Radix Cache|Prefix Cache]] | [[prefix caching]] | [[PagedAttention]] | [[KV block manager]] | [[cache eviction与swap offload]] | [[KV cache]] | [[chunked prefill]] | [[continuous batching的调度实现]] | [[vLLM scheduler]] | [[weight sync mechanism]] | [[训推不一致]]

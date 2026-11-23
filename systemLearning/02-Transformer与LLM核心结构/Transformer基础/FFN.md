@@ -1,7 +1,7 @@
 # FFN
 
-> **所属章节**: [[Transformer基础]]
-> **所属模块**: [[02-Transformer与LLM核心结构]]
+> **所属章节**: [[整体目录#4. Transformer基础|Transformer基础]]
+> **所属模块**: [[整体目录#二、Transformer & LLM核心结构|02-Transformer与LLM核心结构]]
 > **难度**: 中级（从零讲清"Transformer 的另一半"）
 
 ## 1. 一句话定义
@@ -19,7 +19,7 @@
 ## 2. 为什么需要它（动机与背景）
 
 ### 2.1 先看一个 Transformer block 长什么样
-![[Pasted image 20260921105101.png]]
+![[images/Pasted image 20260921105101.png]]
 
 一个标准 Transformer block（layer）由**两个子层**组成，各包一层 [[残差连接]] 与 [[layer norm]]：
 
@@ -52,7 +52,7 @@
 - **第二个子层是 FFN**：对每个 token 单独做非线性变换，做信息加工；
 - 两个子层都用 Pre-LN + 残差包起来（见 [[layer norm]]、[[残差连接]]）。
 
-**FFN 就是上图第二个框**。少了它，Transformer 就只剩"线性加权路由"，没有非线性加工能力。
+**FFN 就是上图第二个框**。
 
 ### 2.2 为什么光有 attention 不够（FFN 的三个不可替代作用）
 
@@ -131,7 +131,7 @@ token3 (d) ─┘
 - 等价说法：FFN 是对最后一维 $d$ 的逐点操作，对序列维 $n$ 是"广播共享"。
 
 > [!warning] 最常见误区
-> 初学者常以为 FFN 也会让 token 交互。**不会**。FFN 是位置独立的，所有"信息交互"都在 attention 里完成。如果你在 FFN 里混进序列维操作（如对 $n$ 维卷积/注意力），就破坏了 Transformer 的分工结构。记住分工：**attention = 交流，FFN = 加工**。
+> 初学者常以为 FFN 也会让 token 交互。**不会**——FFN 位置独立，信息交互全在 attention 里完成（§3.3）。在 FFN 里混进序列维操作（如对 $n$ 维卷积/注意力），就破坏了 Transformer 的分工结构。
 
 ### 3.4 激活函数演化（从 ReLU 到 SwiGLU）
 
@@ -155,7 +155,7 @@ $$
 - **三个投影**：gate、up、down（比标准 FFN 多一个）；
 - $\text{Swish}(x)=x\cdot\sigma(\beta x)$（$\sigma$ 是 sigmoid，平滑可微）；
 - $\odot$ 是逐元素相乘：gate 路算"开关"，up 路算"内容"，相乘 = 选择性通过 → 门控；
-- **参数量调整**：标准 FFN 两投影 $2dd_{\text{ff}}$，SwiGLU 三投影 $3dd_{\text{ff}}$。为保持总参数不变，常把 $d_{\text{ff}}$ 从 $4d$ 降到 $\frac{8}{3}d\approx2.67d$。
+- **参数量调整**：SwiGLU 三投影 $3dd_{\text{ff}}$，为与标准 FFN（$2dd_{\text{ff}}$）总量一致，$d_{\text{ff}}$ 从 $4d$ 降到 $\frac{8}{3}d\approx2.67d$（推导见 §4.4）。
 
 > [!note] SwiGLU 为何流行
 > 实验上 SwiGLU 比 GELU 质量略好（loss 更低），代价是多一个投影、实现稍复杂。Llama 系用它后，几乎所有现代开源 LLM 跟进。它是"用一点算力换一点质量"的工程选择，不是理论突破。
@@ -224,20 +224,19 @@ FFN 前向 FLOPs $\approx2\cdot(2d\cdot d_{\text{ff}})=4d\cdot d_{\text{ff}}$（
 > FFN 的"升维 → 非线性 → 降维"是一个**先扩后压**的信息加工结构，三步各司其职：
 > 
 > **升维（$d \to d_{\text{ff}}=4d$，$W_1$）—— 扩容量、增可分性**
-> - **更多"槽位"存模式**：把 token 投到 4 倍高维空间，相当于给 key-value 记忆库配 4 倍多的 key。低维 512 维挤不下、互相覆盖的不同语义模式，到 2048 维能落到不同坐标互不干扰（§3.6 记忆库视角）。
-> - **升维让线性不可分变高维线性可分**：这是核技巧（kernel trick）的同构原理——低维平面切不开的两类点，映射到高维可用超平面切开。FFN 的升维就是"内置的可学习核映射"。
+> - **更多"槽位"存模式**：把 token 投到 4 倍高维空间，相当于给 key-value 记忆库配 4 倍多的 key（§3.6 记忆库视角）。
+> - **线性不可分变高维线性可分**：核技巧（kernel trick）同构——低维平面切不开的模式，映射到高维可用超平面切开，FFN 的升维就是"内置的可学习核映射"。
 > - **给非线性更多施展空间**：激活函数在 512 维里切口少，在 2048 维里切口多 4 倍，能拟合更复杂的 token 变换（通用近似定理，§4.2）。
 > 
 > **非线性激活（$\sigma$，夹在中间）—— 唯一非线性来源**
-> - 没有它，$W_2(W_1 x)$ 仍是线性变换，堆再多层等价于一个线性层，连 XOR 都学不了（§2.2）。
-> - 它必须夹在升维与降维**中间**：先升维把信息铺到高维，在高维做非线性切割，再压回——这是"在高维做决策、在低维做传递"的标准 MLP 套路。
+> - 没有它，$W_2(W_1 x)$ 堆再多层等价于一个线性层，连 XOR 都学不了（§2.2）。
+> - 它必须夹在升维与降维**中间**：先升维把信息铺到高维、在高维做非线性切割、再压回——"在高维做决策、在低维做传递"的标准 MLP 套路。
 > 
 > **降维（$d_{\text{ff}} \to d$，$W_2$）—— 压缩回收、维度匹配**
 > - **匹配残差流维度**：FFN 包在残差里 $x+\text{FFN}(\cdot)$，输出必须与输入同维 $d$，否则加不上，这是结构性刚需。
-> - **浓缩高维决策**：把 2048 维里"哪些模式被激活了"压成 512 维的增量信号 $\Delta x$，相当于"在高维投了票、回低维报总结果"，一种信息蒸馏。
-> - **控制参数与计算量**：输出固定 $d$ 维，使每层 FFN 参数 $=2d\cdot d_{\text{ff}}$（§4.1），与下游层维度对齐，整网维度统一 $d$ 流通。
+> - **浓缩高维决策**：把 2048 维里"哪些模式被激活了"压成 512 维的增量信号 $\Delta x$——"在高维投了票、回低维报总结果"的信息蒸馏。
 > 
-> **一句话**：升维 = 把信息铺到更大"工作台"做非线性切割；降维 = 把切完的结果压回原维度接上残差。升维扩容、非线性加工、降维回收，三者缺一不可——这就是"先升后降"而不是别的形状的原因。详见 §3.1 数据流、§3.2 为什么 4×、§4.2 通用近似器。
+> **一句话**：升维 = 把信息铺到更大"工作台"做非线性切割；降维 = 把切完的结果压回原维度接上残差，三者缺一不可。
 
 ```python
 import torch
@@ -317,15 +316,15 @@ print("block 输出:", blk(x).shape)          # (2, 16, 512)
 ## 7. 常见误区与易错点
 
 > [!warning] 误区清单
-> 1. **以为 attention 是参数大头**：实际 **FFN 占约 2/3 参数**（4× 升维使它比 attention 大），attention 只约 1/3。看模型参数量要先看 FFN。
-> 2. **以为 FFN 也让 token 交互**：**不会**。FFN 位置独立，token 间交互全在 attention。在 FFN 里混序列维操作会破坏 Transformer 分工。这是初学者头号误区（§3.3）。
-> 3. **SwiGLU 的 $d_{\text{ff}}$ 还用 $4d$**：会多 1/3 参数（三投影 vs 两投影），应降到 $\frac{8}{3}d$ 保持总量（§4.4）。
-> 4. **激活用纯 ReLU**：负区"死神经元"浪费容量，现代 LLM 用 GELU/SwiGLU 平滑可微更稳。
-> 5. **FFN 不加残差**：FFN 应包在残差里（$x+\text{FFN}(\text{LN}(x))$），裸 FFN 在深网里梯度衰减、难训（见 [[残差连接]]）。
+> 1. **以为 attention 是参数大头**：实际 **FFN 占约 2/3 参数**，attention 只约 1/3（§3.2）。
+> 2. **以为 FFN 也让 token 交互**：**不会**，FFN 位置独立，交互全在 attention（§3.3）。
+> 3. **SwiGLU 的 $d_{\text{ff}}$ 还用 $4d$**：会多 1/3 参数，应取 $\frac{8}{3}d$（§4.4）。
+> 4. **激活用纯 ReLU**：负区"死神经元"浪费容量，现代 LLM 用 GELU/SwiGLU（§3.4）。
+> 5. **FFN 不加残差**：裸 FFN 在深网里梯度衰减、难训（见 [[残差连接]]）。
 > 6. **升维比例乱定**：$d_{\text{ff}}$ 影响参数/显存/质量，$4d$ 是经验默认，改要重算参数量与显存。
-> 7. **以为 FFN 没用、attention 就够了**：缺 FFN 则无非线性，网络退化成线性变换嵌套，表达力崩溃（§2.2）。
-> 8. **混淆 FFN 的"两层"与 Transformer 的"多层"**：FFN 自身只两层（升维+降维），Transformer 的深度由堆叠多个 block 提供，不是单个 FFN 深。
-> 9. **门控（SwiGLU）与 attention 的 softmax 混淆**：SwiGLU 的门控是逐元素相乘（$\odot$），attention 的 softmax 是跨 token 归一化加权——机制不同，别混。
+> 7. **以为 FFN 没用、attention 就够了**：缺 FFN 则无非线性，表达力崩溃（§2.2）。
+> 8. **混淆 FFN 的"两层"与 Transformer 的"多层"**：FFN 自身只两层，深度由堆 block 提供（§3.1）。
+> 9. **门控（SwiGLU）与 attention 的 softmax 混淆**：SwiGLU 门控是逐元素相乘（$\odot$），attention 的 softmax 是跨 token 归一化加权——机制不同，别混。
 
 ## 8. 延伸细节
 
@@ -338,14 +337,12 @@ print("block 输出:", blk(x).shape)          # (2, 16, 512)
 
 ### 8.2 FFN 是知识存储（可编辑）
 
-事实性知识（"法国首都巴黎"）多存在 FFN 某些神经元/行向量，可定位与编辑：
-- ROME/MEMIT 等方法直接改 FFN 权重，能修改模型记忆的事实；
-- 这支撑"FFN = 记忆库"观点，也使知识编辑、模型可解释性研究聚焦 FFN。
+ROME/MEMIT 等知识编辑方法能直接定位并修改 FFN 中存事实的神经元/权重（机制见 §3.6），这使知识编辑与模型可解释性研究聚焦 FFN。
 
 ### 8.3 FFN 的显存与算力
 
-- **激活显存** $\propto B\times n\times d_{\text{ff}}$：4× 升维使 FFN 中间激活是 attention 的数倍，是 [[gradient-checkpointing]] 优化的重点（重算省显存）；
-- **算力**：FFN 前向 FLOPs 是 attention 的数倍（$d_{\text{ff}}=4d$），故推理时 FFN 也是算力大头——这也是为什么量化/MoE 主要优化 FFN。
+- **激活显存** $\propto B\times n\times d_{\text{ff}}$：4× 升维使 FFN 中间激活是 attention 的数倍，是 [[gradient checkpointing|gradient-checkpointing]] 优化的重点（重算省显存）；
+- **算力**：FFN 前向 FLOPs 也是大头（§4.5），故量化/MoE 主要优化 FFN。
 
 ### 8.4 激活函数演化趋势
 
@@ -361,10 +358,7 @@ https://cloud.tencent.com/developer/article/2622006
 
 ### 8.6 FFN 的宽度 vs 深度权衡
 
-Transformer 选择"宽 FFN + 多层 block"而非"深 FFN + 少层 block"：
-- 宽 FFN（4× 升维）容量足、易并行（矩阵乘 GPU 友好）；
-- 多层 block 提供深度（每层一个 FFN + 一个 attention）；
-- 深 FFN（单 block 内多层 MLP）会破坏"attention-FFN 交替"的分工，且难训。故 FFN 始终两层，深度靠堆 block。
+Transformer 选"宽 FFN + 多层 block"而非"深 FFN + 少层 block"：宽 FFN 的矩阵乘 GPU 友好、易并行；深 FFN（单 block 内多层 MLP）破坏"attention-FFN 交替"的分工且难训。故 FFN 始终两层（§3.1），深度靠堆 block。
 
 ---
-相关: [[Transformer基础]]、[[多头注意力]]、[[残差连接]]、[[layer norm]]、[[decoder-only architecture]]、[[自注意力]]
+相关: [[整体目录#4. Transformer基础|Transformer基础]]、[[多头注意力]]、[[残差连接]]、[[layer norm]]、[[decoder-only architecture]]、[[自注意力]]

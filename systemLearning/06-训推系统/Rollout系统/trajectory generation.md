@@ -1,7 +1,7 @@
 # trajectory generation
 
-> **所属章节**: [[Rollout系统]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#21. Rollout系统|Rollout系统]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（需懂 RL 数据格式 + LLM 采样）
 
 ## 1. 一句话定义
@@ -50,7 +50,7 @@
 > - **trajectory vs batch**：trajectory 是**一条**采样；batch 是**一批** trajectory 凑成训练 batch。
 >
 > ### 五、一句话记忆
-> **trajectory（轨迹）= agent 在状态空间里随时间走出的一条带训练信息的路径。** 叫"轨迹"而不是"输出"，是因为它要装的不只是文字，还有"每一步选了啥、概率多大、回报多少、价值几何"——这些才是 PPO 能算的料。
+> **trajectory（轨迹）= agent 在状态空间里随时间走出的一条带训练信息的路径**——叫"轨迹"而不是"输出"，是因为它还要装"每一步选了啥、概率多大、回报多少、价值几何"。
 >
 > 相关：[[trajectory generation]]、[[rollout worker]]、[[MDP]]、[[PPO clipped objective]]、[[GAE]]
 
@@ -246,7 +246,7 @@ print(f"batch 生成 {len(trajs)} 条轨迹(高吞吐)")
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[rollout worker]]（执行单元）、[[policy training (PT)]]/learner（$\theta$ 来源，weight sync）、[[vLLM基础]]/[[continuous batching]]（生成引擎）、[[Reward Model]]、[[KL penalty与KL control]]、[[GAE]]/[[Critic]]（value 估计）。
+- **上游（依赖）**: [[rollout worker]]（执行单元）、[[policy training (PT)]]/learner（$\theta$ 来源，weight sync）、[[请求生命周期|vLLM基础]]/[[continuous batching]]（生成引擎）、[[Reward Model]]、[[KL penalty与KL control]]、[[GAE]]/Critic（value 估计）。
 - **下游（应用）**: [[sampling throughput]]（生成性能）、[[batching strategy]]（批次组织）、[[PPO clipped objective]]（消费 trajectory）、[[asynchronous training]]（生成-训练重叠）、[[stale policy problem]]（生成时 $\theta$ 滞后）。
 - **对比 / 易混**:
   - **trajectory generation vs [[inference worker]]**：训练采数据（带 logp/value） vs 部署服务（只 output）。见 §1 note。
@@ -277,10 +277,7 @@ print(f"batch 生成 {len(trajs)} 条轨迹(高吞吐)")
 
 ### 8.2 多样本并行的吞吐
 
-- **batch 生成**：vLLM continuous batching 多 prompt 一起（[[sampling throughput]]）；
-- **并行 worker**：多 GPU 各生成，汇总（数据并行 rollout）；
-- **异步生成**：worker 生成时 learner 训上一批（[[asynchronous training]]）；
-- 吞吐是 RLHF 效率关键，详见 [[sampling throughput]]。
+batch 生成（continuous batching）、多 GPU worker 并行、异步生成与训练重叠三件套即 §3.5；吞吐是 RLHF 效率关键，详见 [[sampling throughput]]。
 
 ### 8.3 off-policy 修正
 
@@ -302,7 +299,7 @@ PPO clip 截断 $\rho$，V-trace 截断容忍 stale（[[stale policy problem]]�
 ### 8.5 trajectory 的存储与回传
 
 - **回传 learner**：trajectory 打包（prompt/response/logp/value/reward）传 learner；
-- **[[replay buffer]]**：可选存 buffer 供复用（off-policy 修正）；
+- **replay buffer**：可选存 buffer 供复用（off-policy 修正）；
 - **压缩**：logp/value 浮点数据，可 FP16/INT8 减带宽；
 - **数据 sync 带宽**：trajectory 比 $\theta$ 小但仍可观（多 token × 多字段）。
 
@@ -311,7 +308,7 @@ PPO clip 截断 $\rho$，V-trace 截断容忍 stale（[[stale policy problem]]�
 - **stale logp**：异步中 logp 用旧 $\theta$，ratio 失真（[[stale policy problem]]）；
 - **entropy 塌缩**：$T$ 过低或训练后期 entropy → 0，[[policy collapse]]；
 - **KL 漂移**：reward 信号推 $\theta$ 偏 ref，KL penalty 平衡（[[KL penalty与KL control]]）。
-trajectory generation 的参数直接影响训练稳定性（[[训练稳定性工程]]）。
+trajectory generation 的参数直接影响训练稳定性（[[整体目录#十二、训练稳定性工程|训练稳定性工程]]）。
 
 ---
-相关: [[Rollout系统]]、[[rollout worker]]、[[sampling throughput]]、[[batching strategy]]、[[policy training (PT)]]、[[asynchronous training]]、[[stale policy problem]]、[[weight sync mechanism]]、[[PPO clipped objective]]、[[GAE]]、[[Reward Model]]、[[KL penalty与KL control]]、[[continuous batching]]、[[vLLM基础]]、[[replay buffer]]、[[policy collapse]]、[[训练稳定性工程]]
+相关: [[整体目录#21. Rollout系统|Rollout系统]]、[[rollout worker]]、[[sampling throughput]]、[[batching strategy]]、[[policy training (PT)]]、[[asynchronous training]]、[[stale policy problem]]、[[weight sync mechanism]]、[[PPO clipped objective]]、[[GAE]]、[[Reward Model]]、[[KL penalty与KL control]]、[[continuous batching]]、[[请求生命周期|vLLM基础]]、replay buffer、[[policy collapse]]、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]

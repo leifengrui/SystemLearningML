@@ -1,7 +1,7 @@
 # GRPO
 
-> **所属章节**: [[GRPO体系]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#79. GRPO 体系|GRPO体系]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: Group Relative Policy Optimization / 组内相对策略优化 / 组相对优势 / 去 critic 的 PPO
 > **难度**: 高（需懂 [[REINFORCE]]、[[PPO clipped objective]]、[[advantage function]]、[[baseline]]、[[variance reduction]]、[[value network]]）
 
@@ -14,9 +14,7 @@
 **GRPO（Group Relative Policy Optimization，组内相对策略优化）** 是 DeepSeek 在 **DeepSeekMath**（arXiv:2402.03300，Shao et al. 2024）提出的 LLM 强化学习算法——对**同一个 prompt 采样 G 条 response 组成一个 group**，用 group 内 reward 的**均值当 baseline**、组内相对差当 advantage（$\hat A_i=(r_i-\bar r)/\sigma_r$），从而**去掉 PPO 里的 critic / value network**，省一半算力与显存；它本质是 **REINFORCE + group-mean baseline** 的方差降低变体，再套上 [[PPO clipped objective]] 的 clip 与到 reference policy 的 KL 约束。DeepSeekMath / DeepSeek-V3 / DeepSeek-R1 均用 GRPO 做 RL 后训练，是当前 LLM-RL（尤其数学/代码等可验证任务）的事实基线之一。
 
 > [!note] 三句话定位
-> - **是什么**：同 prompt 采 G 条 response，用组内 reward 均值当 baseline，advantage = 组内相对差（z-score）；去 critic，套 PPO clip + KL to ref。
 > - **为什么**：PPO 的 critic（value network）在 LLM 场景**难训、贵、显存翻倍**；GRPO 用"组内均值"这个**不依赖 action 的 Monte-Carlo baseline** 代替 $V_\phi(s)$，省掉一整个网络，且数学/代码任务 reward 可 rule-based 验证、天然适合多采样比较。
-> - **与 [[RLHF (PPO)]] 关系**：GRPO 是 PPO 在 LLM 的**精简变体**——保留 clip 与 KL，但把 advantage 估计从"GAE+critic"换成"group-mean baseline + MC return"。是 [[17-RL训推一体框架]] 的核心算法。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -53,7 +51,7 @@ GRPO:  advantage_i = (r_i - mean(r_1..r_G)) / std(r_1..r_G)   ← 组内 MC 估�
 对一个 prompt $q$，用当前 policy $\pi_{\theta_{old}}$（off-policy 的行为策略，rollout 时的权重）采 $G$ 条 response $\{o_1,\dots,o_G\}$（如 $G=8/16/64$）。每条算一个 outcome reward $r_i=R(q,o_i)$（数学题：答对=1 否则=0；也可加格式/过程 reward）。这 $G$ 条组成一个 **group**。GRPO 一次训练 batch 含 $N$ 个 prompt，故总 rollout = $N\times G$ 条 response。
 
 > [!note] 补充：group size 的工程意义
-> $G$ 越大，$\bar r$ 对 $V(q)$ 估计越准、advantage 方差越低，但 rollout 成本线性涨。DeepSeekMath 用 $G=64$，R1 报告更大。verl/DAPO recipe 常用 $G=16$。$G$ 太小（如 4）advantage 噪声大、训练不稳。
+> $G$ 越大，$\bar r$ 对 $V(q)$ 估计越准、advantage 方差越低、$(1-1/G)$ 偏差更小（§4.3），但 rollout 成本线性涨。DeepSeekMath 用 $G=64$，R1 报告更大。verl/DAPO recipe 常用 $G=16$。$G$ 太小（如 4）advantage 噪声大、偏差 $1-1/G=0.75$ 不小、训练不稳。
 
 ### 3.2 组内相对 advantage
 
@@ -174,9 +172,6 @@ $$
 - $G=1$：因子 $=0$，退化（baseline=reward，梯度消失）——故 GRPO 要求 $G\ge2$。
 - 这是 [[RLOO]] 用 **leave-one-out**（不含自身的均值）实现**精确无偏**的动机——见 [[RLOO]] §4.2。
 
-> [!tip] 实践
-> "GRPO 无偏"是**渐近说法**。严格讲它有 $(1-1/G)$ 的尺度偏差。但因偏差是常数标量、不偏方向，且 $G$ 通常 $\ge8$，工程上可忽略。若要数学上严格无偏，用 [[RLOO]]。
-
 ### 4.4 推导三：为什么 $E[\hat A_i]=0$（advantage 零均值）
 
 注意"$\hat A$ 零均值"和"梯度无偏"是两件事。$\hat A_i=(r_i-\bar r)/\sigma_r$：
@@ -296,7 +291,7 @@ def grpo_loss(logprob_new,   # (N, G, T) 训练权重下的逐 token logprob
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[REINFORCE]]（GRPO = REINFORCE + group baseline + PPO clip）、[[PPO clipped objective]]（ratio clip 复用）、[[advantage function]] / [[baseline]]（组内均值当 baseline）、[[variance reduction]]（baseline 降组间方差）、[[importance sampling与off-policy correction]]（$\rho=\pi_\theta/\pi_{old}$ 多 epoch 复用）、[[MDP]] / [[contextual bandit]]（outcome reward 退化为 bandit）、[[value network]] / [[GAE]]（GRPO 是 $\lambda=1$ 的 MC 版，$V$ 换成组均值）、[[KL penalty与KL control]]、[[rollout train reference logprob一致性]]（$\rho$ 精度依赖训推 logprob 同分布）。
+- **上游（依赖）**: [[REINFORCE]]（GRPO = REINFORCE + group baseline + PPO clip）、[[PPO clipped objective]]（ratio clip 复用）、[[advantage function]] / [[baseline]]（组内均值当 baseline）、[[variance reduction]]（baseline 降组间方差）、[[importance sampling与off-policy correction]]（$\rho=\pi_\theta/\pi_{old}$ 多 epoch 复用）、[[MDP]] / contextual bandit（outcome reward 退化为 bandit）、[[value network]] / [[GAE]]（GRPO 是 $\lambda=1$ 的 MC 版，$V$ 换成组均值）、[[KL penalty与KL control]]、[[rollout train reference logprob一致性]]（$\rho$ 精度依赖训推 logprob 同分布）。
 - **下游（应用）**: [[RLHF (PPO)]]（GRPO 是 PPO 在 LLM 的精简变体，数学场景崛起）、[[DAPO]]（GRPO + 4 trick 治 long-CoT 的熵坍塌/梯度消失/长度漂移/奖励噪声）、[[DrGRPO]]（去 std + 去长度偏差的无偏修正）、[[RLOO]]（leave-one-out 精确无偏版）、DeepSeekMath/V3/R1 的 RL 后训练。
 - **对比 / 易混**:
   - **GRPO vs [[PPO optimization]]**：见 §3.4 表。PPO 训 critic 用 GAE，GRPO 去 critic 用组内均值。省一半显存，代价是 reward 方差大时不如 critic 稳。
@@ -308,35 +303,23 @@ def grpo_loss(logprob_new,   # (N, G, T) 训练权重下的逐 token logprob
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区 1：GRPO 完全无偏
-> 严格说有 $(1-1/G)$ 的尺度偏差（§4.3）。渐近无偏，工程上当无偏用没问题，但理论上 [[RLOO]] 才精确无偏。
+（"GRPO 完全无偏""advantage 是 token 级""全对/全错组也有梯度""GRPO = PPO 去 critic"四个误区已分别在 §4.3 结论、§4.1 note、§5.1 warning、§4.6/§3.3 callout 展开，此处不重复。）
 
-> [!warning] 误区 2：GRPO 不需要 reference policy
+> [!warning] 误区 1：GRPO 不需要 reference policy
 > 看 $\beta$。DeepSeekMath 原 GRPO 有 KL to ref（$\beta>0$）。R1-Zero 场景因 rule-based reward 无分布偏移顾虑常设 $\beta=0$（免 ref），但这是配置，不是算法本质。仍需训推 logprob 一致（[[rollout train reference logprob一致性]]）算 $\rho$。
 
-> [!warning] 误区 3：GRPO 的 advantage 是 token 级
-> outcome reward 是 sequence-level，$\hat A_{i,t}=\hat A_i$ 对所有 token 相同（§4.1 note）。credit assignment 粗（全序列共享信号）。要 token 级不同需 process reward（PRM）。
+> [!warning] 误区 2：GRPO 一定比 PPO 省显存
+> 边界见 §2.2 tip（甜区是 rule-based 可验证 reward；RM 打分噪声大、prompt 间无可比性时 group-mean baseline 不如 learned critic 稳）。此时要么上 critic，要么换 RLOO/REINFORCE++ 加 batch-level baseline。
 
-> [!warning] 误区 4：GRPO 一定比 PPO 省显存
-> 只在 outcome-reward + 多采样可比的场景成立。若 reward 靠 RM 且噪声大、prompt 间无可比性，group-mean baseline 方差大、训练抖，反而不如 learned critic；此时要么上 critic，要么换 RLOO/REINFORCE++ 加 batch-level baseline。
-
-> [!warning] 误区 5：全对/全错组也有梯度
-> $\sigma_r=0$ 时 $\hat A=0$，整组零梯度（§5.1）。训练后期 acc 高的 prompt 越多，有效样本持续掉，需 [[DAPO]] Dynamic Sampling 剔除。
-
-> [!warning] 误区 6：std 归一化只是无害的缩放
+> [!warning] 误区 3：std 归一化只是无害的缩放
 > 不是。除 $\sigma_r$ 让 advantage 与组内 reward 离散度耦合：std 小的组（全对/全错边缘）advantage 被放大，引入"难度偏差"（简单/难问题权重虚高）。[[DrGRPO]] 据此去掉 std。见 [[DrGRPO]] §3。
-
-> [!warning] 误区 7：GRPO = PPO 去 critic
-> 不只去 critic。还把 advantage 从 GAE 换成 group-relative MC（$\lambda=1$），并保持 PPO clip。是 PPO 的**精简变体**，保留了 clip 与 KL。
 
 
 ## 8. 延伸细节
 
 ### 8.1 group size $G$ 的影响
 
-- $G$↑：$\bar r$ 估 $V(q)$ 更准、组内方差 $\propto1/G$ 更低、$(1-1/G)$ 偏差更小 → 更稳。但 rollout 量 $\propto G$，墙钟与算力线性涨。
-- $G$↓（如 4）：advantage 噪声大、偏差 $1-1/G=0.75$ 不小 → 易抖。
-- DeepSeekMath $G=64$，verl/DAPO recipe 常用 $G=16$，R1 报告更大。需在 rollout 成本与稳定性间权衡。
+要点已在 §3.1 callout 展开（$G$↑：$\bar r$ 估 $V(q)$ 更准、组内方差 $\propto1/G$ 更低、$(1-1/G)$ 偏差更小，但 rollout 量 $\propto G$ 线性涨；$G$↓：噪声大、偏差不小、易抖）。需在 rollout 成本与稳定性间权衡。
 
 ### 8.2 DeepSeekMath 的无偏 KL estimator
 
@@ -348,11 +331,11 @@ GRPO 用 $\rho=\pi_\theta/\pi_{old}$ clip，允许在同一个 rollout batch 上
 
 ### 8.4 与 long-CoT / R1 的关系
 
-R1-Zero 用 GRPO 在 base model 上直接 RL（无 SFT），reward 纯 rule-based（答对/格式）。涌现"Aha moment"与长思维链。但社区照搬 GRPO 复现 R1 时集体翻车（熵坍塌/梯度消失/长度漂移/奖励噪声），催生 [[DAPO]]（4 trick 包）、[[DrGRPO]]（去偏差）。GRPO 是 R1 范式的算法基线，但"裸跑"易病，需 trick 加固。
+R1/R1-Zero 的实证见 §3.5。这里的补充是：社区照搬 GRPO 复现 R1 时集体翻车（熵坍塌/梯度消失/长度漂移/奖励噪声），催生 [[DAPO]]（4 trick 包）、[[DrGRPO]]（去偏差）。GRPO 是 R1 范式的算法基线，但"裸跑"易病，需 trick 加固。
 
 ### 8.5 内容来源
 
 DeepSeekMath GRPO：arXiv:2402.03300（Shao et al. 2024）。DeepSeek-V3 / R1 / R1-Zero 技术报告。verl / DAPO recipe。Schulman KL estimator blog。$(1-1/G)$ 偏差推导见 [[RLOO]] arXiv:2402.14740 附录与 baseline 理论。与 [[DrGRPO]] / [[RLOO]] / [[DAPO]] 的差异见各自笔记。
 
 ---
-相关: [[GRPO体系]] | [[REINFORCE]] | [[PPO clipped objective]] | [[advantage function]] | [[baseline]] | [[variance reduction]] | [[value network]] | [[GAE]] | [[RLHF (PPO)]] | [[DAPO]] | [[DrGRPO]] | [[RLOO]] | [[token-level与sequence-level objective]] | [[importance sampling与off-policy correction]] | [[KL penalty与KL control]] | [[rollout train reference logprob一致性]] | [[Actor-Critic]]
+相关: [[整体目录#79. GRPO 体系|GRPO体系]] | [[REINFORCE]] | [[PPO clipped objective]] | [[advantage function]] | [[baseline]] | [[variance reduction]] | [[value network]] | [[GAE]] | [[RLHF (PPO)]] | [[DAPO]] | [[DrGRPO]] | [[RLOO]] | [[token-level与sequence-level objective]] | [[importance sampling与off-policy correction]] | [[KL penalty与KL control]] | [[rollout train reference logprob一致性]] | [[Actor-Critic]]

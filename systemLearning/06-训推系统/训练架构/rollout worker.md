@@ -1,7 +1,7 @@
 # rollout worker
 
-> **所属章节**: [[训练架构]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#19. 训练架构|训练架构]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（需懂 RL rollout 流程 + 推理引擎基础）
 
 ## 1. 一句话定义
@@ -88,23 +88,16 @@ rollout worker 一轮:
 > ```
 > **记法**：下标 $\theta$ 在数学里就是"此函数由参数 $\theta$ 决定"。$\pi$ 不带下标=抽象策略，$\pi_\theta$=具体用 $\theta$ 实例化的那个策略。RL 里 learner 在做的事就是 $\theta\leftarrow\theta+\alpha\nabla_\theta J(\pi_\theta)$，即调权重让策略变好。详见 [[Actor-Critic]]、[[MDP]]、[[PPO optimization]]。
 > [!note] 解答：去掉步骤 4/5 仍是 rollout worker，不会变成 inference worker——判别看"四件套"不看可选附加
-> 这个问题切中了易混点。步骤 4（算 logp_ref）和 5（算 reward）确实是**RLHF-PPO 特有**的附加产物（给 PPO 算 KL 和 advantage 用）。但**它们不是区分 rollout worker / inference worker 的判据**。真正的判据是下面这"四件套"，**只要四件套中任一为"训练侧"就是 rollout worker**：
+> 步骤 4（算 logp_ref）和 5（算 reward）确实是**RLHF-PPO 特有**的附加产物（给 PPO 算 KL 和 advantage 用）。但**它们不是区分 rollout worker / inference worker 的判据**。真正的判据是"四件套"（维度同上方七维表）：**①输出去哪**（buffer 给 learner vs 返用户）、**②$\theta$ 变不变**（频繁 weight sync vs 冻结）、**③采样策略**（保探索 vs 质量+可控）、**④优化目标**（吞吐 vs 延迟）。**只要四件套中任一为"训练侧"就是 rollout worker**。
 >
-> | 判据 | rollout worker（哪怕去掉 4/5） | inference worker |
-> |---|---|---|
-> | **① 输出去哪** | 进 **buffer** 给 learner 训 | 返**用户** |
-> | **② $\theta$ 变不变** | 频繁 **weight sync** 更新 | **冻结** |
-> | **③ 采样策略** | 按 $\pi_\theta$ 采样**保探索**（温度为多样性，非质量） | 部署配置（温度为**质量+可控**） |
-> | **④ 优化目标** | **吞吐**优先（大批、批为吞吐） | **延迟**优先（TTFT/TPOT，批为延迟让路） |
->
-> 去掉 4/5 后的 worker：照样把 response 写进 buffer（①训练侧）、$\theta$ 仍频繁 sync（②训练侧）、仍按 $\pi_\theta$ 探索采样（③训练侧）、仍重吞吐（④训练侧）——**四条全占**，所以**铁定还是 rollout worker**。
+> 去掉 4/5 后的 worker：①进 buffer、②$\theta$ 仍频繁 sync、③仍按 $\pi_\theta$ 探索采样、④仍重吞吐——**四条全占**，所以**铁定还是 rollout worker**。
 >
 > **什么时候真的会去掉 4/5？** 现实中很常见，并不影响身份：
 > - **GRPO / REINFORCE 无 KL**：不需要 logp_ref，去掉步骤 4——DeepSeek-R1 的 GRPO 就是这样（只在 loss 端加 β·KL，但 ref logp 可在 learner 端补算）；
 > - **reward 外置到 reward worker**：把步骤 5 搬到独立的 reward worker（verl 支持），rollout worker 只管生成——此时 rollout worker 只剩 1/2/3/6/7，**它依然是 rollout worker**，只是把 RM/ref 活外包了；
 > - **rule-based reward**：reward 是规则算的（数学题对错），不需要 RM 前向，步骤 5 本就没有。
 >
-> **那 inference worker 长什么样对照？** inference worker 的流程（见 [[inference worker]] §3.1）是：加载固定 $\theta$ → 接用户请求 → continuous batching 生成 → **流式返用户** → $\theta$ 不变。它**根本没有 buffer、没有 weight sync 频繁更新、采样为质量不为探索**——这四条全占部署侧，才是 inference worker。
+> **对照**：inference worker（见 [[inference worker]] §3.1）是加载固定 $\theta$ → 接用户请求 → continuous batching 生成 → **流式返用户**，$\theta$ 不变——没有 buffer、没有频繁 weight sync、采样为质量不为探索，四条全占部署侧。
 >
 > **一句话**：4/5 是"RLHF-PPO 给 rollout worker 加的活"，去掉只是"少干点活的 rollout worker"，不会跨过 PT/PD 那条线变成服务用户的 inference worker。判身份看四件套，不看附加任务。
 ### 3.2 rollout worker 的组件
@@ -311,4 +304,4 @@ print("weight sync:learner 更新后把新 θ 同步给此 worker")
 rollout 生成时 KV cache 占显存：$2\cdot L\cdot d\cdot T\cdot B$（$L$ 层数，$d$ 隐维度，$T$ 序列长，$B$ 批大小）。长序列 + 大批 → KV cache 爆显存。PagedAttention 分页减碎片，continuous batching 动态调 $B$ 适配显存。详见 [[KV cache management]]、[[activation memory]]。
 
 ---
-相关: [[训练架构]]、[[learner worker split]]、[[inference worker]]、[[asynchronous training]]、[[PPO optimization]]、[[RLHF (PPO)]]、[[训推分离]]、[[weight sync mechanism]]、[[stale policy problem]]、[[trajectory generation]]、[[sampling throughput]]、[[batching strategy]]、[[continuous batching]]、[[KV cache management]]、[[MDP]]
+相关: [[整体目录#19. 训练架构|训练架构]]、[[learner worker split]]、[[inference worker]]、[[asynchronous training]]、[[PPO optimization]]、[[RLHF (PPO)]]、[[训推分离]]、[[weight sync mechanism]]、[[stale policy problem]]、[[trajectory generation]]、[[sampling throughput]]、[[batching strategy]]、[[continuous batching]]、[[KV cache management]]、[[MDP]]

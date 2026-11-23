@@ -4,8 +4,8 @@ aliases: [DDP]
 
 # Distributed Data Parallel
 
-> **所属章节**: [[并行训练]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#11. 并行训练|并行训练]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中等（LLM 训练默认起点）
 
 ## 1. 一句话定义
@@ -88,7 +88,7 @@ aliases: [DDP]
 2. **all-reduce 梯度**（NCCL ring）→ 无主卡瓶颈，通信量与卡数无关（$\approx 2M$），线性扩展到数百卡；
 3. **`torchrun` 启动** → 自动注入 env vars、支持跨机、弹性。
 
-DDP 仍假设**每个 rank 装得下完整模型+优化器状态+梯度+激活**。当模型大到一个 rank 装不下（如 70B 全量训练），DDP 不够，要上 [[FSDP]]。所以 DDP 是"单卡能装下模型"场景的默认，FSDP 是"装不下"的扩展。
+DDP 仍假设**每个 rank 装得下完整模型+优化器状态+梯度+激活**（这是它的适用边界，越过即 FSDP/TP/PP 的领域；显存账与 92B 推导见 §1 解答）。
 
 ## 3. 核心概念详解
 
@@ -102,8 +102,6 @@ DDP 仍假设**每个 rank 装得下完整模型+优化器状态+梯度+激活**
             bwd:  loss.backward()       # 反向时 DDP 拦截梯度, all-reduce
             opt:  optimizer.step()      # 各 rank 用一致梯度更新 -> 参数保持同步
 ```
-
-DDP 在 `loss.backward()` 时**拦截每个参数的梯度**，分桶（bucket）异步 all-reduce，使通信与反向计算 overlap。这是它比朴素"反向完再 all-reduce"快的关键。
 
 ### 3.2 关键 API
 
@@ -209,8 +207,10 @@ if __name__ == "__main__":
 
 ## 6. 与其他知识点的关系
 
+- 变长样本的跨 DP 梯度规约与全局 loss 分母见 [[梯度累积与有效batch]]。
+
 - **上游（依赖）**: [[torch.distributed]]、[[NCCL backend]]、[[rank与world size]]、[[nn.Module]]、[[forward与backward]]。
-- **下游（应用）**: 单机/多机多卡训练默认方案；LLM 训练中模型装不下时升级到 [[FSDP]]；作为 [[3D parallelism]] 的 DP 维度。
+- **下游（应用）**: 单机/多机多卡训练默认方案；LLM 训练中模型装不下时升级到 [[Fully Sharded Data Parallel|FSDP]]；作为 [[3D parallelism]] 的 DP 维度。
 - **对比 / 易混**:
   - **DDP vs DP**：见 [[Data Parallel]] §3.3。
   - **DDP vs FSDP**：DDP 全量复制参数（显存 $O(P)$ per rank），FSDP 分片（显存 $O(P/N)$ per rank）；FSDP 通信更多但显存友好。
@@ -220,7 +220,7 @@ if __name__ == "__main__":
 ## 7. 常见误区与易错点
 
 > [!warning] 误区清单
-> 1. **模型单卡装不下还硬上 DDP** → OOM；大模型用 [[FSDP]] 或张量并行。
+> 1. **模型单卡装不下还硬上 DDP** → OOM；大模型用 [[Fully Sharded Data Parallel|FSDP]] 或张量并行。
 > 2. **`DistributedSampler` 忘 `set_epoch`** → 每轮数据顺序相同，等于没 shuffle。
 > 3. **`find_unused_parameters=True` 默认开** → 其实默认 False；有条件计算（部分参数本次没用）时才开，否则报"expects all params in forward"。
 > 4. **保存用 `model.state_dict()`** → 键带 `module.` 前缀；用 `model.module.state_dict()`。
@@ -239,7 +239,7 @@ DDP 默认 `bucket_cap_mb=25`。大模型可调大（减少 all-reduce 次数）
 
 ### 8.2 DDP 在 LLM 训练的位置
 
-LLM 预训练（如 7B）单机 8 卡能装下时用 DDP；70B+ 装不下用 FSDP。3D 并行里 DP 维度常是最后跨机铺开的维度（节点间带宽够 all-reduce）。见 [[3D parallelism]]。
+7B/70B 的选型边界与显存账见 §1 解答；3D 并行里 DP 维度常是最后跨机铺开的维度（节点间带宽够 all-reduce），见 [[3D parallelism]]。
 
 ### 8.3 与 `torch.distributed.algorithms` 的关系
 
@@ -256,4 +256,4 @@ PyTorch 在 DDP 之上提供 `torch.distributed.optim`、`_schedule` 等实验 A
 - 单卡等价测试：把 DDP 关掉单卡跑，对比 loss/梯度，排除数据/模型 bug 后再查分布式。
 
 ---
-相关: [[并行训练]]、[[Data Parallel]]、[[Fully Sharded Data Parallel]]、[[torch.distributed]]、[[NCCL backend]]、[[rank与world size]]、[[overlap strategy]]、[[3D parallelism]]、[[ZeRO]]
+相关: [[整体目录#11. 并行训练|并行训练]]、[[Data Parallel]]、[[Fully Sharded Data Parallel]]、[[torch.distributed]]、[[NCCL backend]]、[[rank与world size]]、[[overlap strategy]]、[[3D parallelism]]、[[ZeRO (DeepSpeed)|ZeRO]]

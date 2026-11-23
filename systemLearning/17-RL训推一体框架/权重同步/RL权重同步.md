@@ -1,19 +1,17 @@
 # RL权重同步
 
-> **所属章节**: [[权重同步]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#82. 权重同步|权重同步]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: RL weight sync / RL 权重下发 / trainer→rollout 权重刷新 / actor→rollout 参数同步 / weight update in RLHF / θ sync
 > **难度**: 高（需懂 [[trainer与rollout引擎组合]]、[[colocated与disaggregated部署]]、[[weight sync mechanism]]、[[NCCL核心机制]]、[[Fully Sharded Data Parallel]]、[[Megatron-LM]]、[[importance sampling与off-policy correction]]、[[rollout train reference logprob一致性]]、[[stale policy problem]]）
 
 
 ## 1. 一句话定义
 
-**RL 权重同步** 是 [[17-RL训推一体框架]] 中 trainer（actor，FSDP/Megatron 训练态）每做完一次或若干次梯度更新后，把**新策略参数 $\theta_{new}$ 下发给 rollout 端（vLLM/SGLang 推理态副本）和 reference 端（若 ref 也随训练漂移或需对齐）** 的过程——它的根因是 **RL 采样的 off-policy 性质**：rollout 用旧权重 $\theta_{old}$ 采的样本，喂给用 $\theta_{new}$ 训练的 trainer，两者越偏离 importance sampling ratio $\rho=\pi_\theta/\pi_{old}$ 越爆，故必须**频繁把 rollout 的 $\theta$ 刷到尽量新**以降 staleness。主流手段四条——① **NCCL broadcast**（trainer→rollout 全量 broadcast，RLHF 热路径绝对主流，verl/OpenRLHF `--vllm-sync-backend nccl`）② **CUDA IPC**（同机零拷贝句柄传递，OpenRLHF `update_weights_from_ipc_handles`，最快但限同机 colocate）③ **Checkpoint Engine**（SGLang 主推，写磁盘→多机并行加载，冷启动/超大模型多机首载）④ **增量更新**（只传变化的参数 delta，或 LoRA 只传 adapter，通信量从全量降到 delta）。注意它**与 [[weight sync mechanism]] 是同源不同频**：[[weight sync mechanism]] 是**训推分离 PT-PD 的版本级** sync（训练出新版本推给线上服务，低频、蓝绿/canary）；本条是 **RL 训练 step 级** sync（每个 PPO/GRPO step 或每 N step 一次，高频、热路径），两者机制同构（trainer 出权重→转换→reshard→load 进推理引擎）但频率/场景/容忍度天差地别。是 [[trainer与rollout引擎组合]] §3.4 "权重同步路径"的专章展开，是 [[colocated与disaggregated部署]] colocate vs disaggregate 选型的决定性变量，也是 [[rollout train reference logprob一致性]] 的时机根因（rollout 用的 $\theta_{old}$ 与 trainer 的 $\theta_{new}$ 不同步是 importance sampling 修正的由来）。
+**RL 权重同步** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 中 trainer（actor，FSDP/Megatron 训练态）每做完一次或若干次梯度更新后，把**新策略参数 $\theta_{new}$ 下发给 rollout 端（vLLM/SGLang 推理态副本）和 reference 端（若 ref 也随训练漂移或需对齐）** 的过程——它的根因是 **RL 采样的 off-policy 性质**：rollout 用旧权重 $\theta_{old}$ 采的样本，喂给用 $\theta_{new}$ 训练的 trainer，两者越偏离 importance sampling ratio $\rho=\pi_\theta/\pi_{old}$ 越爆，故必须**频繁把 rollout 的 $\theta$ 刷到尽量新**以降 staleness。主流手段四条——① **NCCL broadcast**（trainer→rollout 全量 broadcast，RLHF 热路径绝对主流，verl/OpenRLHF `--vllm-sync-backend nccl`）② **CUDA IPC**（同机零拷贝句柄传递，OpenRLHF `update_weights_from_ipc_handles`，最快但限同机 colocate）③ **Checkpoint Engine**（SGLang 主推，写磁盘→多机并行加载，冷启动/超大模型多机首载）④ **增量更新**（只传变化的参数 delta，或 LoRA 只传 adapter，通信量从全量降到 delta）。注意它**与 [[weight sync mechanism]] 是同源不同频**：[[weight sync mechanism]] 是**训推分离 PT-PD 的版本级** sync（训练出新版本推给线上服务，低频、蓝绿/canary）；本条是 **RL 训练 step 级** sync（每个 PPO/GRPO step 或每 N step 一次，高频、热路径），两者机制同构（trainer 出权重→转换→reshard→load 进推理引擎）但频率/场景/容忍度天差地别。是 [[trainer与rollout引擎组合]] §3.4 "权重同步路径"的专章展开，是 [[colocated与disaggregated部署]] colocate vs disaggregate 选型的决定性变量，也是 [[rollout train reference logprob一致性]] 的时机根因（rollout 用的 $\theta_{old}$ 与 trainer 的 $\theta_{new}$ 不同步是 importance sampling 修正的由来）。
 
 > [!note] 三句话定位
-> - **是什么**：trainer 训完把新 $\theta$ 下发给 rollout/ref，手段四选一（NCCL broadcast / CUDA IPC / Checkpoint Engine / 增量 delta），含 all-gather 还原 + dtype 转 + reshard 重切 + load 四步。
-> - **为什么**：rollout 用旧 $\theta_{old}$ 采的是 off-policy 数据，staleness 越大 ratio $\rho$ 越偏离 1、训练越不稳；频繁 sync 把 rollout 的 $\theta$ 刷新降 staleness，是 RL 稳定的命脉。
-> - **与 [[weight sync mechanism]] 关系**：同源不同频——后者是 PT-PD 训推分离的**版本级** sync（低频、蓝绿/canary），本条是 RL **step 级** sync（高频、每 batch）。机制同构（四步转换 reshard），频率/场景/容忍度不同。
+> - **为什么**：rollout 用旧 $\theta_{old}$ 采的是 off-policy 数据，staleness 越大 ratio $\rho$ 越偏离 1、训练越不稳；频繁 sync 把 rollout 的 $\theta$ 刷新降 staleness，是 RL 稳定的命脉。与 [[weight sync mechanism]] 的"同源不同频"区分见 §3.7。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -394,9 +392,9 @@ for batch in train_dataloader:
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[trainer与rollout引擎组合]]（两端引擎组合，本条是其 weight sync 桥接的专章）、[[colocated与disaggregated部署]]（部署模式决定 sync 后端与延迟）、[[weight sync mechanism]]（同源机制，本条是其 step 级高频特化）、[[NCCL核心机制]]（broadcast 的底层）、[[Fully Sharded Data Parallel]]/[[Megatron-LM]]（trainer 切分布局，决定 reshard 复杂度）、[[Ray与分布式调度]]（verl 用 Ray 编排 sync）。
-- **下游（应用）**: [[17-RL训推一体框架]] 全章、[[importance sampling与off-policy correction]]（sync 频率决定 ratio 偏离程度）、[[rollout train reference logprob一致性]]（sync 时机是 IS 的根因，但 TIM 是同 θ 下 logp 不一致，两者正交）、[[stale policy problem]]（sync 是控制 staleness 的第一手段）、[[asynchronous training]]/[[synchronous与asynchronous rollout]]（sync 频率是同步异步 trade-off 的核心）、[[RL角色拓扑]]（actor→rollout 的权重流）。
+- **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 全章、[[importance sampling与off-policy correction]]（sync 频率决定 ratio 偏离程度）、[[rollout train reference logprob一致性]]（sync 时机是 IS 的根因，但 TIM 是同 θ 下 logp 不一致，两者正交）、[[stale policy problem]]（sync 是控制 staleness 的第一手段）、[[asynchronous training]]/[[synchronous与asynchronous rollout]]（sync 频率是同步异步 trade-off 的核心）、[[RL角色拓扑]]（actor→rollout 的权重流）。
 - **对比 / 易混**:
-  - **RL step 级 sync（本条）vs [[weight sync mechanism]] 版本级 sync**：前者是 RL 训练内每 step/N step 一次（热路径，毫秒级容忍，NCCL/IPC 为主，无版本管理）；后者是 PT-PD 训推分离版本发布（低频，秒~分钟级容忍，Checkpoint Engine/FS 为主，有蓝绿/canary）。机制同构，频率/场景/容忍度不同。
+  - **RL step 级 sync（本条）vs [[weight sync mechanism]] 版本级 sync**：同源不同频，见 §3.7 对比表。
   - **RL weight sync vs 梯度 AllReduce**：前者是 trainer→rollout 推**权重**（推理端刷新采样权重）；后者是 trainer 内各 rank 聚**梯度**（训练端数据并行同步）。方向相反、对象不同。
   - **RL weight sync vs [[训推分离]] PT→PD push**：前者是 RLHF 训练内部 trainer→rollout（采数据用）；后者是训练↔部署分离（线上服务用）。前者高频每 step，后者低频版本级。
   - **weight sync（θ 对齐）vs [[训推不一致]] TIM 治理（同 θ 下 logp 对齐）**：前者保证 $\theta_{rollout}=\theta_{trainer}$；后者保证同 $\theta$ 下 $\log\pi_{rollout}=\log\pi_{trainer}$（数值一致）。两层正交，常被混淆。详见 [[rollout train reference logprob一致性]]。
@@ -407,23 +405,16 @@ for batch in train_dataloader:
 > [!warning] 误区 1：weight sync 只是传张量
 > 错。两端权重切分布局不同（FSDP shard / Megatron TP/PP/DP / vLLM TP），sync 含 **all-gather 还原 + dtype 转 + reshard 重切 + load**，通信量 = 全模型权重。Megatron reshard 尤复杂。详见 [[trainer与rollout引擎组合]] §3.4。
 
-> [!warning] 误区 2：rollout 用最新 θ 就 on-policy 了
-> 即使每 step sync，rollout 采那一刻是 $\theta_{old}$，trainer 训完变 $\theta_{new}$，样本对 $\theta_{new}$ 仍 off-policy（差一步）。sync 只把 staleness 从 $k$ 压到 1，不消除 off-policy。PPO/GRPO 仍靠 ratio clip 修这一步差。
-
-> [!warning] 误区 3：sync 越频繁越好
+> [!warning] 误区 2：sync 越频繁越好
 > 不一定。colocate sync 极快（IPC 微秒级）可每 step sync。但 disaggregate 跨机 sync 重（十毫秒级），过于频繁 sync 的开销累积拖死吞吐。需权衡 sync 频率 $S$ 与 staleness——$S$ 小稳但慢，$S$ 大快但 stale。colocate $S=1$；disaggregate $S\in[1,8]$。
 
-> [!warning] 误区 4：weight sync 做好了 logp 就一致
-> 错。weight sync 保证 $\theta$ 对齐（rollout 与 trainer 同权重），但同 $\theta$ 下 vLLM 与 trainer 算的 logp 因精度/算子/MoE 路由不一致仍有数值差（TIM）。weight sync 是 $\theta$ 对齐，TIM 治理是同 $\theta$ 下 logp 对齐，两层正交。详见 [[rollout train reference logprob一致性]]、[[训推不一致]]。
-
-> [!warning] 误区 5：CUDA IPC 跨机也能用
+> [!warning] 误区 3：CUDA IPC 跨机也能用
 > 错。CUDA IPC handle 只在同一节点的 GPU 间有效，跨机不可用。跨机必须 fallback NCCL broadcast。IPC 是 colocate 同机的极致，非跨机方案。
 
-> [!warning] 误区 6：增量更新总是更好
+> [!warning] 误区 4：增量更新总是更好
 > 不一定。全参数训练时 $\Delta\theta$ 通常全参数非零，delta diff 稀疏性有限，压缩收益不大且需额外 diff 计算。增量更新真正显著受益是 LoRA-RL（只训 adapter，通信量降两个数量级）或稀疏更新场景。全参数 RLHF 仍以全量 NCCL broadcast 为主。
 
-> [!warning] 误区 7：RL weight sync 与训推分离 PT-PD sync 是一回事
-> 机制同构（trainer 出权重→转换→reshard→load），但频率/场景/容忍度不同。前者是 RL step 级（热路径，毫秒级，无版本管理）；后者是版本级（低频，秒~分钟级，有蓝绿/canary）。详见 §3.7、[[weight sync mechanism]]。
+（"rollout 用最新 θ 就 on-policy""weight sync 做好了 logp 就一致""与 PT-PD 版本级 sync 是一回事"三个误区见 §2.1、§3.8、§3.7 的 callout。）
 
 > [!tip] 实践：选 sync 后端看部署模式
 > - colocate 同机：CUDA IPC（最快，零拷贝微秒级）或 in-process。
@@ -437,22 +428,11 @@ for batch in train_dataloader:
 
 ### 8.1 vLLM WeightTransferEngine 的协议细节
 
-vLLM 的 `WeightTransferEngine` 是 RLHF weight sync 的代表实现，四阶段协议（来自 [[weight sync mechanism]] 已核实）：
-1. **register**：rollout 启动时向 trainer 注册权重张量元信息（name/shape/dtype/TP 切分），trainer 建立张量注册表。
-2. **send name list**：trainer 决定 sync 时，把要更新的张量名列表发给 rollout（控制流，小对象，走 Ray/HTTP）。
-3. **broadcast tensors**：trainer 各 rank 用 NCCL broadcast 把对应 rollout rank 应得的权重切片推过去（数据流，大对象，走 NCCL）。
-4. **ack**：rollout 收完回 ack，trainer 才继续。
-
-**packed tensor 优化**：把多个小张量打包成大连续 buffer，一次 broadcast 减 launch 开销，双/三缓冲 + 独立 CUDA stream 做 pack/broadcast/unpack overlap。是 weight sync 吞吐优化的关键。详见 [[trainer与rollout引擎组合]] §8.2、[[weight sync mechanism]] 路线一。
+四阶段协议（register→send name list→broadcast tensors→ack）与 packed tensor 优化已在 §3.2 展开（来自 [[weight sync mechanism]] 已核实内容）。
 
 ### 8.2 SGLang 的 weight sync 后端
 
-SGLang 的 weight sync 与 vLLM 思路同但实现异：
-- **Checkpoint Engine**（`sglang.srt.checkpoint_engine`）：写磁盘→多机并行加载，broadcast/p2p/all 三模式，冷启动/大模型多机首载加速。
-- **`/pull_weights`**：共享 FS zstd per-tensor delta + checksum，用于非 colocated rollout/PD 多副本增量同步。
-- **在线 sync 整合**：SGLang 在整合 ckpt-engine 加速在线 RLHF sync（issue #10464），但 RLHF step 级热路径仍以 NCCL broadcast 为主。
-
-详见 [[weight sync mechanism]] 路线三/四已核实内容。
+SGLang 与 vLLM 思路同、实现异：Checkpoint Engine 三模式、`/pull_weights` 增量、issue #10464 在线整合已在 §3.4 展开。详见 [[weight sync mechanism]] 路线三/四已核实内容。
 
 ### 8.3 reference 端的 weight sync
 
@@ -480,4 +460,4 @@ disaggregate 异步训练下，trainer 训 batch N 时 rollout 采 batch N+1，�
 RL weight sync 四手段综合自 [[weight sync mechanism]] 已联网核实的四路线总结（vLLM `WeightTransferEngine` 四阶段协议+packed tensor、OpenRLHF `--vllm_sync_backend nccl/ipc`+`update_weights_from_ipc_handles`、SGLang `sglang.srt.checkpoint_engine`+`/pull_weights`）。verl colocate sleep/wake+update_weights 时序来自 [[Ray与分布式调度]] §3.5 已核实代码解答。staleness→ratio 指数放大推导基于 importance sampling 一阶 Taylor 展开（与 [[importance sampling与off-policy correction]] §4 一致）。reshard 通信量与 3D-HybridEngine 来自 [[trainer与rollout引擎组合]] §3.5/§4.2 与 HybridFlow 论文 arXiv:2409.19256。截至 2026-07。
 
 ---
-相关: [[权重同步]] | [[trainer与rollout引擎组合]] | [[colocated与disaggregated部署]] | [[weight sync mechanism]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[训推不一致]] | [[stale policy problem]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[NCCL核心机制]] | [[Fully Sharded Data Parallel]] | [[Megatron-LM]] | [[Ray与分布式调度]] | [[RL角色拓扑]] | [[训推分离]] | [[rollout worker]] | [[trainer与rollout引擎组合]] | [[KL explosion]] | [[policy collapse]] | [[17-RL训推一体框架]]
+相关: [[整体目录#82. 权重同步|权重同步]] | [[trainer与rollout引擎组合]] | [[colocated与disaggregated部署]] | [[weight sync mechanism]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[训推不一致]] | [[stale policy problem]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[NCCL核心机制]] | [[Fully Sharded Data Parallel]] | [[Megatron-LM]] | [[Ray与分布式调度]] | [[RL角色拓扑]] | [[训推分离]] | [[rollout worker]] | [[trainer与rollout引擎组合]] | [[KL explosion]] | [[policy collapse]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

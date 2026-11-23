@@ -1,14 +1,14 @@
 # VLM RL与多模态reward
 
-> **所属章节**: [[VLM RL]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#102. VLM RL|VLM RL]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: VLM RL / 多模态 RL / MLLM 对齐 / 多模态 reward / multimodal reward / vision ground truth reward / 视觉真值 reward / VLM RLHF / VLM GRPO / object hallucination 治理 / 多模态 verifier
 > **难度**: 中高（需懂 [[GRPO]]、[[verifier与function reward]]、[[reward hacking]]、[[ViT与vision encoder]]、[[projector]]、[[多模态sequence packing]]、[[多模态MoE路由]]、[[early与late fusion]]）
 
 
 ## 1. 一句话定义
 
-**VLM RL 与多模态 reward** 是视觉语言模型（VLM / MLLM）用强化学习做对齐的范式——VLM 也跑 [[GRPO]] / PPO / DPO，但比纯文本 RLHF **多了一个视觉维度**：reward 信号不再只来自文本偏好，还要核实"模型说的和图里真有的"是否一致。reward 来源分三大类：① **多模态 RM（图文对打分模型）**——用人类 / AI 偏好对训的神经网络 $r_\phi(\text{图},\text{文})\in\mathbb{R}$，给"图文匹配度"打分（LLaVA-RLHF 的 factually-augmented RM、RLHF-V 的 segment-level RM）；② **rule-based vision ground truth（视觉真值 reward）**——用 OCR / 物体检测 / 图表判读 / VQA 答案匹配等**可验证的视觉事实**判 response 对错（图里有几个物体、什么颜色、什么文字，输出 0/1 或部分分），比文本 reward 更可验证；③ **多模态 verifier（生成描述与图像内容一致性验证）**——专门检测 **object hallucination**（模型说图里有但实际没有的物体），如 POPE 式 polling（对"图里有没有 X"答 yes/no 判对错）、CHAIR（caption 中幻觉物体比例）。多模态 reward 的核心难点是**视觉理解主观性强、object hallucination 普遍、reward 噪声大**——但 **vision ground truth（图里客观有几个物体、什么颜色）比文本更可验证**，是 VLM RL 治 object hallucination 的关键抓手。代表：LLaVA-RLHF（Factually Augmented RLHF，arXiv:2309.14525）、RLHF-V（dense segment-level DPO，arXiv:2312.00849，CVPR 2024）、RLAIF-V（开源 AI 反馈，arXiv:2405.17220，object hallucination -80.7%）。
+**VLM RL 与多模态 reward** 是视觉语言模型（VLM / MLLM）用强化学习做对齐的范式——VLM 也跑 [[GRPO]] / PPO / DPO，但比纯文本 RLHF **多了一个视觉维度**：reward 信号不再只来自文本偏好，还要核实"模型说的和图里真有的"是否一致。reward 来源分三大类：① **多模态 RM（图文对打分模型）**；② **rule-based vision ground truth（视觉真值 reward）**——用 OCR / 物体检测 / VQA 答案匹配等**可验证的视觉事实**判对错，比文本 reward 更可验证；③ **多模态 verifier**——专门检测 **object hallucination**（模型说图里有但实际没有的物体），如 POPE、CHAIR。多模态 reward 的核心难点是**视觉理解主观性强、object hallucination 普遍、reward 噪声大**，而 vision ground truth 是治 object hallucination 的关键抓手（三类来源详见 §2.4、§3.1–3.4）。代表：LLaVA-RLHF（arXiv:2309.14525）、RLHF-V（arXiv:2312.00849）、RLAIF-V（arXiv:2405.17220）。
 
 > [!note] 三句话定位
 > - **是什么**：VLM 跑 GRPO/PPO/DPO 对齐，reward 三来源——多模态 RM（图文对打分网络）、rule-based vision ground truth（OCR/检测/VQA 答案匹配，可验证视觉事实）、多模态 verifier（object hallucination 检测，POPE/CHAIR）。
@@ -59,11 +59,11 @@ object hallucination 让 VLM 不可信（高风险场景如医疗 / 自动驾驶
 
 ### 2.4 reward 来源三大类
 
-VLM RL 的 reward 来源分三大类（与 [[verifier与function reward]] 的三来源对应）：
+VLM RL 的 reward 来源分三大类（与 [[verifier与function reward]] 的三来源对应，对比表见 §3.1）：
 
-1. **多模态 RM（图文对打分模型）**：神经网络 $r_\phi(\text{图}, \text{文})$，用图文偏好对训（RLHF-V 的 segment-level RM、LLaVA-RLHF 的 factually-augmented RM）。处理**开放式、主观、难精确判对错**任务（看图对话、描述质量）。
-2. **rule-based vision ground truth（视觉真值 reward）**：用 OCR / 物体检测 / 图表判读 / VQA 答案匹配判对错，输出 0/1 或部分分。处理**有视觉标准答案、可精确验证**任务（VQA 对答案、文档 OCR 对文字、图表 QA 对数值）。
-3. **多模态 verifier（生成描述与图像一致性验证）**：专门检测 object hallucination——用 POPE 式 polling（对"图里有没有 X"答 yes/no）、CHAIR（caption 中幻觉物体比例）、object detection 比对生成描述与图实际物体。是 vision ground truth 的"幻觉检测特化版"。
+1. **多模态 RM（图文对打分模型）**：神经网络 $r_\phi(\text{图}, \text{文})$，用图文偏好对训。处理**开放式、主观、难精确判对错**任务（看图对话、描述质量）。
+2. **rule-based vision ground truth（视觉真值 reward）**：用 OCR / 物体检测 / 图表判读 / VQA 答案匹配判对错，输出 0/1 或部分分。处理**有视觉标准答案、可精确验证**任务。
+3. **多模态 verifier（一致性验证）**：专门检测 object hallucination（POPE 式 polling、CHAIR、检测器比对）。是 vision ground truth 的"幻觉检测特化版"。
 
 ### 2.5 多模态 reward 的难点
 
@@ -83,7 +83,7 @@ VLM RL 的 reward 来源分三大类（与 [[verifier与function reward]] 的三
 - vision ground truth：0/1 或部分分，可比（VQA 对错、检测物体数）；
 - verifier：POPE 准确率、CHAIR 分数，可比。
 
-但 GRPO 的**全对/全错组问题**（见 [[sequence packing与动态采样]] §2.2）在 VLM 同样存在——若一个 prompt 的 $G$ 条 response 全答对（VQA 全对）或全答错，$\sigma_r=0$，advantage=0，无信号。需 dynamic sampling 过滤。多模态 RL 的 rollout 同样要做 [[多模态sequence packing]] + 动态采样。
+但 GRPO 的**全对/全错组问题**（见 §4.5 与 [[sequence packing与动态采样]] §2.2）在 VLM 同样存在，需 dynamic sampling 过滤。多模态 RL 的 rollout 同样要做 [[多模态sequence packing]] + 动态采样。
 
 
 ## 3. 核心概念详解
@@ -119,8 +119,8 @@ $$
 
 两种特化：
 
-1. **factually-augmented RM（LLaVA-RLHF, arXiv:2309.14525）**：RM 输入**除了图文，还喂图像 caption + ground-truth 多选题选项**作为"事实辅助"，让 RM 判"是否与图像事实一致"而非纯偏好。**直接目的是缓解 reward hacking**——给 RM 事实信息，让它不易被流畅但幻觉的描述骗。LLaVA-RLHF 实证：factually-augmented RM 显著降 reward hacking，提性能。
-2. **segment-level RM（RLHF-V, arXiv:2312.00849）**：不是整段 response 打一个分，而是**片段级**——人类标注者标"哪段描述幻觉了"，RM 学片段级分数，做 dense DPO。RLHF-V 用 1.4k 样本降幻觉 34.8%（超 LLaVA-RLHF 用 10k 样本的效果），数据效率高。
+1. **factually-augmented RM（LLaVA-RLHF, arXiv:2309.14525）**：RM 输入**除了图文，还喂图像 caption + ground-truth 多选题选项**作"事实辅助"，让 RM 判"是否与图像事实一致"而非纯偏好，**直接目的是缓解 reward hacking**——给 RM 事实信息，让它不易被流畅但幻觉的描述骗（实证见 §8.1）。
+2. **segment-level RM（RLHF-V, arXiv:2312.00849）**：不是整段 response 打一个分，而是**片段级**——标注者标"哪段描述幻觉了"，RM 学片段级分数，做 dense DPO，数据效率高（见 §8.2）。
 
 ### 3.3 rule-based vision ground truth（视觉真值 reward）
 
@@ -160,7 +160,7 @@ $$
 
 ### 3.5 RLAIF-V：开源 AI 反馈降幻觉
 
-RLAIF-V（Yu et al., arXiv:2405.17220, 2024）走**开源 AI 反馈**路线——不用人类标偏好，用开源 MLLM 自己生成偏好对（self-feedback）。关键结果：RLAIF-V 7B **降 object hallucination 80.7%、整体 hallucination 33.7%**，RLAIF-V 12B **超 GPT-4V trustworthiness**。是"用大模型当 verifier 降幻觉"的代表——AI 反馈 + 自我对齐，免人工标注。
+RLAIF-V（Yu et al., arXiv:2405.17220, 2024）走**开源 AI 反馈**路线——不用人类标偏好，用开源 MLLM 自己生成偏好对（self-feedback）+ 推理时 self-feedback scaling，免人工标注。关键结果：**7B 降 object hallucination 80.7%、12B 超 GPT-4V trustworthiness**（详见 §8.3）。
 
 ### 3.6 VLM RL 的训练流程
 
@@ -374,7 +374,7 @@ def grpo_group_advantage(rewards):
 - **下游（应用）**: VLM 对齐落地（LLaVA-RLHF / RLHF-V / RLAIF-V / Generative RLHF-V）、object hallucination 治理（POPE / CHAIR / MMHal-Bench）、VQA / OCR / 图表 QA 的 RL 训练、多模态助手可信化（医疗 / 文档 / 自动驾驶场景）、[[新模型接入]]（推理引擎支持 VLM RL 的 rollout + reward）。
 - **对比 / 易混**:
   - **VLM RL vs 文本 RLHF（[[GRPO]]）**：前者 reward 含视觉事实核实（三来源），policy 输入含图；后者 reward 纯文本偏好，policy 纯文本。前者多视觉维度，治 object hallucination；后者治文本偏好对齐。
-  - **多模态 reward vs [[verifier与function reward]] 三来源**：RM ↔ RM、vision ground truth ↔ rule-based verifier、多模态 verifier ↔ function reward。映射同构，前者是后者的多模态版。
+  - **多模态 reward vs [[verifier与function reward]] 三来源**：映射同构（见 §3.1 note），前者是后者的多模态版。
   - **vision ground truth vs 多模态 RM**：前者程序判视觉事实（可验证、低噪声、防 hack），后者网络打图文偏好分（主观、proxy、易 hack）。前者精确但限可验证任务，后者开放但 proxy。
   - **POPE verifier vs 多模态 RM**：POPE 程序判幻觉（强可验证），RM 网络判偏好（弱可验证）。POPE 是治幻觉特化 verifier，RM 是开放打分。
   - **VLM RL vs VLM SFT**：SFT 模仿描述数据（学流畅），RL 用 reward 优化（学视觉事实正确）。SFT 不直接治幻觉（数据偏描述），RL 用 vision ground truth 强逼降幻觉。
@@ -389,22 +389,22 @@ def grpo_group_advantage(rewards):
 > **不对。** 多模态 RM 是 proxy，优化越深越 Goodhart（[[reward hacking]]）。Gao et al. 2023 实证 scaling 不能根治 Goodhart。多模态 RM 权重应低（$\lambda_2$ 小），让 vision ground truth / verifier 主导。RM 大只推迟 hack 发生，不消除。
 
 > [!warning] 误区 3：vision ground truth 完全无噪声
-> **不。** vision ground truth 依赖 OCR / 检测器 / 标注，这些工具本身有错（OCR 误识、检测漏检）。噪声比 RM 小但非零。verifier 自身也可能误判（判断"描述与图一致"本身需多模态理解，verifier 可能也幻觉）。reward 仍有噪声，需 GRPO 的 group-mean baseline 降噪。
+> **不。** 它依赖的 OCR / 检测器 / 标注本身有错（噪声比 RM 小但非零，见 §4.6），verifier 自身也可能误判。仍需 GRPO 的 group-mean baseline 降噪。
 
 > [!warning] 误区 4：object hallucination 只用 reward 治
 > **不全面。** reward 是治幻觉的重要手段但非全部。根源还在视觉 grounding 弱（[[projector]] 对齐不足、[[early与late fusion]] 视觉信息进 LLM 后被语言先验压）。治幻觉要**多管齐下**：reward（vision ground truth）+ 数据（去偏、加反幻觉样本）+ 架构（提视觉 grounding，如 CogVLM 视觉专家）+ 推理时（RLAIF-V self-feedback）。
 
 > [!warning] 误区 5：VLM RL 的 GRPO 与文本 GRPO 不同
-> **GRPO 机制相同。** group-mean baseline、advantage z-score、PPO clip + KL、全对/全错组问题、dynamic sampling 都同 [[GRPO]]、[[sequence packing与动态采样]]。VLM RL 的差异在：rollout 输入含图、reward 三来源含视觉事实。算法骨架不变。理解 [[GRPO]] 是本条前提。
+> **GRPO 机制相同。** group-mean baseline、PPO clip + KL、全对/全错组、dynamic sampling 都同 [[GRPO]]、[[sequence packing与动态采样]]。差异只在 rollout 输入含图、reward 含视觉事实（见 §3.6）。
 
 > [!warning] 误区 6：POPE 准确率高就没幻觉
 > **不。** POPE 是 yes/no polling，只测"有没有 X"的判别能力，不测开放 caption 的幻觉。POPE 高但 caption 仍可能幻觉（描述里说没问到的物体）。需配合 CHAIR（caption 幻觉率）综合评。单一指标不全。
 
 > [!tip] 实践：治幻觉的 reward 组合策略
-> 优先用 vision ground truth（VQA/OCR 对错）+ verifier（POPE/CHAIR）作主 reward（强可验证、防 hack），多模态 RM 作辅助（保流畅，权重低 $\lambda_2 \le 0.1$）。LLaVA-RLHF 的 factually-augmented RM 是把 vision ground truth 注入 RM 降 hack 的范式。RLAIF-V 的 AI 反馈 + self-feedback 是免人工版。组合而非单一。
+> 组合公式与 $\lambda$ 配比见 §3.7——可验证 reward（VGT + verifier）主导、RM 低权重（$\lambda_2 \le 0.1$）辅助。组合而非单一。
 
 > [!note] 补充：VLM RL 的 rollout 工程
-> VLM RL 的 rollout 要 [[多模态sequence packing]]（图文变长 batch packing + per-trajectory reward 隔离）+ dynamic sampling（过滤全对/全错组）+ 多模态 reward 计算（OCR/检测器调用开销大，常异步 / 缓存）。这些工程与 [[17-RL训推一体框架]] 的 rollout 体系一致，本条侧重 reward 来源，工程细节见 [[sequence packing与动态采样]]、[[batching strategy]]。
+> VLM RL 的 rollout 要 [[多模态sequence packing]]（图文变长 batch packing + per-trajectory reward 隔离）+ dynamic sampling（过滤全对/全错组）+ 多模态 reward 计算（OCR/检测器调用开销大，常异步 / 缓存）。这些工程与 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 的 rollout 体系一致，本条侧重 reward 来源，工程细节见 [[sequence packing与动态采样]]、[[batching strategy]]。
 
 
 ## 8. 延伸细节
@@ -442,11 +442,11 @@ VLM RL 的 reward 与这些评估指标同源（POPE 既评估也 reward），re
 
 ### 8.6 与多模态 MoE / packing 的协同
 
-VLM RL 的 policy 可用 [[多模态MoE路由]]（视觉专家 / 文本专家分工），rollout 用 [[多模态sequence packing]]（图文变长 batch packing + per-trajectory reward 隔离）。三者协同：MoE 提 policy 视觉 grounding 能力（降幻觉根源）、packing 提 rollout 吞吐、vision ground truth reward 治幻觉行为。是多模态 RL 训推一体的完整栈。
+VLM RL 的完整栈：[[多模态MoE路由]] 提 policy 视觉 grounding（降幻觉根源）、[[多模态sequence packing]] 提 rollout 吞吐 + per-trajectory 隔离、vision ground truth reward 治幻觉行为。
 
 ### 8.7 内容来源
 
 本条整理自 LLaVA-RLHF（Sun et al., arXiv:2309.14525, 2023）、RLHF-V（Yu et al., arXiv:2312.00849, CVPR 2024）、RLAIF-V（Yu et al., arXiv:2405.17220, 2024）、POPE（Li et al., arXiv:2305.10355, EMNLP 2023）、Generative RLHF-V（arXiv:2505.18531, 2025）、Safe RLHF-V（arXiv:2503.17682, 2025）等论文（arxiv 元数据与摘要关键数字已核实）。GRPO 机制与 advantage 公式复用 [[GRPO]]；reward 三来源映射复用 [[verifier与function reward]]；reward hacking 机制复用 [[reward hacking]]；全对/全错组与 dynamic sampling 复用 [[sequence packing与动态采样]]。具体实验数字以原论文为准，本条引用的均为论文摘要已确认值（如 RLAIF-V 7B -80.7%、RLHF-V -34.8%、LLaVA-RLHF +60% 等）。
 
 ---
-相关: [[VLM RL]] | [[GRPO]] | [[verifier与function reward]] | [[reward hacking]] | [[ViT与vision encoder]] | [[projector]] | [[early与late fusion]] | [[多模态sequence packing]] | [[多模态MoE路由]] | [[sequence packing与动态采样]] | [[batching strategy]] | [[Reward Model]] | [[新模型接入]]
+相关: [[整体目录#102. VLM RL|VLM RL]] | [[GRPO]] | [[verifier与function reward]] | [[reward hacking]] | [[ViT与vision encoder]] | [[projector]] | [[early与late fusion]] | [[多模态sequence packing]] | [[多模态MoE路由]] | [[sequence packing与动态采样]] | [[batching strategy]] | [[Reward Model]] | [[新模型接入]]

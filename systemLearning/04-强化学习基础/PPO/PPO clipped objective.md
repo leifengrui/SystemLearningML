@@ -1,7 +1,7 @@
 # PPO clipped objective
 
-> **所属章节**: [[PPO]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#15. PPO（核心）|PPO]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -170,4 +170,4 @@ for _ in range(K):
 8. **LLM-RL 把 ratio 算成序列级**：应是 token 级 ratio，每个 token 一个 $\rho_t$；序列级丢细粒度信用分配。
 
 ---
-相关: [[PPO]]、[[REINFORCE]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[Actor-Critic]]、[[DPO]]
+相关: [[整体目录#15. PPO（核心）|PPO]]、[[REINFORCE]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[Actor-Critic]]、[[DPO]]

@@ -1,7 +1,7 @@
 # CUDA Graph与graph capture
 
-> **所属章节**: [[CUDA Graph]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#41. CUDA Graph|CUDA Graph]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: CUDA Graph / graph capture / graph replay / CUDA 图捕获
 > **难度**: 中高（需懂 [[CUDA stream与event]] + [[kernel launch overhead]]）
 
@@ -76,7 +76,7 @@ vLLM/SGLang 的 decode 路径：
 3. batch 变化（新请求加入、某请求完成）切到对应 bucket 的 graph。
 4. prefill 通常不用 graph（长度变化），或对常见长度预捕获几个 graph。
 
-这是 [[请求生命周期]] 与 [[CUDA Graph执行]] 的核心。
+这是 [[请求生命周期]] 与 [[整体目录#71. CUDA Graph 执行|CUDA Graph执行]] 的核心。
 
 ### 3.6 torch.cuda.graphs
 
@@ -229,11 +229,11 @@ cuDNN/cuBLAS 内部对固定 shape 的 op 也用 graph-like 思想缓存 plan。
 
 - vLLM：`--enforce-eager=False` 启用 cudagraph，按 batch size bucket 预捕获，decode 复用。prefill 多变长通常 eager 或选少量 bucket。
 - SGLang：类似，且与 [[Radix Tree prefix cache]] 配合，prefix 命中走 graph，miss 走重算路径。
-- 两者的 graph 池管理与 [[block manager]] 的 KV 分配协同。
+- 两者的 graph 池管理与 [[KV block manager|block manager]] 的 KV 分配协同。
 
 ### 8.5 内容来源
 
 CUDA Graph 语义整理自 NVIDIA CUDA C++ Programming Guide 的 Graphs 章节，PyTorch 包装见 `torch.cuda.graphs` 文档，vLLM/SGLang 实践见各自推理引擎源码章。
 
 ---
-相关: [[CUDA Graph]] | [[CUDA stream与event]] | [[kernel launch overhead]] | [[推理 CUDA Graph]] | [[torch.compile]] | [[Inductor]] | [[请求生命周期]] | [[continuous batching的调度实现]] | [[model runner]] | [[CUDA allocator与memory pool]]
+相关: [[CUDA Graph与graph capture|CUDA Graph]] | [[CUDA stream与event]] | [[kernel launch overhead]] | [[推理 CUDA Graph]] | [[torch.compile]] | [[Inductor]] | [[请求生命周期]] | [[continuous batching的调度实现]] | [[model runner]] | [[CUDA allocator与memory pool]]

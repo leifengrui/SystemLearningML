@@ -1,14 +1,14 @@
 # dynamic shape
 
-> **所属章节**: [[图捕获问题]]
-> **所属模块**: [[14-PyTorch内核与编译系统]]
+> **所属章节**: [[整体目录#53. 图捕获问题|图捕获问题]]
+> **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
 > **别名**: dynamic shape / 动态 shape / symbolic shape / guard 失败 / 重编译 / shape specialization / dynamic=True
 > **难度**: 高（需懂 [[TorchDynamo]] + [[torch.compile]] + [[graph break]]）
 
 
 ## 1. 一句话定义
 
-**dynamic shape（动态 shape）** 是 `torch.compile` 中**输入 tensor 的 shape 在不同调用间变化**（如变长 batch、变长序列）的情景——[[TorchDynamo]] 的 **guard** 含 shape 断言（`x.shape == [4,4]`），shape 变 → guard 失败 → **重 trace + 重 codegen**（[[Inductor]] 重新生成 kernel），每个不同 shape 生成一份编译缓存。频繁变 shape → 反复编译开销大、缓存膨胀，可能负收益。**`dynamic=True`** 让 Dynamo 用 **symbolic shape**（shape 用变量 $s_0, s_1$ 而非常量），放宽 guard，生成支持 shape 范围的 kernel（一个 kernel 跨多 shape），减重编译与缓存。代价是 symbolic kernel 优化稍弱（需处理任意 shape，不能 hardcode tile）。dynamic shape 是 compile 在变长推理（continuous batching 变长 batch）与训练（变长序列 padding 后真长度变）场景的关键配置——理解何时用 `dynamic=True`、何时让 shape 静态化，是 compile 实战的核心抉择。
+**dynamic shape（动态 shape）** 是 `torch.compile` 中**输入 tensor 的 shape 在不同调用间变化**（如变长 batch、变长序列）的情景——[[TorchDynamo]] 的 **guard** 含 shape 断言（`x.shape == [4,4]`），shape 变 → guard 失败 → **重 trace + 重 codegen**（[[Inductor]] 重新生成 kernel），每个不同 shape 生成一份编译缓存。频繁变 shape → 反复编译开销大、缓存膨胀，可能负收益。**`dynamic=True`** 让 Dynamo 用 **symbolic shape**（shape 用变量 $s_0, s_1$ 而非常量），放宽 guard，生成支持 shape 范围的 kernel（一个 kernel 跨多 shape），减重编译与缓存。代价是 symbolic kernel 优化稍弱（需处理任意 shape，不能 hardcode tile）。
 
 > [!note] 三句话定位
 > - **是什么**：输入 shape 变化触发 guard 失败重编译；`dynamic=True` 用 symbolic shape 放宽 guard 减重编译。
@@ -118,16 +118,7 @@ vs static guard `x.shape == [4, 4]`（精确值）。
 
 ### 3.6 bucket 策略（有限 shape）
 
-```python
-# 若 batch 只有几种 (如 8/16/32/64), 不用 dynamic
-@torch.compile   # static
-def f(x): return x * 2
-for bs in [8, 16, 32, 64]:
-    f(torch.randn(bs, 4))   # 每 bs 编译一份 (4 份缓存), 每份 static 专用 kernel
-# 比 dynamic 优 (每份 static kernel 性能更好, 只 4 份缓存不膨胀)
-```
-
-shape 种类少（<10）→ static 各编译；种类多（连续变化）→ dynamic。
+shape 只有有限几种（如 batch ∈ {8,16,32,64}）时不用 dynamic：每 shape 编译一份 static 专用 kernel（缓存几份不膨胀），每份性能优于 symbolic kernel（代码见 §5.3）。决策规则见 §2.6。
 
 ### 3.7 dynamic 与 max-autotune 的冲突
 
@@ -286,4 +277,4 @@ DTensor（[[DTensor]]）的 sharding 维是 static（mesh 固定），local tens
 dynamic shape 整理自 PyTorch dev docs "Dynamic Shapes"、`torch/_dynamo/` 的 guard 与 symbolic shape 实现、`dynamic_shapes` 文档。bucket 策略见推理框架（vLLM/SGLang）的 graph 池设计。
 
 ---
-相关: [[图捕获问题]] | [[TorchDynamo]] | [[torch.compile]] | [[Inductor]] | [[graph break]] | [[CUDA Graph与graph capture]] | [[continuous batching的调度实现]] | [[推理 CUDA Graph]] | [[torch profiler]] | [[FSDP2]] | [[DTensor]]
+相关: [[整体目录#53. 图捕获问题|图捕获问题]] | [[TorchDynamo]] | [[torch.compile]] | [[Inductor]] | [[graph break]] | [[CUDA Graph与graph capture]] | [[continuous batching的调度实现]] | [[推理 CUDA Graph]] | [[torch profiler]] | [[FSDP2]] | [[DTensor]]

@@ -1,14 +1,14 @@
 # Mamba
 
-> **所属章节**: [[新型架构适配]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#104. 新型架构适配|新型架构适配]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: Mamba / selective SSM / 选择性状态空间模型 / 线性时间序列模型 / S6
 > **难度**: 高（需懂 [[自注意力]] + [[RoPE]] + [[位置编码]] + RNN + HiPPO + 卷积+递归对偶）
 
 
 ## 1. 一句话定义
 
-**Mamba** 是 Albert Gu & Tri Dao（arXiv:2312.00752，2023-12）提出的基于 **State Space Model（SSM，状态空间模型）** 的序列架构，核心是 **selective scan（选择性扫描 / 数据相关的状态更新）**——把传统 SSM（如 S4）的**输入无关**参数变成**输入相关**的：状态转移矩阵 $A,B,C$ 是输入 $x_t$ 的函数，让模型**按当前 token 选择性地记忆或遗忘**历史（关键 token 多记、无关 token 多忘），从而获得类 attention 的内容感知能力，同时保持 SSM 的**线性时间复杂度 $O(N)$**（vs Transformer [[自注意力]] 的 $O(N^2)$）；推理时是**固定大小状态的递归**（像 RNN，无 [[KV cache]] 膨胀，显存与序列长度无关、常数 $O(1)$ per step），训练时用**硬件感知的并行扫描算法**（像卷积，可并行）；Mamba block 把 selective SSM 与线性投影、门控结合，**无 attention 无 MLP**（用 SSM 替代 attention、用门控投影替代 MLP），Mamba-3B 在语言建模上超同规模 Transformer、匹敌两倍大 Transformer。**Mamba-2**（arXiv:2405.21060，"Transformers are SSMs"）引入 **State Space Duality（SSD，状态空间对偶）**，证明 SSM 与 attention 是结构化半可分矩阵的不同分解，核心层**快 2-8×**。Mamba 因**长上下文高效、推理显存省、并行训练**受关注。是 [[新型架构适配]] 的代表——挑战 Transformer 的 SSM 路线。
+**Mamba** 是 Albert Gu & Tri Dao（arXiv:2312.00752，2023-12）提出的基于 **State Space Model（SSM，状态空间模型）** 的序列架构，核心是 **selective scan（选择性扫描 / 数据相关的状态更新）**——把传统 SSM（如 S4）的**输入无关**参数变成**输入相关**的：状态转移矩阵 $A,B,C$ 是输入 $x_t$ 的函数，让模型**按当前 token 选择性地记忆或遗忘**历史（关键 token 多记、无关 token 多忘），从而获得类 attention 的内容感知能力，同时保持 SSM 的**线性时间复杂度 $O(N)$**（vs Transformer [[自注意力]] 的 $O(N^2)$）；推理时是**固定大小状态的递归**（像 RNN，无 [[KV cache]] 膨胀，显存与序列长度无关、常数 $O(1)$ per step），训练时用**硬件感知的并行扫描算法**（像卷积，可并行）；Mamba block 把 selective SSM 与线性投影、门控结合，**无 attention 无 MLP**（用 SSM 替代 attention、用门控投影替代 MLP），Mamba-3B 在语言建模上超同规模 Transformer、匹敌两倍大 Transformer。**Mamba-2**（arXiv:2405.21060，"Transformers are SSMs"）引入 **State Space Duality（SSD，状态空间对偶）**，证明 SSM 与 attention 是结构化半可分矩阵的不同分解，核心层**快 2-8×**。Mamba 因**长上下文高效、推理显存省、并行训练**受关注。是 [[整体目录#104. 新型架构适配|新型架构适配]] 的代表——挑战 Transformer 的 SSM 路线。
 
 > [!note] 三句话定位
 > - **是什么**：selective SSM——参数 $A,B,C$ 是输入函数，按 token 选择记忆/遗忘；$O(N)$ 训练并行、$O(1)$ 推理递归、无 KV cache 膨胀。
@@ -310,4 +310,4 @@ Mamba 在**精确检索**（ Needle-in-a-haystack 的精确位置、MQAR multi-q
 整理自 Mamba (arXiv:2312.00752)、Mamba-2 (arXiv:2405.21060) 论文及 S4 (arXiv:2111.00396) 前作。复杂度与显存对比据 [[自注意力]]、[[KV cache]]。SSD 对偶据 Mamba-2。HiPPO 编号 2008.08665 待核实。
 
 ---
-相关: [[新型架构适配]] | [[Hybrid架构]] | [[Transformer与新型架构适配]] | [[自注意力]] | [[位置编码]] | [[RoPE]] | [[KV cache]] | [[FlashAttention]] | [[MoE]] | [[autoregressive decoding]]
+相关: [[整体目录#104. 新型架构适配|新型架构适配]] | [[Hybrid架构]] | [[Transformer与新型架构适配]] | [[自注意力]] | [[位置编码]] | [[RoPE]] | [[KV cache]] | [[FlashAttention]] | [[MoE]] | [[autoregressive decoding]]

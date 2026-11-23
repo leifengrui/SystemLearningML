@@ -1,7 +1,7 @@
 # parallel decoding
 
-> **所属章节**: [[高级推理技术]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#26. 高级推理技术|高级推理技术]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: parallel decoding / 并行解码 / parallel sample generation
 > **难度**: 中高（需懂自回归 + [[KV cache management]] + 不动点迭代）
 
@@ -209,7 +209,7 @@ def jacobi_decode(model, prompt, n=4, max_rounds=20, max_new=16):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[KV cache management]]（并行验证仍需 cache）、[[attention]]（tree attention 的因果 mask）、autoregressive 生成。
+- **上游（依赖）**: [[KV cache management]]（并行验证仍需 cache）、[[自注意力|attention]]（tree attention 的因果 mask）、autoregressive 生成。
 - **下游（应用）**: [[batching tradeoff]]、[[GPU utilization]]（parallel decoding 提升算力利用率）、[[sampling throughput]]（RLHF 采样加速）、[[policy deployment (PD)]]。
 - **对比 / 易混**:
   - **parallel decoding vs [[speculative decoding]]**：核心区别——speculative 需**独立 draft model**，parallel decoding **不需**（用模型自身多头或迭代）。vLLM 广义把 Medusa 归为 speculative 的一种，但严格区分时 parallel = 无 draft。
@@ -260,4 +260,4 @@ parallel decoding（尤其 Medusa/EAGLE）在 [[rollout worker]] 采样加速中
 - 实践常按场景选：有合适 draft 用 speculative，无 draft 用 Medusa/EAGLE，纯算法选 Lookahead。
 
 ---
-相关: [[高级推理技术]] | [[speculative decoding]] | [[beam search]] | [[KV cache management]] | [[sampling throughput]]
+相关: [[整体目录#26. 高级推理技术|高级推理技术]] | [[speculative decoding]] | [[beam search]] | [[KV cache management]] | [[sampling throughput]]

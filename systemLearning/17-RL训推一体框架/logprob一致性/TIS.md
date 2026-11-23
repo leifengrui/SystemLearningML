@@ -1,7 +1,7 @@
 # TIS
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: Truncated Importance Sampling / token 级 IS 截断 / verl rollout IS 修正
 > **难度**: 中（需懂 [[importance sampling与off-policy correction]]、[[PPO clipped objective]]、[[rollout train reference logprob一致性]]、verl）
@@ -143,10 +143,10 @@ print(f"MIS: max={w_mis.max():.2f} 非零={w_mis.gt(0).float().mean():.2%} (双�
 FlashRL 用 TIS 桥接 INT8/FP8 量化 rollout 与 BF16 训练的 gap：Qwen2.5-32B 在 AIME2024 用 INT8 rollout 达 50，匹配 BF16 rollout 性能——靠 TIS 修正量化引入的 off-policy。
 
 ### 8.2 bypass_mode 的关系
-verl `bypass_mode=true` 跳过 trainer 用 $\theta_{old}$ 重算 `old_log_prob`（直接用 rollout 算的），省一次 forward 但 IS 权重分母带 TIM。`bypass_mode=false` + `calculate_log_probs=true` 时 trainer 重算并可挂 TIS/MIS 修正残余。详见 [[rollout train reference logprob一致性]] §8.1。
+verl `bypass_mode=true` 复用 rollout 概率，省一次学习器前向。bypass REINFORCE 可以对当前策略与行为策略的比率做截断。decoupled 模式可以按配置截断近端策略与行为策略的比率。详见 [[rollout train reference logprob一致性]] §8.1。
 
 ### 8.3 内容来源
 公式 $\min(\rho,C)$、verl 默认 $C=2.0$、三级 IS × 两种策略、TIS/MIS 对照、FlashRL INT8 实测来自 verl PR #2953/#3694 与 FlashRL repo 已联网核实。TIS"延缓不治"MoE 崩溃来自 R3 论文 arXiv:2510.11370 对照实验。原始 Notion 博客未渲染（WebFetch 失败），故标注为部分来源。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[importance sampling与off-policy correction]] | [[PPO clipped objective]] | [[rollout train reference logprob一致性]] | [[训推不一致]] | [[IcePop]] | [[R3 rollout routing replay]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[importance sampling与off-policy correction]] | [[PPO clipped objective]] | [[rollout train reference logprob一致性]] | [[训推不一致]] | [[IcePop]] | [[R3 rollout routing replay]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

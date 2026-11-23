@@ -1,7 +1,7 @@
 # backward过程
 
-> **所属章节**: [[张量与自动微分]]
-> **所属模块**: [[01-ML深度学习基础]]
+> **所属章节**: [[整体目录#1. 张量与自动微分|张量与自动微分]]
+> **所属模块**: [[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 > **难度**: 进阶
 
 ## 1. 一句话定义
@@ -57,7 +57,7 @@ $$
 反向传播需要前向的**中间激活**（保存的 `ctx.saved_tensors`）来算局部导数。所以：
 
 - 前向越深，要存的激活越多 → 显存瓶颈。
-- [[gradient-checkpointing]] 的取舍：不存激活、反向时重算前向，省显存换时间。
+- [[gradient checkpointing|gradient-checkpointing]] 的取舍：不存激活、反向时重算前向，省显存换时间。
 
 ## 4. 数学原理 / 公式
 
@@ -134,7 +134,7 @@ for step in range(3):
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[autograd机制]]（backward 是其触发入口）、[[计算图]]（遍历的对象）、[[梯度与Jacobian]]（每个节点做的 VJP）。
-- **下游（应用）**: 优化器（SGD/Adam/PPO 更新器消费 `.grad`）、[[gradient clipping]]（在 backward 后、step 前裁剪）、混合精度 [[loss scaling]]（缩放 loss 防梯度下溢）。
+- **下游（应用）**: 优化器（SGD/Adam/PPO 更新器消费 `.grad`）、[[梯度裁剪|gradient clipping]]（在 backward 后、step 前裁剪）、混合精度 [[loss scaling]]（缩放 loss 防梯度下溢）。
 - **对比 / 易混**:
   - **backward vs forward**：前向算数值建图，反向算梯度。开销相近但反向要存激活。
   - **`backward()` vs `torch.autograd.grad`**：前者把梯度写进 `.grad`；后者返回梯度列表、不污染 `.grad`，适合多个 loss 共享参数。
@@ -155,7 +155,7 @@ for step in range(3):
 
 ### 8.1 gradient checkpointing 与重算
 
-反向需要前向激活。层数多时激活占显存大头。[[gradient-checkpointing]] 只保留少数检查点的激活，反向到该层时**重算前向**补回 —— 用时间换显存，LLM 训练几乎标配。
+反向需要前向激活。层数多时激活占显存大头。[[gradient checkpointing|gradient-checkpointing]] 只保留少数检查点的激活，反向到该层时**重算前向**补回 —— 用时间换显存，LLM 训练几乎标配。
 
 ### 8.2 混合精度下的 loss scaling
 
@@ -167,11 +167,11 @@ fp16 梯度可能小到下溢成 0。loss scaling：前向前把 loss 乘大数 
 
 ### 8.4 并行/分布式下的反向
 
-DDP/FSDP 在反向时**并行地**做梯度 all-reduce / reduce-scatter，让通信和反向计算重叠。反向因此不只是"算梯度"，还涉及跨卡梯度同步。见 [[DDP]]、[[FSDP]]、[[all-reduce]]。
+DDP/FSDP 在反向时**并行地**做梯度 all-reduce / reduce-scatter，让通信和反向计算重叠。反向因此不只是"算梯度"，还涉及跨卡梯度同步。见 [[Distributed Data Parallel|DDP]]、[[Fully Sharded Data Parallel|FSDP]]、[[all-reduce]]。
 
 ### 8.5 stale policy 与异步训练
 
 异步 RL（如 rollout 和 training 分离）中，backward 用的参数可能已不是采样时的参数 → [[stale policy problem]]。这是训推分离系统的核心难题之一。
 
 ---
-相关: [[张量与自动微分]]、[[autograd机制]]、[[计算图]]、[[梯度与Jacobian]]
+相关: [[整体目录#1. 张量与自动微分|张量与自动微分]]、[[autograd机制]]、[[计算图]]、[[梯度与Jacobian]]

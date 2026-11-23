@@ -1,7 +1,7 @@
 # GAE
 
-> **所属章节**: [[PPO]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#15. PPO（核心）|PPO]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -184,4 +184,4 @@ adv=(A-A.mean())/(A.std()+1e-8)                              # advantage 归一�
 PPO 一个 rollout batch 做 $K$ epoch，**$\hat A_t^{GAE}$ 全程不变**（用 rollout 时的 critic 算好、detach）。每 epoch 只重算 ratio $\rho_t$ 与 $L^{CLIP}$，不重算 advantage。若每 epoch 重算 advantage（用更新后的 critic）会引入 actor-critic 耦合、不稳。见 [[PPO clipped objective]] §7 误区 5。
 
 ---
-相关: [[PPO]]、[[advantage function]]、[[advantage estimation]]、[[PPO clipped objective]]、[[return与reward]]、[[Actor-Critic]]
+相关: [[整体目录#15. PPO（核心）|PPO]]、[[advantage function]]、[[advantage estimation]]、[[PPO clipped objective]]、[[return与reward]]、[[Actor-Critic]]

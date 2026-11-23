@@ -1,7 +1,7 @@
 # DPO
 
-> **所属章节**: [[对齐算法]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#17. 对齐算法|对齐算法]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 难（推导是核心，需懂 RLHF 目标 + Bradley-Terry + KL-constrained PO 闭式解）
 
 ## 1. 一句话定义
@@ -62,11 +62,7 @@ $$
 \nabla_\theta\mathcal{L}_{\text{DPO}}\propto\bigl[\underbrace{\beta\nabla_\theta\log\pi_\theta(y_l|x)}_{\text{压低 rejected}}-\underbrace{\beta\nabla_\theta\log\pi_\theta(y_w|x)}_{\text{提升 chosen}}\bigr]\cdot\bigl[\text{当前 margin 的 sigmoid 残差}\bigr]
 $$
 
-- **奖励 chosen**：提升 $\log\pi_\theta(y_w)$；
-- **惩罚 rejected**：压低 $\log\pi_\theta(y_l)$；
-- **残差加权**：当 $\pi_\theta$ 已拉开足够 margin 时梯度衰减（已学好），自适应聚焦难样本。
-
-这等价于一个**隐式 reward** $\hat r(x,y)=\beta\log\frac{\pi_\theta(y|x)}{\pi_{\text{ref}}(y|x)}$ 在做 BT 损失——DPO 把"训 RM"和"训 $\pi_\theta$"合并成一步。
+读法（完整推导见 §4.5）：提升 chosen、压低 rejected，margin 已拉开足够时梯度衰减，自适应聚焦难样本。这等价于一个**隐式 reward** $\hat r(x,y)=\beta\log\frac{\pi_\theta(y|x)}{\pi_{\text{ref}}(y|x)}$ 在做 BT 损失——DPO 把"训 RM"和"训 $\pi_\theta$"合并成一步。
 
 ### 3.4 DPO 的训练流程
 
@@ -250,7 +246,7 @@ print("DPO 训练完成:π_SFT -> π_θ(对齐后),无 RM 无 rollout")
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[RLHF (PPO)]]（DPO 是其闭式替代，同目标）、[[SFT]]（$\pi_{\text{ref}}$ 与 $\pi_\theta$ 初始化）、[[Reward Model]]（BT 损失来源，DPO 隐式化了它）、[[KL penalty与KL control]]（β 的角色）、[[Bradley-Terry模型]]（偏好建模，待展开）。
+- **上游（依赖）**: [[RLHF (PPO)]]（DPO 是其闭式替代，同目标）、[[SFT]]（$\pi_{\text{ref}}$ 与 $\pi_\theta$ 初始化）、[[Reward Model]]（BT 损失来源，DPO 隐式化了它）、[[KL penalty与KL control]]（β 的角色）、Bradley-Terry模型（偏好建模，待展开）。
 - **下游（应用）**: 对齐后 LLM（Zephyr/Llama-chat 的 DPO 版）、[[IPO]]（DPO 的过拟合修正版）、[[KTO]]（非成对版）、DPO 衍生（SimPO、rDPO、Iterative DPO）。
 - **对比 / 易混**:
   - **DPO vs [[RLHF (PPO)]]**：同目标（§4.1），DPO 闭式无 rollout（轻），PPO 显式 RL（重但灵活）。详见 §3.5 表。
@@ -332,4 +328,4 @@ DPO 可视为**重参数化技巧**：把 reward $r$ 用策略 $\pi_\theta$ 重�
 这些是 DPO 调参的诊断对象。
 
 ---
-相关: [[对齐算法]]、[[RLHF (PPO)]]、[[SFT]]、[[Reward Model]]、[[PPO optimization]]、[[KL penalty与KL control]]、[[Bradley-Terry模型]]、[[IPO]]、[[KTO]]、[[reward hacking]]、[[KL explosion]]、[[mode collapse]]、[[MDP]]
+相关: [[整体目录#17. 对齐算法|对齐算法]]、[[RLHF (PPO)]]、[[SFT]]、[[Reward Model]]、[[PPO optimization]]、[[KL penalty与KL control]]、Bradley-Terry模型、[[IPO]]、[[KTO]]、[[reward hacking]]、[[KL explosion]]、[[mode collapse]]、[[MDP]]

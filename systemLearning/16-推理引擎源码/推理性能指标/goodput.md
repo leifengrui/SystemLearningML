@@ -1,14 +1,14 @@
 # goodput
 
-> **所属章节**: [[推理性能指标]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#78. 推理性能指标|推理性能指标]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: goodput / 有效吞吐 / SLO 约束吞吐 / goodput throughput / 有效 QPS
 > **难度**: 中（需懂 [[TTFT与TPOT]]、[[ITL]]、[[P99延迟]]、[[batching tradeoff]]、[[continuous batching的调度实现]]）
 
 
 ## 1. 一句话定义
 
-**goodput（有效吞吐）** = 在 SLO 约束下**真正算数**的吞吐量，定义为 $\text{goodput} = \text{throughput} \times (1 - \text{violation\_rate})$——即原始吞吐扣掉那些违反延迟 SLO（如 [[P99延迟]] TTFT > 2s 或 [[ITL]] P99 > 阈值）的"无效"请求后剩余的有效部分。它之所以必要，是因为单看 throughput（原始 token/s 或 req/s）会**误把高延迟换来的吞吐当收益**：增大 batch 能拉高 throughput，但 batch 大→TPOT 涨、[[P99延迟]] 涨→SLO 违反率涨→用户体验崩，这部分违反 SLO 的吞吐**不算 goodput**。goodput 正是在这个 [[batching tradeoff]]（batch 大吞吐高但延迟也高）里找**使有效吞吐最大**的平衡点——既要吞吐又要满足 SLO。它是 LLM serving 的**终极优化目标**（不是裸 throughput），直接驱动 batch size 选择、KV 预留、GPU 数、[[PD分离]] 策略。与 Little's Law（$L = \lambda W$）配合可估算给定 SLO 下的最大并发与所需容量。
+**goodput（有效吞吐）** = 在 SLO 约束下**真正算数**的吞吐量，定义为 $\text{goodput} = \text{throughput} \times (1 - \text{violation\_rate})$——即原始吞吐扣掉违反延迟 SLO（如 [[P99延迟]] TTFT > 2s 或 [[ITL]] P99 > 阈值）的"无效"请求后剩余的有效部分。它之所以必要，是因为单看 throughput 会**误把高延迟换来的吞吐当收益**（根因见 2.1/2.2）。goodput 是 LLM serving 的**终极优化目标**（不是裸 throughput），直接驱动 batch size 选择、KV 预留、GPU 数、[[PD分离]] 策略。与 Little's Law（$L = \lambda W$）配合可估算给定 SLO 下的最大并发与所需容量（见 3.5/4.3）。
 
 > [!note] 三句话定位
 > - **是什么**：满足 SLO 的有效吞吐 = throughput × (1 - violation_rate)。扣掉违反 SLO 的"无效"吞吐。
@@ -116,18 +116,11 @@ Little's Law：$L = \lambda W$（系统内平均并发 $L$ = 到达率 $\lambda$
 
 $$\lambda_{\max} = \frac{L_{\max}}{W_{\text{SLO}}}$$
 
-即 SLO 约束下的最大到达率。若实际 $\lambda > \lambda_{\max}$→排队→$W$ 涨→SLO 违反→goodput 降。Little's Law 给 goodput 的容量上界。
+即 SLO 约束下的最大到达率。若实际 $\lambda > \lambda_{\max}$→排队→$W$ 涨→SLO 违反→goodput 降。
 
 ### 3.6 violation 与 P99/ITL/TTFT 的关系
 
-violation_rate 由 [[P99延迟]] SLO 阈值定义，作用于 [[TTFT与TPOT]]（TTFT）与 [[ITL]]（ITL）：
-
-```
-violation_rate = P(TTFT > SLO_TTFT) + P(ITL P99 > SLO_ITL) - 两者交集
-  (粗略: 任一超即违反)
-  SLO 越严 -> violation_rate 越高 -> goodput 越低
-  preempt/swap/调度抖动 -> P99 涨 -> violation 涨 -> goodput 降
-```
+violation_rate 由 [[P99延迟]] SLO 阈值定义，作用于 [[TTFT与TPOT]]（TTFT）与 [[ITL]]（ITL）：SLO 越严→violation_rate 越高→goodput 越低；preempt/swap/调度抖动→P99 涨→violation 涨（见 8.2）。
 
 
 ## 4. 数学原理 / 公式
@@ -332,4 +325,4 @@ print(f"violation_rate = {r['violation_rate']:.2%}  ({r['n_violated']}/{r['n']})
 整理自 LLM serving 系统论文（vLLM、SARATHI-serve、DistServe、DeepSpeed-FastGen 关注 goodput/SLO-aware serving）、Google SRE 书（goodput 概念）、NVIDIA Triton inference metrics。batching tradeoff 见 [[batching tradeoff]]。P99 见 [[P99延迟]]。Little's Law 见排队论基础。
 
 ---
-相关: [[推理性能指标]] | [[TTFT与TPOT]] | [[ITL]] | [[P99延迟]] | [[batching tradeoff]] | [[continuous batching的调度实现]] | [[vLLM scheduler]] | [[PD分离]] | [[KV block manager]] | [[chunked prefill]] | [[GPU utilization]] | [[memory bandwidth]]
+相关: [[整体目录#78. 推理性能指标|推理性能指标]] | [[TTFT与TPOT]] | [[ITL]] | [[P99延迟]] | [[batching tradeoff]] | [[continuous batching的调度实现]] | [[vLLM scheduler]] | [[PD分离]] | [[KV block manager]] | [[chunked prefill]] | [[GPU utilization]] | [[memory bandwidth]]

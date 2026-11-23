@@ -1,7 +1,7 @@
 # importance sampling与off-policy correction
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: IS / 重要性采样 / off-policy correction / 离策略修正 / importance weighting / π_θ/π_old ratio / importance ratio
 > **难度**: 高（需懂 [[REINFORCE]]、[[PPO clipped objective]]、[[advantage function]]、[[rollout train reference logprob一致性]]、[[RL权重同步]]、[[stale policy problem]]、[[baseline]]、[[variance reduction]]）
 
@@ -10,10 +10,9 @@
 
 ## 1. 一句话定义
 
-**importance sampling（IS，重要性采样）与 off-policy correction（离策略修正）** 是 RL 中用**行为策略 $\pi_{old}$（behavior policy，采数据的策略）采的样本**去估计**目标策略 $\pi_\theta$（target policy，要优化的策略）的期望**的数学技术——核心恒等式 $\mathbb{E}_{x\sim\pi_\theta}[f(x)]=\mathbb{E}_{x\sim\pi_{old}}[\frac{\pi_\theta(x)}{\pi_{old}(x)}f(x)]$，用 ratio（重要性权重）$\rho=\pi_\theta/\pi_{old}$ 把旧策略采的样本"重加权"给新策略，从而**复用旧策略的数据训新策略**（不必每更新一步就重新采——这在 LLM-RL 因 rollout 极贵而救命）；在 LLM-RL 里 ratio 取 log 形式 $\rho=\exp(\log\pi_\theta-\log\pi_{old})$（$\log\pi$ 来自 forward 输出，避免连乘下溢）；PPO 的 clipped objective $\min(\rho\hat A,\text{clip}(\rho,1-\varepsilon,1+\varepsilon)\hat A)$ 截断 ratio 防 IS 的高方差爆炸；on-policy（rollout 用最新 $\theta$ 采、$\rho\approx1$）vs off-policy（rollout 用旧 $\theta$、$\rho$ 偏离 1，staleness 越大偏离越大）的频谱由 [[RL权重同步]] 频率控制；V-trace（IMPALA）进一步截断 ratio 防异步 staleness 爆炸。本条与 [[rollout train reference logprob一致性]] 紧耦合——IS 的 ratio $\rho=\exp(\log\pi_\theta-\log\pi_{old})$ 直接依赖两端的 $\log\pi$，若 TIM（训推不一致）让同 $\theta$ 下 logp 算错，ratio 在 $\theta_{new}=\theta_{old}$ 时本应 $=1$ 却偏离 $1$，IS 修正被污染 → 梯度有偏 → KL 爆/policy 崩。是 [[REINFORCE]]→[[PPO clipped objective]]→[[GRPO体系|GRPO]] 算法链的数学基石，也是 [[17-RL训推一体框架]] 训推分离/异步训练能成立的理论根（没有 IS 就不能复用旧数据，rollout 开销扛不住）。
+**importance sampling（IS，重要性采样）与 off-policy correction（离策略修正）** 是 RL 中用**行为策略 $\pi_{old}$（behavior policy，采数据的策略）采的样本**去估计**目标策略 $\pi_\theta$（target policy，要优化的策略）的期望**的数学技术——核心恒等式 $\mathbb{E}_{x\sim\pi_\theta}[f(x)]=\mathbb{E}_{x\sim\pi_{old}}[\frac{\pi_\theta(x)}{\pi_{old}(x)}f(x)]$，用 ratio（重要性权重）$\rho=\pi_\theta/\pi_{old}$ 把旧策略采的样本"重加权"给新策略，从而**复用旧策略的数据训新策略**（不必每更新一步就重新采——这在 LLM-RL 因 rollout 极贵而救命）；在 LLM-RL 里 ratio 取 log 形式 $\rho=\exp(\log\pi_\theta-\log\pi_{old})$（$\log\pi$ 来自 forward 输出，避免连乘下溢）；PPO 的 clipped objective $\min(\rho\hat A,\text{clip}(\rho,1-\varepsilon,1+\varepsilon)\hat A)$ 截断 ratio 防 IS 的高方差爆炸；on-policy（rollout 用最新 $\theta$ 采、$\rho\approx1$）vs off-policy（rollout 用旧 $\theta$、$\rho$ 偏离 1，staleness 越大偏离越大）的频谱由 [[RL权重同步]] 频率控制；V-trace（IMPALA）进一步截断 ratio 防异步 staleness 爆炸。本条与 [[rollout train reference logprob一致性]] 紧耦合——IS 的 ratio $\rho=\exp(\log\pi_\theta-\log\pi_{old})$ 直接依赖两端的 $\log\pi$，若 TIM（训推不一致）让同 $\theta$ 下 logp 算错，ratio 在 $\theta_{new}=\theta_{old}$ 时本应 $=1$ 却偏离 $1$，IS 修正被污染 → 梯度有偏 → KL 爆/policy 崩。是 [[REINFORCE]]→[[PPO clipped objective]]→[[整体目录#79. GRPO 体系|GRPO]] 算法链的数学基石，也是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 训推分离/异步训练能成立的理论根（没有 IS 就不能复用旧数据，rollout 开销扛不住）。
 
 > [!note] 三句话定位
-> - **是什么**：用 $\pi_{old}$ 采的样本估 $\pi_\theta$ 的期望，靠 ratio $\rho=\pi_\theta/\pi_{old}$ 重加权；LLM-RL 取 log 形式 $\rho=\exp(\log\pi_\theta-\log\pi_{old})$ 防下溢；PPO clip 截断防 IS 高方差爆。
 > - **为什么**：LLM rollout 极贵，不能每更新一步重采（on-policy 不可行）；IS 让旧策略采的数据可复用训新策略，是 RL 训推分离/异步/多 epoch 复用的数学根。
 > - **与 [[rollout train reference logprob一致性]] 关系**：ratio 直接依赖两端 $\log\pi$，TIM 让同 $\theta$ 下 logp 算错→ratio 在 $\theta$ 未动时偏离 1→IS 修正失真→梯度有偏。logp 一致性是 IS 正确的前提。
 
@@ -44,17 +43,7 @@ IS 无偏但**高方差**：ratio $\rho=\pi_\theta/\pi_{old}$ 当两策略差距
 
 ### 2.4 LLM-RL 的 log 形式：防下溢
 
-LLM 生成一条 response $o=(o_1,\dots,o_T)$，其概率 $\pi(o|q)=\prod_t\pi(o_t|q,o_{<t})$ 是 $T$ 个条件概率连乘。长序列连乘易下溢（浮点 underflow）。取 log：
-
-$$
-\log\pi(o|q) = \sum_{t=1}^T \log\pi(o_t|q,o_{<t})
-$$
-
-ratio 也取 log 形式：
-
-$$
-\rho = \frac{\pi_\theta(o)}{\pi_{old}(o)} = \exp\!\big(\log\pi_\theta(o) - \log\pi_{old}(o)\big) = \exp\!\Big(\sum_t(\log\pi_\theta(o_t) - \log\pi_{old}(o_t))\Big)
-$$
+LLM 生成一条 response $o=(o_1,\dots,o_T)$，其概率 $\pi(o|q)=\prod_t\pi(o_t|q,o_{<t})$ 是 $T$ 个条件概率连乘，长序列连乘易下溢（浮点 underflow），故取 log 化连乘为连加、ratio 取 $\exp(\Delta\log\pi)$ 形式（公式与推导见 §4.3）。
 
 但 PPO/GRPO 实际是 **token 级 ratio**（每 token 一个 $\rho_t$，非整条一个），因为 advantage 是 token 级（或 sequence-level 广播）。详见 §4.3、[[token-level与sequence-level objective]]。$\log\pi$ 直接来自模型 forward 的 log_softmax 输出（gather target token 的 logp），无需连乘。
 
@@ -400,7 +389,7 @@ python -m openrlhf.cli.train.ppo_ray \
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[REINFORCE]]（IS 是 REINFORCE off-policy 扩展的数学根）、[[advantage function]]（ratio 配 advantage 构成 PPO 目标）、[[baseline]]/[[variance reduction]]（IS 高方差需降，PPO clip 是手段）、[[PPO clipped objective]]（clip 是 IS 的方差治理）、[[RL权重同步]]（sync 频率控制 ratio 偏离程度，即 off-policy 程度）、[[stale policy problem]]（staleness 是 ratio 偏离的根）。
-- **下游（应用）**: [[GRPO体系|GRPO]]（GRPO 的 ratio = IS + clip + KL）、[[PPO optimization]]/[[RLHF (PPO)]]（PPO 全靠 IS 修 off-policy）、[[17-RL训推一体框架]] 全章（训推分离/异步/多 epoch 复用都靠 IS）、[[asynchronous training]]（异步靠 IS + V-trace 截断 + 频繁 sync）、[[rollout train reference logprob一致性]]（logp 一致是 ratio 正确的前提，TIM 污染 IS）。
+- **下游（应用）**: [[整体目录#79. GRPO 体系|GRPO]]（GRPO 的 ratio = IS + clip + KL）、[[PPO optimization]]/[[RLHF (PPO)]]（PPO 全靠 IS 修 off-policy）、[[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 全章（训推分离/异步/多 epoch 复用都靠 IS）、[[asynchronous training]]（异步靠 IS + V-trace 截断 + 频繁 sync）、[[rollout train reference logprob一致性]]（logp 一致是 ratio 正确的前提，TIM 污染 IS）。
 - **对比 / 易混**:
   - **IS（本条）vs [[REINFORCE]]**：REINFORCE 是 on-policy（每步重采，$\rho=1$ 无需 IS）；IS 是 off-policy 扩展（复用旧数据，$\rho$ 修正）。PPO/GRPO = REINFORCE + IS + clip + KL。
   - **IS 无偏 vs PPO clip 有偏**：纯 IS 无偏但方差爆；PPO clip 截断引入有偏换方差可控。工程用后者。
@@ -416,20 +405,19 @@ python -m openrlhf.cli.train.ppo_ray \
 > [!warning] 误区 2：ratio 偏离 1 就是 staleness
 > 不一定。偏离有两种：①正确偏离（$\theta_{new}\ne\theta_{old}$，staleness，IS 本意）；②错误偏离（$\theta_{new}=\theta_{old}$ 但 TIM 让 logp 不同，污染）。前者靠 sync 降，后者靠 TIM 治理。两者正交。详见 §3.7、[[rollout train reference logprob一致性]]。
 
-> [!warning] 误区 3：PPO clip 让 IS 无偏
-> 不。clip 截断引入有偏（$\mathbb{E}[\text{clip}(\rho)\hat A]\ne\mathbb{E}[\rho\hat A]$）。但方差大幅降，trade-off 划算。PPO 的"无偏"是相对 TRPO 的 KL 约束近似，非 IS 层。
-
-> [!warning] 误区 4：用 $\pi_\theta/\pi_{old}$ 直接除比 $\exp(\Delta\log\pi)$ 好
+> [!warning] 误区 3：用 $\pi_\theta/\pi_{old}$ 直接除比 $\exp(\Delta\log\pi)$ 好
 > 不好。直接除面临 $0/0$（两概率都下溢成 0）的数值问题。$\exp(\Delta\log\pi)$ 用 forward 的 log_softmax 输出（稳定，不连乘），是工程标准做法。
 
-> [!warning] 误区 5：sequence-level ratio 与 token-level 等价
+> [!warning] 误区 4：sequence-level ratio 与 token-level 等价
 > 不等价。sequence-level $\rho_{seq}=\prod_t\rho_t$ 是整条一个；token-level 每 token 一个 $\rho_t$ 配 token advantage。PPO/GRPO 用 token 级（advantage 逐 token）。sequence-level 会把方差累乘更爆。详见 [[token-level与sequence-level objective]]。
 
-> [!warning] 误区 6：on-policy 不需要 IS 所以 LLM-RL 可去掉 IS
+> [!warning] 误区 5：on-policy 不需要 IS 所以 LLM-RL 可去掉 IS
 > 不可。LLM-RL 全是 off-policy（rollout 太贵不能每步重采）。即使 colocate 每 step sync，rollout 采那一刻是 $\theta_{old}$、trainer 训完变 $\theta_{new}$，仍 off-policy（差一步），需 IS 修。纯 on-policy 在 LLM-RL 不可行。
 
-> [!warning] 误区 7：覆盖性假设自动满足
+> [!warning] 误区 6：覆盖性假设自动满足
 > 不自动。若 $\pi_{old}$ 用 temperature=0 贪心采（某些 token 概率 0），而 $\pi_\theta$ 对这些 token 有概率，IS 失效（$\rho=\infty$）。需 $\pi_{old}$ 用 temperature>0 采样保覆盖。LLM-RL 默认 temperature>0，基本满足，但极端配置需注意。
+
+（"PPO clip 让 IS 无偏"误区见 §3.4 的 callout。）
 
 > [!tip] 实践：控制 off-policy 程度的三手段
 > 1. **sync 频率**（[[RL权重同步]]）：colocate 每 step sync（$k=1$，$\rho\approx1$，轻度 off-policy）；disaggregate 权衡 $S\in[1,8]$。
@@ -463,4 +451,4 @@ disaggregate 异步下，rollout 采的 batch 可能跨多个 $\theta$ 版本（
 IS 期望恒等式推导基于标准概率论（覆盖性假设 + 重加权）。PPO clip 的方差治理动机来自 [[PPO clipped objective]] 与 Schulman PPO 原论文（arXiv:1707.06347）。V-trace 来自 IMPALA 论文（arXiv:1802.01561）。log 形式防下溢是 LLM-RL 工程标准（verl/OpenRLHF 实现）。staleness→ratio 指数放大推导与 [[RL权重同步]] §4.2 一致。与 TIM 的耦合来自 [[rollout train reference logprob一致性]] 与 [[训推不一致]]。多 epoch 复用与 clip 联动来自 [[GRPO]] §8.3。截至 2026-07。
 
 ---
-相关: [[logprob一致性]] | [[rollout train reference logprob一致性]] | [[REINFORCE]] | [[PPO clipped objective]] | [[advantage function]] | [[baseline]] | [[variance reduction]] | [[RL权重同步]] | [[stale policy problem]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[训推不一致]] | [[KL penalty与KL control]] | [[GRPO体系]] | [[token-level与sequence-level objective]] | [[17-RL训推一体框架]]
+相关: [[整体目录#83. logprob 一致性|logprob一致性]] | [[rollout train reference logprob一致性]] | [[REINFORCE]] | [[PPO clipped objective]] | [[advantage function]] | [[baseline]] | [[variance reduction]] | [[RL权重同步]] | [[stale policy problem]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[训推不一致]] | [[KL penalty与KL control]] | [[整体目录#79. GRPO 体系|GRPO体系]] | [[token-level与sequence-level objective]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

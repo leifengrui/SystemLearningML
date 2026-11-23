@@ -1,7 +1,7 @@
 # prefix caching
 
-> **所属章节**: [[推理优化]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#25. 推理优化|推理优化]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: prefix caching / 前缀缓存 / Automatic Prefix Caching (APC) / prompt caching
 > **难度**: 中（需懂 [[KV cache management]] + PagedAttention）
 
@@ -323,12 +323,12 @@ class RadixCache:
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[KV cache management]]（prefix caching 是 KV cache 复用的特化）、PagedAttention（block 共享是零拷贝复用的前提）、[[attention]]（前缀 KV 的来源）。
+- **上游（依赖）**: [[KV cache management]]（prefix caching 是 KV cache 复用的特化）、PagedAttention（block 共享是零拷贝复用的前提）、[[自注意力|attention]]（前缀 KV 的来源）。
 - **下游（应用）**: [[continuous batching]]（新请求 prefill 时先查 prefix cache）、[[batching tradeoff]]（减少 prefill 开销影响 batch 调度）、[[sampling throughput]]（RLHF 中 system prompt 固定时大幅提速采样）、[[policy deployment (PD)]]（PD 服务的降本关键）。
 - **对比 / 易混**:
   - **prefix caching vs [[KV cache management]]**：后者是单请求内缓存历史 KV 供自回归复用；前者是**跨请求**复用公共前缀 KV。层次不同：单请求 vs 多请求。
   - **prefix caching vs checkpointing**：无关。后者是训练省激活（[[gradient checkpointing]]）。
-  - **prefix caching vs [[量化|KV 量化]]**：前者复用计算（省 prefill FLOPs），后者压缩存储（省显存）。可叠加：量化 KV + 前缀复用。
+  - **prefix caching vs [[整体目录#75. 量化|KV 量化]]**：前者复用计算（省 prefill FLOPs），后者压缩存储（省显存）。可叠加：量化 KV + 前缀复用。
 
 
 ## 7. 常见误区与易错点
@@ -368,4 +368,4 @@ SGLang 不仅做前缀缓存，还支持**结构化提示**的共享（如 few-s
 长前缀即使缓存 miss 也要 chunked prefill（不阻塞 decode）；缓存 hit 时直接复用，连 chunked prefill 都省了。两者在 vLLM/SGLang 调度器里协同决定每个 iteration 做什么。
 
 ---
-相关: [[推理优化]] | [[KV cache management]] | [[continuous batching]] | [[batching tradeoff]] | [[sampling throughput]]
+相关: [[整体目录#25. 推理优化|推理优化]] | [[KV cache management]] | [[continuous batching]] | [[batching tradeoff]] | [[sampling throughput]]

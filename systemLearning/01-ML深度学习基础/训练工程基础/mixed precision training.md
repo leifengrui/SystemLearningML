@@ -1,7 +1,7 @@
 # mixed precision training
 
-> **所属章节**: [[训练工程基础]]
-> **所属模块**: [[01-ML深度学习基础]]
+> **所属章节**: [[整体目录#3. 训练工程基础|训练工程基础]]
+> **所属模块**: [[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 > **难度**: 中级~进阶
 
 ## 1. 一句话定义
@@ -164,7 +164,7 @@ A100 在 fp32 张量上跑 matmul 时，硬件**自动用 TF32**（19 位：1+8+
 | fp32 master + Adam m,v | 12 | 3P |
 | **合计（不含激活）** | 16 | **4P** |
 
-AdamW state（fp32 master + m + v）是显存大头（3P），故有 [[ZeRO]]/[[FSDP]] 分片。bf16 把参数/梯度压到 0.5P，激活也减半。
+AdamW state（fp32 master + m + v）是显存大头（3P），故有 [[ZeRO (DeepSpeed)|ZeRO]]/[[Fully Sharded Data Parallel|FSDP]] 分片。bf16 把参数/梯度压到 0.5P，激活也减半。
 
 ### 8.3 fp8 训练
 
@@ -176,7 +176,7 @@ H100 支持 fp8（e4m3 精度高范围小、e5m2 范围大精度低）。训练�
 
 ### 8.5 与 gradient checkpointing 协同
 
-[[gradient-checkpointing]] 重算前向省激活显存；和 AMP 叠加是 LLM 训练省显存标配。重算时 dtype 仍按 autocast 走。
+[[gradient checkpointing|gradient-checkpointing]] 重算前向省激活显存；和 AMP 叠加是 LLM 训练省显存标配。重算时 dtype 仍按 autocast 走。
 
 ---
-相关: [[训练工程基础]]、[[数值类型与精度]]、[[loss scaling]]、[[Adam与AdamW]]、[[backward过程]]
+相关: [[整体目录#3. 训练工程基础|训练工程基础]]、[[数值类型与精度]]、[[loss scaling]]、[[Adam与AdamW]]、[[backward过程]]

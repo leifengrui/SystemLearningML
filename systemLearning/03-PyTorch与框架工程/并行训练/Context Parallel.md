@@ -1,7 +1,7 @@
 # Context Parallel
 
-> **所属章节**: [[并行训练]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#11. 并行训练|并行训练]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **别名**: Context Parallelism / CP / 序列并行（注意与 Sequence Parallelism 区分）/ Ring Attention / DeepSpeed Ulysses
 > **难度**: 中高（需懂 [[自注意力]] 的 $\mathcal{O}(S^2)$ 复杂度、[[KV cache]]、[[all-reduce]]/AllGather/点对点通信、3D 并行基础）
 > **资料时效**: 2026-07 核对 NVIDIA Megatron Core 官方文档与 Dynamic-CP 博客
@@ -12,19 +12,6 @@
 > **Sequence Parallel（SP）主要用于降低训练时的 activation 显存，通常与 Tensor Parallel（TP）配合。它在 LayerNorm、Dropout、Residual Add 等非注意力算子上按 sequence 维切分 activation，使每张 GPU 只保存部分 token 的中间状态；进入 attention 前通常仍需 AllGather 恢复完整序列。因此 SP 不会降低 attention 的 \(O(S^2)\) 计算量。**
 > 
 > **Context Parallel（CP）主要用于超长上下文。它将 sequence/context 维切到多个 GPU，每张 GPU 负责一部分 token 作为 query 的 attention 输出，因此能同时降低 attention 计算量和 activation/KV 显存。为使本地 query 能关注全局上下文，GPU 间需要通信：Ring Attention 通常轮转 K/V 分块；Ulysses 则通过 all-to-all 将 sequence 分片重排为 head 分片。**
-
-核心差异：
-
-```
-SP：attention 前把完整序列 Gather 回来
-    -> 省部分 activation
-    -> attention 仍是完整 S x S
-
-CP：attention 本身仍保持序列切分
-    -> 每卡只算一部分 query 行
-    -> 需要跨卡拿 KV 或重排 QKV
-    -> attention 计算和显存都约降为 1/CP
-```
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -300,7 +287,7 @@ print(f"CP=8 每卡 KV: {kv_mem_single/C:.1f} GB  ← 线性降 8 倍")
 - 自动建 CP 通信域（沿 $C$ 维的 process group）；
 - attention kernel（Transformer Engine 提供）内置跨块 ring 累加 + 全局位置 RoPE + 因果掩码；
 - 与 TP/PP/DP/EP 正交组合，总 GPU = 各维乘积；
-- Dynamic CP：预建多组 CP group（size 2 的幂 1..$D\cdot C$），运行时 `PackedSeqParams` 携带动态 `cp_size`/`cp_group`，solver 按 packing 挑组。
+- Dynamic CP 的机制与收益见 §3.6。
 
 ### 8.2 何时该上 CP
 
@@ -328,4 +315,4 @@ Ring Attention 本质是"把 FlashAttention 的逐块累加从'单卡内分块'�
 - **CP-aware 算子**：Transformer Engine / FlashAttention-3 内置 CP kernel，降低用户上手门槛。
 
 ---
-相关: [[并行训练]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[自注意力]]、[[KV cache]]、[[FlashAttention]]、[[RoPE]]、[[causal mask]]、[[all-reduce]]、[[AllGather]]、[[Megatron-LM]]、[[policy training (PT)]]、[[训推不一致]]
+相关: [[整体目录#11. 并行训练|并行训练]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[自注意力]]、[[KV cache]]、[[FlashAttention]]、[[RoPE]]、[[causal mask]]、[[all-reduce]]、[[AllGather]]、[[Megatron-LM]]、[[policy training (PT)]]、[[训推不一致]]

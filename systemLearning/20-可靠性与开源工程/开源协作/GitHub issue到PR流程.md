@@ -1,13 +1,13 @@
 # GitHub issue 到 PR 流程
 
-> **所属章节**: [[开源协作]]
-> **所属模块**: [[20-可靠性与开源工程]]
+> **所属章节**: [[整体目录#109. 开源协作|开源协作]]
+> **所属模块**: [[整体目录#二十、可靠性与开源工程|20-可靠性与开源工程]]
 > **别名**: issue 到 PR 流程 / 开源协作流程 / issue / PR / pull request / code review / CI / Continuous Integration / fork & branch / CONTRIBUTING.md / CLA / sign-off
 > **难度**: 低中（需懂 Git、CI、[[metrics logging tracing]] 的 CI 监控、[[Docker与Kubernetes]] 的 CI runner 容器）
 
 ## 1. 一句话定义
 
-**GitHub issue 到 PR 流程** 是开源协作的标准链路——① **issue**（在仓库提"报 bug / 提 feature"，用 **issue template** 模板化写复现步骤/期望/实际）；② **fork & branch**（fork 仓库到自己账号、建 **feature branch** 开发，不直接动 main）；③ **PR（pull request）**（把分支改动"请求合并"回上游仓库，PR template 描述改动/动机/测试）；④ **review（code review）**（reviewer 审代码质量/正确性/风格/测试覆盖，提 comment，作者改到 approve）；⑤ **CI（Continuous Integration）**（PR 触发 GitHub Actions / Jenkins 自动跑 lint/test/benchmark，**CI 全绿才可合并**）。分支策略上，开源用 **fork + feature branch**（外部贡献者无直接 push 权），内部研发用 **internal branch + feature branch**（有 push 权）；**release branch** 用于稳定版只接 bugfix。规范写在 **CONTRIBUTING.md**（怎么搭环境、跑测试、提 PR、sign-off/CLA 要求）。与公司内部研发的区别：开源需 **sign-off**（`git commit -s`，证明你有权提交，Linux 内核溯源）+ **CLA（Contributor License Agreement，贡献者许可协议，企业项目如 PyTorch/Megatron 母公司要签）**+ 邮箱合规（用真名邮箱，非 noreply）。大项目（**PyTorch / vLLM / Megatron-LM**）的 PR 流程是这套的工业级实例——CI 跑多 CUDA 版本/test/benchmark、需多 reviewer approve、大改动要 RFC issue 先讨论。
+**GitHub issue 到 PR 流程** 是开源协作的标准链路——① **issue**（在仓库提"报 bug / 提 feature"，用 **issue template** 模板化写复现步骤/期望/实际）；② **fork & branch**（fork 仓库到自己账号、建 **feature branch** 开发，不直接动 main）；③ **PR（pull request）**（把分支改动"请求合并"回上游仓库，PR template 描述改动/动机/测试）；④ **review（code review）**（reviewer 审代码质量/正确性/风格/测试覆盖，提 comment，作者改到 approve）；⑤ **CI（Continuous Integration）**（PR 触发 GitHub Actions / Jenkins 自动跑 lint/test/benchmark，**CI 全绿才可合并**）。分支策略上，开源用 **fork + feature branch**（外部贡献者无直接 push 权），内部研发用 **internal branch + feature branch**（有 push 权，完整对比见 §3.8 表）；**release branch** 用于稳定版只接 bugfix。规范写在 **CONTRIBUTING.md**（怎么搭环境、跑测试、提 PR、sign-off/CLA 要求）。与内部研发的关键区别是开源合规三件套：**sign-off**（`git commit -s`）+ **CLA**（贡献者许可协议，详见 §3.7）+ 真名邮箱。大项目（**PyTorch / vLLM / Megatron-LM**）的 PR 流程是这套的工业级实例（见 §8.1）。
 
 > [!note] 三句话定位
 > - **链路**：issue（报问题）→ fork & branch（开发）→ PR（请求合并）→ review（审）→ CI（自动测）→ merge。
@@ -35,7 +35,7 @@ bug 报告、feature 提议、问题讨论都从 issue 开始。issue template �
 
 ### 2.5 开源合规不能省
 
-企业项目（PyTorch 母公司 Meta、vLLM 母公司 vLLM Project/Megatron 母公司 NVIDIA）要签 **CLA**——贡献者授权项目方使用你的代码（版权合规）。**sign-off**（`git commit -s`）是 commit 级证明"我有权提交这行"。Linux 内核溯源，开源圈沿用。不签 CLA / 不 sign-off 的 PR 不合并。这是开源与内部研发的关键区别——内部研发无版权合规要求（同公司）。
+企业项目（PyTorch 母公司 Meta、vLLM 母公司 vLLM Project/Megatron 母公司 NVIDIA）要签 **CLA**——贡献者授权项目方使用你的代码（版权合规）。**sign-off**（`git commit -s`）是 commit 级证明"我有权提交这行"。不签 CLA / 不 sign-off 的 PR 不合并。这是开源与内部研发的关键区别——内部研发无版权合规要求（同公司）。
 
 
 ## 3. 核心概念详解
@@ -405,4 +405,4 @@ PR 改 API（删函数/改签名）要走 [[框架API抽象边界与兼容性管
 issue/PR/review/CI 概念整理自 GitHub Docs（issues/PR/branch protection/CODEOWNERS/GitHub Actions）、Conventional Commits 规范、Linux DCO（Developer Certificate of Origin）文档、典型开源项目 CONTRIBUTING.md（PyTorch/vLLM/Megatron-LM）、CLA 实践（Meta/NVIDIA CLA 流程）。大项目 PR 流程实例参考 PyTorch/vLLM 实际 PR 历史。关联见 [[Docker与Kubernetes]]、[[metrics logging tracing]]、[[benchmark与regression test]]、[[框架API抽象边界与兼容性管理]]。
 
 ---
-相关: [[开源协作]] | [[框架API抽象边界与兼容性管理]] | [[Docker与Kubernetes]] | [[metrics logging tracing]] | [[benchmark与regression test]]
+相关: [[整体目录#109. 开源协作|开源协作]] | [[框架API抽象边界与兼容性管理]] | [[Docker与Kubernetes]] | [[metrics logging tracing]] | [[benchmark与regression test]]

@@ -1,7 +1,7 @@
 # GPU内存层级
 
-> **所属章节**: [[GPU执行模型与内存层级]]
-> **所属模块**: [[13-GPU架构与CUDA编程]]
+> **所属章节**: [[整体目录#39. GPU 执行模型与内存层级|GPU执行模型与内存层级]]
+> **所属模块**: [[整体目录#十三、GPU 架构与 CUDA 编程|13-GPU架构与CUDA编程]]
 > **别名**: GPU memory hierarchy / 显存层级 / register · shared · L1 · L2 · HBM
 > **难度**: 中高（需懂硬件 + 访存模式）
 
@@ -9,7 +9,7 @@
 ## 1. 一句话定义
 
 **GPU 内存层级**是 GPU 上从快到慢、从小到大的一组存储层级——**register（寄存器）→ shared memory（片上 SRAM，常与 L1 共用）→ L1/L2 cache（硬件管理）→ HBM（高带宽显存）→ host 内存（CPU DRAM，经 PCIe/NVLink 拿）**——每一级容量更大但带宽更低、延迟更高，CUDA 编程的核心优化就是**把热数据压到尽量靠近计算单元的层级**（register / shared memory），减少对 HBM 的访问。它是 [[Roofline模型]] 里"带宽"那一维的具体物理来源，也是 [[FlashAttention]] 等融合算子能减 HBM IO 的根基。
-![[Pasted image 20260719143237.png]]
+![[images/Pasted image 20260719143237.png]]
 
 > [!note] 三句话定位
 > - **是什么**：register → shared/L1 → L2 → HBM → host，从快小到慢大，越靠近算力越快。
@@ -240,4 +240,4 @@ CUDA 11+ 允许 L2 的 persistent 部分钉住某段 global memory（`cudaStream
 内存层级（register/shared/L1/L2/HBM、bank、tiling）整理自 NVIDIA CUDA C++ Programming Guide 的 Memory Hierarchy 章节，以及 《Programming Massively Parallel Processors》第 5 章。
 
 ---
-相关: [[GPU执行模型与内存层级]] | [[GPU执行模型]] | [[Roofline模型]] | [[SM utilization]] | [[occupancy分析]] | [[memory bandwidth]] | [[FlashAttention]] | [[fused kernel融合算子]] | [[异步memcpy与pinned memory]] | [[CUDA allocator与memory pool]] | [[ncu (Nsight Compute)]] | [[Radix Tree prefix cache]]
+相关: [[整体目录#39. GPU 执行模型与内存层级|GPU执行模型与内存层级]] | [[GPU执行模型]] | [[Roofline模型]] | [[SM utilization]] | [[occupancy分析]] | [[memory bandwidth]] | [[FlashAttention]] | [[fused kernel融合算子]] | [[异步memcpy与pinned memory]] | [[CUDA allocator与memory pool]] | [[ncu (Nsight Compute)]] | [[Radix Tree prefix cache]]

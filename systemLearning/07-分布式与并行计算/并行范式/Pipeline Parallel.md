@@ -1,12 +1,12 @@
 # Pipeline Parallel
 
-> **所属章节**: [[并行范式]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中高（需懂流水线调度 + 气泡分析）
 
 ## 1. 一句话定义
 
-**Pipeline Parallel（PP，流水线并行）** 是把模型**按层切分成若干段（stage）**，每张卡放一段，输入 micro-batch **像流水线一样穿过各 stage** 的并行范式。第 1 卡算前几层，激活传给第 2 卡算后续层，依此类推。多 micro-batch 交错执行填满流水线，减空闲。核心问题是**气泡（bubble）**——流水线填满/排空时各 stage 空闲，效率损失。调度策略 **1F1B**（一前一反）/ **interleaved**（交错）减气泡。与 [[Tensor Parallel]]（切层内）正交：**PP 切层间、TP 切层内**。PP 适合**深网络**（层多），通信是 stage 间点对点（激活），比 TP 的每层 AllReduce 稀疏。它是 [[3D parallelism]] 的"层间"维度。
+**Pipeline Parallel（PP，流水线并行）** 是把模型**按层切分成若干段（stage）**，每张卡放一段，micro-batch **像流水线一样穿过各 stage** 的并行范式（核心特征见下方 callout）。核心问题是**气泡（bubble）**——流水线填满/排空时各 stage 空闲，效率损失；调度策略 **1F1B**（一前一反）/ **interleaved**（交错）减气泡。与 [[Tensor Parallel]]（切层内）正交：**PP 切层间、TP 切层内**。PP 适合**深网络**（层多），通信稀疏、适合跨节点。它是 [[3D parallelism]] 的"层间"维度。
 
 > [!note] PP 的核心特征
 > - **切的是层段**（按层切段），每卡一段层。
@@ -236,17 +236,7 @@ print(f"  M 越大气泡越小,但显存(激活)越大(GPipe),1F1B 限激活显�
 
 ### 8.1 GPipe vs 1F1B vs interleaved
 
-| 调度 | 气泡 | 激活显存 | 复杂度 |
-|---|---|---|---|
-| **GPipe** | $(P-1)/M$ | $M$（所有 micro） | 简单 |
-| **1F1B** | $(P-1)/M$ | $P$（限 warmup 数） | 中 |
-| **interleaved** | $(P-1)/(MV)$ | $PV$ | 高 |
-| **zero bubble** | $\approx0$ | 中 | 极高 |
-
-- GPipe 简单但显存爆；
-- 1F1B 主流（Megatron 默认）；
-- interleaved 减气泡但需 stage 内再切 V 段；
-- zero bubble（PyTorch/PipeDream）反向优先，近似零气泡。
+气泡/显存对比见 §3.4 调度表与 §4 数学推导：GPipe 简单但激活显存爆；1F1B 主流（Megatron 默认）；interleaved 减气泡（见 §8.2）；zero bubble（PyTorch/PipeDream）反向优先，近似零气泡但调度复杂。
 
 ### 8.2 interleaved 1F1B
 
@@ -272,8 +262,7 @@ print(f"  M 越大气泡越小,但显存(激活)越大(GPipe),1F1B 限激活显�
 
 ### 8.5 PP 的 activation 显存
 
-- GPipe 存所有 $M$ micro-batch 的激活（爆）；
-- 1F1B 限存 $P$ 个（warmup 数）；
+- GPipe 存所有 $M$、1F1B 限存 $P$ 个激活（见 §3.4/§4.4）；
 - gradient checkpointing 进一步减（重算前向）；
 - 详见 [[activation memory]]/[[gradient checkpointing]]（Chapter 11）。
 
@@ -292,4 +281,4 @@ print(f"  M 越大气泡越小,但显存(激活)越大(GPipe),1F1B 限激活显�
 - 推理 PP 气泡更难填（无反向交错）。
 
 ---
-相关: [[并行范式]]、[[Tensor Parallel]]、[[Data Parallel]]、[[3D parallelism]]、[[all-reduce]]、[[NCCL通信拓扑]]、[[Fully Sharded Data Parallel]]、[[nn.Module]]、[[activation memory]]、[[gradient checkpointing]]、[[compute vs communication bottleneck]]、[[overlap strategy]]
+相关: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]、[[Tensor Parallel]]、[[Data Parallel]]、[[3D parallelism]]、[[all-reduce]]、[[NCCL通信拓扑]]、[[Fully Sharded Data Parallel]]、[[nn.Module]]、[[activation memory]]、[[gradient checkpointing]]、[[compute vs communication bottleneck]]、[[overlap strategy]]

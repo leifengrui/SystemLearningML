@@ -1,7 +1,7 @@
 # gradient checkpointing
 
-> **所属章节**: [[优化技术]]
-> **所属模块**: [[11-显存与内存系统]]
+> **所属章节**: [[整体目录#35. 优化技术|优化技术]]
+> **所属模块**: [[整体目录#十一、显存与内存系统|11-显存与内存系统]]
 > **别名**: gradient checkpointing / 激活检查点 / activation checkpointing / rematerialization / 重计算
 > **难度**: 中（需懂 [[activation memory]] + 前向/反向传播）
 
@@ -373,11 +373,11 @@ Megatron 的 sequence parallelism：非 attention 部分的激活沿序列切分
 
 ### 8.6 重算与 memory bottleneck
 
-重算是 memory-bound（读激活算中间）。在反向本就 memory-bound 的训练中，重算加重带宽负担。故 checkpointing 在 compute-bound 训练（大 batch，算力饱和）代价小，memory-bound 训练（小 batch、长序列 decode-like）代价大。需用 [[nsys]] 测实际带宽利用率判断。
+重算是 memory-bound（读激活算中间）。在反向本就 memory-bound 的训练中，重算加重带宽负担。故 checkpointing 在 compute-bound 训练（大 batch，算力饱和）代价小，memory-bound 训练（小 batch、长序列 decode-like）代价大。需用 [[nsys (Nsight Systems)|nsys]] 测实际带宽利用率判断。
 
 ### 8.7 检查点位置的选择
 
 检查点应在激活"边界"（层输入/输出），重算从上一个检查点到当前层。检查点间距 = 重算粒度：间距大 → 重算多、显存省；间距小 → 重算少、显存费。Megatron 自动选间距平衡。手动 checkpoint 需注意不要在 attention 内部切（破坏 FA 的 tiling）。
 
 ---
-相关: [[优化技术]] | [[activation memory]] | [[FlashAttention]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[offloading (CPU-NVMe)]] | [[memory bottleneck]] | [[GPU memory snapshot]] | [[gradient memory]] | [[Data Parallel]] | [[overlap strategy]] | [[nsys]]
+相关: [[整体目录#35. 优化技术|优化技术]] | [[activation memory]] | [[FlashAttention]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[offloading (CPU-NVMe)]] | [[memory bottleneck]] | [[GPU memory snapshot]] | [[gradient memory]] | [[Data Parallel]] | [[overlap strategy]] | [[nsys (Nsight Systems)|nsys]]

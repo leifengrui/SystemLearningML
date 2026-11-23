@@ -1,19 +1,17 @@
 # colocated与disaggregated部署
 
-> **所属章节**: [[角色拓扑]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#80. 角色拓扑|角色拓扑]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: colocate vs disaggregate / 同机共置 vs 跨机分离 / RLHF 部署模式 / RL 角色部署拓扑 / hybrid 部署 / 3D-HybridEngine
 > **难度**: 高（需懂 [[RL角色拓扑]]、[[trainer与rollout引擎组合]]、[[weight sync mechanism]]、[[训推分离]]、[[stale policy problem]]、[[asynchronous training]]、[[Ray与分布式调度]]）
 
 
 ## 1. 一句话定义
 
-**colocated 与 disaggregated 部署** 是 [[17-RL训推一体框架]] 五角色（actor/rollout/reference/critic/reward）在**物理布局维度的两种部署模式**——**colocated**（同机共置）把多个角色放**同一组 GPU、同进程或同节点**，靠显存分时复用 + 权重 in-process 共享省卡、把 weight sync 降到微秒~毫秒级同机 NCCL/CUDA IPC（[[weight sync mechanism]] 路线一/二），代价是资源争用、显存挤、role 切换时 GPU 利用率剧烈波动（rollout 时训练 SM 闲置、训练时 rollout 副本 sleep）；**disaggregated**（跨机分离）把各角色放**独立 GPU 池跨节点**，资源独立扩缩、可按角色算力特征配比（rollout 池大训推分离式扩、trainer 池按梯度算力配），代价是 weight sync 走跨机 NCCL/共享 FS/checkpoint engine（路线三/四）开销重 + [[stale policy problem]] 风险；**hybrid**（混合）是主流——trainer+ref colocate 同卡组（ref 只算 forward 可分时）、rollout 独立池按推理算力配、critic/RM 按需——兼顾省卡与隔离。verl 的 `actor_rollout_ref` colocate + 独立 critic/reward 池、OpenRLHF 的 colocate/hybrid 模式、HybridFlow 的 3D-HybridEngine（actor 训推态同组 reshard）都是 hybrid 的具体形态。是 [[RL角色拓扑]] §3.4 拓扑图在"同机 vs 跨机"轴的专篇展开，与 [[trainer与rollout引擎组合]]（引擎轴）正交。
+**colocated 与 disaggregated 部署** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 五角色（actor/rollout/reference/critic/reward）在**物理布局维度的两种部署模式**——**colocated**（同机共置）把多个角色放**同一组 GPU、同进程或同节点**，靠显存分时复用 + 权重 in-process 共享省卡、把 weight sync 降到微秒~毫秒级同机 NCCL/CUDA IPC（[[weight sync mechanism]] 路线一/二），代价是资源争用、显存挤、role 切换时 GPU 利用率剧烈波动（rollout 时训练 SM 闲置、训练时 rollout 副本 sleep）；**disaggregated**（跨机分离）把各角色放**独立 GPU 池跨节点**，资源独立扩缩、可按角色算力特征配比（rollout 池大训推分离式扩、trainer 池按梯度算力配），代价是 weight sync 走跨机 NCCL/共享 FS/checkpoint engine（路线三/四）开销重 + [[stale policy problem]] 风险；**hybrid**（混合）是主流——trainer+ref colocate 同卡组（ref 只算 forward 可分时）、rollout 独立池按推理算力配、critic/RM 按需——兼顾省卡与隔离。verl 的 `actor_rollout_ref` colocate + 独立 critic/reward 池、OpenRLHF 的 colocate/hybrid 模式、HybridFlow 的 3D-HybridEngine（actor 训推态同组 reshard）都是 hybrid 的具体形态。是 [[RL角色拓扑]] §3.4 拓扑图在"同机 vs 跨机"轴的专篇展开，与 [[trainer与rollout引擎组合]]（引擎轴）正交。
 
 > [!note] 三句话定位
-> - **是什么**：colocate = 多角色同机同卡（省显存/sync 极快/但争用）；disaggregate = 各角色独立跨机池（隔离稳/可配比/但 sync 重 + stale）；hybrid = 混合（主流）。
-> - **为什么**：RLHF 五角色若全 disaggregate，每 batch 一次 weight sync（~140GB）走跨机带宽扛不住、stale 重；若全 colocate，大模型显存挤爆 + role 切换利用率骤降。hybrid 取两者甜区。
-> - **与 [[RL角色拓扑]] / [[trainer与rollout引擎组合]] 关系**：本篇是"角色放哪"（部署轴）；[[RL角色拓扑]] 是"有哪些角色、数据怎么流"（角色轴）；[[trainer与rollout引擎组合]] 是"角色用什么框架跑"（引擎轴）。三轴正交组合出具体部署。
+> - **为什么**：RLHF 五角色若全 disaggregate，每 batch 一次 weight sync（~140GB）走跨机带宽扛不住、stale 重；若全 colocate，大模型显存挤爆 + role 切换利用率骤降。hybrid 取两者甜区。（三轴正交：本篇部署轴，[[RL角色拓扑]] 角色轴、[[trainer与rollout引擎组合]] 引擎轴。）
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -154,7 +152,7 @@ $$
 vs 全 disaggregate（各池独立）总显存 $M_{\text{disagg}}=\sum_{\text{all role}} M_{\text{role}}$（各池常驻全态）。colocate 靠分时把峰值压到"同 phase 在线角色"和，省 $M$ 的量级 = 不重叠角色之和。这是 colocate 省卡的数学根。
 
 > [!warning] 注意：colocate 显存不是简单"一份权重"
-> colocate 仍要存 actor 训练态全显存（权重 shard + 梯度 + Adam 状态，zero-3 后 shard 仍大）+ rollout 副本权重 + KV cache + ref。sleep 只释放 rollout 副本给训练 forward，不是"角色共用一份权重内存"那么简单。大模型仍易 OOM，故 hybrid。
+> colocate 仍要存 actor 训练态全显存（权重 shard + 梯度 + Adam 状态，zero-3 后 shard 仍大）+ rollout 副本权重 + KV cache + ref。sleep 只释放 rollout 副本给训练 forward，不是"角色共用一份权重内存"那么简单；weight sync 仍要把 actor 新 $\theta$ 刷给 rollout 副本（in-process 快，但非零拷贝除非用 IPC handle）。大模型仍易 OOM，故 hybrid。
 
 ### 4.2 weight sync 通信量与延迟对比
 
@@ -310,7 +308,7 @@ def disaggregate_throughput(T_roll, T_train, T_sync_cross=0.05, overlap=True):
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[RL角色拓扑]]（五角色定义，本篇是其部署轴展开）、[[trainer与rollout引擎组合]]（引擎轴，与本篇正交）、[[weight sync mechanism]]（colocate in-process vs disaggregate 跨机的四路线）、[[训推分离]]（disaggregate 是 RLHF 内的训推分离）、[[Ray与分布式调度]]（colocate 用 `create_colocated_worker_cls`+`spawn` 落地）、[[Fully Sharded Data Parallel]]/[[Megatron-LM]]（trainer 训练态显存与并行，决定 colocate 显存够不够）。
-- **下游（应用）**: [[17-RL训推一体框架]] 全章、[[synchronous与asynchronous rollout]]（disaggregate 训推 overlap 是异步基础）、[[stale policy problem]]（disaggregate 的代价）、[[asynchronous training]]、[[RL权重同步]]。
+- **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 全章、[[synchronous与asynchronous rollout]]（disaggregate 训推 overlap 是异步基础）、[[stale policy problem]]（disaggregate 的代价）、[[asynchronous training]]、[[RL权重同步]]。
 - **对比 / 易混**:
   - **colocate vs disaggregate（本篇）vs [[训推分离]] PT/PD**：前者是 RLHF 训练内部角色同机/跨机；后者是训练↔部署分离。disaggregate RLHF 是"训练内训推分离"，PT/PD 是"训推部署分离"，机制同构但场景不同。
   - **colocate vs [[PD分离]] prefill/decode 分离**：前者是角色级同机/跨机；后者是推理内 prefill/decode 阶段分离。不同层。
@@ -319,22 +317,18 @@ def disaggregate_throughput(T_roll, T_train, T_sync_cross=0.05, overlap=True):
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区 1：colocate 就是"一份权重共用"
-> 不完全是。colocate 是多角色同卡，靠 sleep/wake 分时复用显存——rollout 副本与 actor 训练态仍是各自显存区域（rollout 副本 vLLM 权重 + actor FSDP shard + optim states），sleep 释放 rollout 副本给训练，不是"共用同一份内存"。weight sync 仍要把 actor 新 $\theta$ 刷给 rollout 副本（in-process，但非零拷贝除非用 IPC handle）。
+（"colocate 就是一份权重共用""3D-HybridEngine 是 disaggregate"两个误区已分别在 §4.1 callout、§3.5 补充展开，此处不重复。）
 
-> [!warning] 误区 2：disaggregate 一定比 colocate 快
+> [!warning] 误区 1：disaggregate 一定比 colocate 快
 > 不一定。disaggregate U 高 + 训推 overlap，但每 batch 一次跨机 weight sync（~140GB）开销重，小模型/高频 sync 下 colocate in-process 反而快。大模型/rollout 瓶颈时 disaggregate 才显优势。看规模与瓶颈。
 
-> [!warning] 误区 3：colocate 无 staleness
+> [!warning] 误区 2：colocate 无 staleness
 > 同步 colocate 下 rollout 用最新 $\theta$，$k\approx0$。但若 colocate + 多 epoch 复用同一 rollout batch（PPO 风格 off-policy），$\theta$ 已更新而样本还是旧 $\theta_{old}$ 采的，仍有 epoch 内 staleness（靠 ratio clip 修）。colocate 消除的是"跨步 sync staleness"，非"epoch 内 off-policy"。
 
-> [!warning] 误区 4：GRPO 必须 colocate
+> [!warning] 误区 3：GRPO 必须 colocate
 > 错。GRPO 只是算法（去 critic），与部署模式正交——GRPO 可跑 colocate 也可 disaggregate。GRPO 省 critic 显存使 colocate 更易（少一份权重），故 GRPO 常配 colocate，但非强制。
 
-> [!warning] 误区 5：3D-HybridEngine 是 disaggregate
-> 相反。3D-HybridEngine 是 colocate 的极致——actor 训推态同组 GPU 靠 reshard 切换，避免跨机 weight sync。是"同组 reshard"，非"跨机分离"。
-
-> [!warning] 误区 6：全 colocate 省卡所以总最优
+> [!warning] 误区 4：全 colocate 省卡所以总最优
 > 错。省卡但 U 低（30~50%）+ 显存挤易 OOM，墙钟时间常更长。大模型下 hybrid/disaggregate 的 U 高 + overlap 抵消多卡开销。选型看规模/瓶颈/资源，非"省卡即优"。
 
 > [!tip] 实践调参信号
@@ -345,19 +339,19 @@ def disaggregate_throughput(T_roll, T_train, T_sync_cross=0.05, overlap=True):
 
 ### 8.1 verl 的 colocate 实现：create_colocated_worker_cls + spawn
 
-verl 把同池多 role 的 worker 类用 `create_colocated_worker_cls(class_dict)` 塞进**同一个 Ray actor 进程**（物理共置省显存：rollout 与 actor 可共享权重内存），`spawn(prefix_set)` 再按 role 前缀拆出多个 `RayWorkerGroup` 视图——**物理同一组 actor，逻辑多组 wg**。这是 verl 区别于 OpenRLHF 的核心工程优化之一，详见 [[Ray与分布式调度]] §3.5 解答。`ResourcePoolManager` 的 `colocate` 标志控制是否共置。
+§3.5 表 verl 行的展开：`create_colocated_worker_cls(class_dict)` 塞同 Ray actor 进程（物理共置）、`spawn(prefix_set)` 按前缀拆多个 `RayWorkerGroup` 逻辑视图——**物理同一组 actor，逻辑多组 wg**，是 verl 区别于 OpenRLHF 的核心工程优化之一；`ResourcePoolManager` 的 `colocate` 标志控制是否共置。代码层详见 [[Ray与分布式调度]] §3.5。
 
 ### 8.2 sleep/wake 的显存时序
 
-verl colocate 的显存时序：rollout 采完 → `sleep_replicas()` 把 vLLM 副本权重+KV 卸载（常 offload 到 CPU 或释放）→ actor forward/backward/optim 用腾出的显存 → `update_weights()` 把 actor 新 $\theta$ 刷给 vLLM 副本 + `wake()` 重新加载副本 → 下 batch rollout。sleep/wake 本身有开销（CPU↔GPU 搬运 + vLLM 重新初始化 CUDA Graph 等），是 colocate $T_{\text{switch}}$ 的来源。大模型下 sleep/wake 开销显著，部分场景用"不 sleep 直接共存"换更简但更挤的显存。待核实各框架 sleep 策略细节。
+时序本身见 §3.1、§5.2（采完 sleep 卸载副本权重+KV、训完 update_weights 刷新+wake）。这里补开销面：sleep/wake 有 CPU↔GPU 搬运 + vLLM 重初始化 CUDA Graph 等开销，是 colocate $T_{\text{switch}}$（§4.4）的来源；大模型下显著，部分场景改"不 sleep 直接共存"换更简但更挤的显存。待核实各框架 sleep 策略细节。
 
 ### 8.3 disaggregate 的训推 overlap 与异步
 
-disaggregate 下 trainer 训 batch N、rollout 池同时采 batch N+1，两阶段 overlap。这是 [[synchronous与asynchronous rollout]] 的异步基础——但要处理：①rollout 用 $\theta_{old-k}$ 的 stale（ratio clip 修）；②样本回传 trainer 的数据 sync；③多版本样本混 batch（partial rollout）。OpenRLHF 的 async/partial rollout 模式、verl fully_async 模式都是 disaggregate + overlap 的工程化。详见 [[asynchronous training]]。
+§3.2 的训推 overlap 是 [[synchronous与asynchronous rollout]] 的异步基础——需处理：①rollout 用 $\theta_{old-k}$ 的 stale（ratio clip 修）；②样本回传 trainer 的数据 sync；③多版本样本混 batch（partial rollout）。OpenRLHF 的 async/partial rollout 模式、verl fully_async 模式都是 disaggregate + overlap 的工程化。详见 [[asynchronous training]]。
 
 ### 8.4 weight sync 后端选择
 
-colocate 选 IPC/in-process（最快）；disaggregate 同机跨进程选 NCCL（同机 NVLink）；disaggregate 跨机选 NCCL broadcast（热路径）/共享 FS delta pull（非 colocated rollout 多副本）/checkpoint engine（冷启动）。四路线详见 [[weight sync mechanism]] 已联网核实的总结。verl `WeightSyncClient/Server` + NCCL；OpenRLHF `--vllm_sync_backend nccl/ipc`；SGLang checkpoint engine + `/pull_weights`。
+选择结论即 §4.2 表：colocate 选 IPC/in-process（最快）；disaggregate 同机跨进程选 NCCL、跨机选 NCCL broadcast（热路径）/共享 FS delta pull（非 colocated rollout 多副本）/checkpoint engine（冷启动），四路线详见 [[weight sync mechanism]] 已联网核实的总结。框架落地：verl `WeightSyncClient/Server` + NCCL；OpenRLHF `--vllm_sync_backend nccl/ipc`；SGLang checkpoint engine + `/pull_weights`。
 
 ### 8.5 大模型部署演进趋势
 
@@ -368,4 +362,4 @@ colocate 选 IPC/in-process（最快）；disaggregate 同机跨进程选 NCCL�
 colocate/disaggregate 概念综合自 verl 文档（`single_controller`/`ResourcePoolManager`/`create_colocated_worker_cls`）、OpenRLHF 文档（`architecture.html`/`hybrid_engine.rst`/`async_training.html`）、HybridFlow 论文 arXiv:2409.19256（3D-HybridEngine）。weight sync 路线与延迟对比来自 [[weight sync mechanism]] 已联网核实的四路线总结（vLLM WeightTransferEngine/SGLang checkpoint engine/SGLang /pull_weights/OpenRLHF sync_backend）。verl fit 时序与 sleep_replicas/update_weights 来自 [[Ray与分布式调度]] §3.5 已核实代码解答。截至 2026-07。
 
 ---
-相关: [[角色拓扑]] | [[RL角色拓扑]] | [[trainer与rollout引擎组合]] | [[weight sync mechanism]] | [[RL权重同步]] | [[训推分离]] | [[stale policy problem]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[Ray与分布式调度]] | [[Fully Sharded Data Parallel]] | [[Megatron-LM]] | [[continuous batching的调度实现]] | [[rollout worker]] | [[inference worker]] | [[learner worker split]] | [[新模型接入]] | [[17-RL训推一体框架]]
+相关: [[整体目录#80. 角色拓扑|角色拓扑]] | [[RL角色拓扑]] | [[trainer与rollout引擎组合]] | [[weight sync mechanism]] | [[RL权重同步]] | [[训推分离]] | [[stale policy problem]] | [[asynchronous training]] | [[synchronous与asynchronous rollout]] | [[Ray与分布式调度]] | [[Fully Sharded Data Parallel]] | [[Megatron-LM]] | [[continuous batching的调度实现]] | [[rollout worker]] | [[inference worker]] | [[learner worker split]] | [[新模型接入]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

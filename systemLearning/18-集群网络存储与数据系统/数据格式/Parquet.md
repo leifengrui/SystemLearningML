@@ -1,14 +1,14 @@
 # Parquet
 
-> **所属章节**: [[数据格式]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#95. 数据格式|数据格式]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: Parquet / 列存压缩 / row group / predicate pushdown / 谓词下推 / Dremel 编码
 > **难度**: 中（需懂 [[Arrow]] + 列存 + 压缩编码 + 数据扫描）
 
 
 ## 1. 一句话定义
 
-**Parquet** 是面向**分析型负载**的**磁盘列式存储格式**——把一张表按 **row group（行组分块，每 group 几千~几十万行）** 切分，每个 row group 内部按**列**连续存储与压缩，同列数据类型一致因而**压缩比高**，并通过 **predicate pushdown（谓词下推）** 把过滤条件推到存储层（只读满足条件的 row group / 用 min-max 统计跳过无关页）、**column pruning（列裁剪）** 只读需要的列，大幅减少 IO；嵌套结构用 **Dremel 编码**（repetition/definition level）无损列式存储。AI 训练用 Parquet 的理由：**海量结构化/表格数据省存储省带宽**（语料元数据、特征表、标注表，压缩比 3–10×）、**列裁剪只读需要的列**（不要的列零 IO）、**谓词下推过滤行**（只读高质量样本）让数据扫描高效。与 [[Arrow]] 关系：Parquet 是**磁盘**列存（持久、压缩），Arrow 是**内存**列存（临时、零拷贝），常"Parquet 读盘解压 → Arrow 内存 → 计算 → 压回 Parquet"全列式无转换。与 [[WebDataset]] 对比：Parquet 适合**表格/结构化**（文本+标签+特征），WebDataset 适合**媒体流式**（图片/音频/视频任意二进制）。
+**Parquet** 是面向**分析型负载**的**磁盘列式存储格式**——把一张表按 **row group（行组分块，每 group 几千~几十万行）** 切分，每个 row group 内部按**列**连续存储与压缩，同列数据类型一致因而**压缩比高**，并通过 **predicate pushdown（谓词下推）** 把过滤条件推到存储层（只读满足条件的 row group / 用 min-max 统计跳过无关页）、**column pruning（列裁剪）** 只读需要的列，大幅减少 IO；嵌套结构用 **Dremel 编码**（repetition/definition level）无损列式存储。AI 训练用它扫海量特征/标注/元数据表（动机与量化收益见 §2 / §4）。与 [[Arrow]] / [[WebDataset]] 的分工：Parquet 是**磁盘列存**（持久、压缩）对应 Arrow 内存列存，适合**表格/结构化**对应 WebDataset 媒体流式（对比见 §3.7）。
 
 > [!note] 三句话定位
 > - **是什么**：磁盘列存格式——row group 分块 + 列式压缩 + 谓词下推 + Dremel 嵌套，省存储省 IO。
@@ -188,7 +188,7 @@ for i in range(pf.num_row_groups):
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：Parquet 适合所有数据
-> 不。表格/结构化最优。图片/音频/任意二进制虽能存（BINARY 列）但压缩/扫描不优，且要全行结构。媒体用 [[WebDataset]]。
+> 不。表格/结构化最优；任意二进制能存但压缩/扫描不优（详见 §2.5 误区框）。媒体用 [[WebDataset]]。
 
 > [!warning] 误区 2：压缩越强越好
 > ZSTD 压缩比高但解压 CPU 稍多。训练扫描若 CPU 是瓶颈，Snappy 解压更快。存储用 ZSTD，热扫描可 Snappy，权衡。
@@ -221,4 +221,4 @@ Parquet 2.9+ 可选 page index，每 page 也存 min/max，谓词下推可到 pa
 Parquet 格式规范、row group/predicate pushdown/Dremel encoding、压缩编码来自 Apache Parquet 官方文档与 Dremel 论文。`pyarrow.parquet` API 来自 pyarrow 文档。压缩比/扫描加速倍数为典型经验值，强依赖数据，关键数量级（3–10× 压缩、列裁剪/下推降 IO）稳定。
 
 ---
-相关: [[数据格式]] | [[Arrow]] | [[WebDataset]] | [[Ray Data]] | [[Spark执行模型]] | [[本地NVMe与对象存储]] | [[并行文件系统]] | [[batch与mini-batch]]
+相关: [[整体目录#95. 数据格式|数据格式]] | [[Arrow]] | [[WebDataset]] | [[Ray Data]] | [[Spark执行模型]] | [[本地NVMe与对象存储]] | [[并行文件系统]] | [[batch与mini-batch]]

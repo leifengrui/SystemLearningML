@@ -1,7 +1,7 @@
 # KV block manager
 
-> **所属章节**: [[block manager]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#67. block manager|block manager]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: KV block manager / block allocator / block table / 引用计数 / free list / KV 内存分配器
 > **难度**: 中（需懂 [[PagedAttention]] + [[KV cache]] + OS 内存管理）
 
@@ -240,4 +240,4 @@ SGLang 也有 block manager（类似 pool + free list + table + refcount），�
 KV block manager 整理自 vLLM `vllm/core/block_manager.py`（V1）与 `vllm/core/block/block_manager.py`（V2）源码、vLLM 论文（SOSP 2023）。OS 内存管理类比见 OS 教材。与 PagedAttention 的分工见 [[PagedAttention]]。
 
 ---
-相关: [[block manager]] | [[PagedAttention]] | [[KV cache]] | [[KV cache management]] | [[cache eviction与swap offload]] | [[vLLM scheduler]] | [[Radix Tree prefix cache]] | [[continuous batching的调度实现]] | [[请求生命周期]] | [[GPU内存层级]] | [[autoregressive decoding]]
+相关: [[KV block manager|block manager]] | [[PagedAttention]] | [[KV cache]] | [[KV cache management]] | [[cache eviction与swap offload]] | [[vLLM scheduler]] | [[Radix Tree prefix cache]] | [[continuous batching的调度实现]] | [[请求生命周期]] | [[GPU内存层级]] | [[autoregressive decoding]]

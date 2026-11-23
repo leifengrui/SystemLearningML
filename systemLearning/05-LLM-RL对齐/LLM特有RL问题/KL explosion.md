@@ -1,7 +1,7 @@
 # KL explosion
 
-> **所属章节**: [[LLM特有RL问题]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 中（机制清晰，防法即 KL 控制机制）
 
 ## 1. 一句话定义
@@ -174,7 +174,7 @@ print(f"adaptive β: {beta} -> {beta_adapt} (KL 爆时自动增大)")
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[RLHF (PPO)]]、[[PPO optimization]]、[[KL penalty与KL control]]（约束机制）、[[PPO clipped objective]]（clip）、[[reward normalization]]。
-- **下游（应用）**: PPO 调参诊断、RLHF 稳定性工程、[[训练稳定性工程]]。
+- **下游（应用）**: PPO 调参诊断、RLHF 稳定性工程、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]。
 - **对比 / 易混**:
   - **KL explosion vs [[reward hacking]]**：见 §3.4 表。漂移 vs proxy 差距，常并发。
   - **KL explosion vs [[policy collapse]]/[[mode collapse]]**：KL explosion 是漂离 ref（语言崩），collapse 是策略塌缩（多样性丧失）。KL explosion 可引发 collapse（漂移后塌缩到某 mode）。
@@ -232,4 +232,4 @@ KL 曲线是 RLHF 稳定性的"心电图"。
 故 PPO 训练必须实时监控 KL + 设自动早停 + checkpoint 回滚机制。
 
 ---
-相关: [[LLM特有RL问题]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[KL penalty与KL control]]、[[PPO clipped objective]]、[[reward normalization]]、[[reward hacking]]、[[policy collapse]]、[[mode collapse]]、[[exposure bias]]、[[训练稳定性工程]]
+相关: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[KL penalty与KL control]]、[[PPO clipped objective]]、[[reward normalization]]、[[reward hacking]]、[[policy collapse]]、[[mode collapse]]、[[exposure bias]]、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]

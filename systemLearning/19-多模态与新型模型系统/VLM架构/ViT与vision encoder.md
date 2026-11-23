@@ -1,9 +1,9 @@
 # ViT 与 vision encoder
 
-> **所属章节**: [[VLM架构]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#99. VLM 架构|VLM架构]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: Vision Transformer / 视觉 Transformer / ViT / vision encoder / 视觉编码器 / patch embedding / class token / [CLS] token
-> **难度**: 中（需懂 [[自注意力]]、[[多头注意力]]、[[FFN]]、[[位置编码]]、[[residual]]、[[decoder-only architecture]]）
+> **难度**: 中（需懂 [[自注意力]]、[[多头注意力]]、[[FFN]]、[[位置编码]]、[[残差连接|residual]]、[[decoder-only architecture]]）
 
 
 ## 1. 一句话定义
@@ -98,7 +98,7 @@ $\mathbf{Z}$ 过 $L$ 层 encoder，每层：
 $$\mathbf{Z}' = \mathbf{Z} + \text{MHSA}(\text{LN}(\mathbf{Z}))$$
 $$\mathbf{Z}'' = \mathbf{Z}' + \text{FFN}(\text{LN}(\mathbf{Z}'))$$
 
-即 [[多头注意力]] + [[residual]] + [[FFN]]，前置 LayerNorm（Pre-LN）。$L=12$（ViT-Base）/ 24（ViT-Large）/ 32（ViT-Huge）。
+即 [[多头注意力]] + [[残差连接|residual]] + [[FFN]]，前置 LayerNorm（Pre-LN）。$L=12$（ViT-Base）/ 24（ViT-Large）/ 32（ViT-Huge）。
 
 ### 3.7 CLIP / DINOv2 / SigLIP 在 VLM 中的角色
 
@@ -260,7 +260,7 @@ def vit_features_for_vlm(vit, x):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[自注意力]]（核心机制）、[[多头注意力]]（多子空间）、[[FFN]]（每层后处理）、[[位置编码]]（patch 顺序注入）、[[residual]]（每层残差）、[[decoder-only architecture]]（VLM 下游 LLM 形态）、[[tokenization]]（视觉 token 化类比文本 tokenization）。
+- **上游（依赖）**: [[自注意力]]（核心机制）、[[多头注意力]]（多子空间）、[[FFN]]（每层后处理）、[[位置编码]]（patch 顺序注入）、[[残差连接|residual]]（每层残差）、[[decoder-only architecture]]（VLM 下游 LLM 形态）、[[tokenization]]（视觉 token 化类比文本 tokenization）。
 - **下游（应用）**: [[projector]]（视觉 token 对齐到 LLM）、[[early与late fusion]]（vision encoder 是融合的视觉侧前端）、[[动态分辨率与视觉token]]（高分辨率切 patch）、[[多模态sequence packing]]（变长视觉 token pack 进 batch）、LLaVA / Qwen-VL / InternVL / CLIP / DINOv2 / SigLIP / PaliGemma / CogVLM。
 - **对比 / 易混**:
   - **ViT vs CNN**：ViT 全局 attention 无归纳偏置需大数据；CNN 局部卷积有平移不变性小数据稳。详见下方对比表。
@@ -330,4 +330,4 @@ CLIP-ViT-L/14：~300M 参数。InternViT-6B：6B 参数（大 vision encoder）�
 整理自 ViT 原论文（Dosovitskiy et al. 2020 "An Image is Worth 16×16 Words"）、DeiT、DINOv2、SigLIP 论文、NaViT 论文、LLaVA / Qwen-VL / InternVL 技术报告，及 HuggingFace `transformers` ViT 实现。具体数字以原论文为准，本文为知识整理，非逐字引用。
 
 ---
-相关: [[VLM架构]]、[[projector]]、[[early与late fusion]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]
+相关: [[整体目录#99. VLM 架构|VLM架构]]、[[projector]]、[[early与late fusion]]、[[动态分辨率与视觉token]]、[[多模态sequence packing]]

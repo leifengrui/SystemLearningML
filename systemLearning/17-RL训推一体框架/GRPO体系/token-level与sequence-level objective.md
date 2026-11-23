@@ -1,9 +1,9 @@
 # token-level与sequence-level objective
 
-> **所属章节**: [[GRPO体系]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#79. GRPO 体系|GRPO体系]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: loss 归一化粒度 / token-mean vs token-sum / sample-level vs token-level / 长度偏差归一化
-> **难度**: 中高（需懂 [[GRPO]]、[[DrGRPO]]、[[policy gradient]]、[[advantage function]]、[[REINFORCE]]）
+> **难度**: 中高（需懂 [[GRPO]]、[[DrGRPO]]、[[整体目录#13. Policy Gradient体系|policy gradient]]、[[advantage function]]、[[REINFORCE]]）
 
 
 ## 1. 一句话定义
@@ -13,7 +13,7 @@
 > [!note] 三句话定位
 > - **是什么**：loss 归一化有三种粒度——token-sum（不除长度，无偏）、token-mean/sample-level（除 $|o_i|$，GRPO 默认，有长度偏差）、batch-token-mean（除全 batch 总 token 数，无偏的等价缩放，DAPO/DrGRPO 用）。
 > - **为什么**：归一化粒度决定每 token 权重。$1/|o_i|$ 让每条 response 等权、token 权重反比长度 → 对正/负 advantage 非对称（正确偏短、错误偏长）。删掉它恢复无偏。
-> - **与 [[GRPO]] / [[DrGRPO]] 关系**：GRPO 目标里的 $\frac1{|o_i|}$ 就是 token-mean（被批判项）；Dr.GRPO 删它改用常数 `MAX_TOKENS`、DAPO 用 $\frac1{\sum|o|}$，两者都把它扳回无偏。是 [[GRPO体系]] 的"归一化工程"子题。
+> - **与 [[GRPO]] / [[DrGRPO]] 关系**：GRPO 目标里的 $\frac1{|o_i|}$ 就是 token-mean（被批判项）；Dr.GRPO 删它改用常数 `MAX_TOKENS`、DAPO 用 $\frac1{\sum|o|}$，两者都把它扳回无偏。是 [[整体目录#79. GRPO 体系|GRPO体系]] 的"归一化工程"子题。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -27,7 +27,7 @@
 | **A. reward 粒度** | reward 在哪一层给出 | sequence-level（outcome，整条一个标量）/ token-level（process/PRM，每 token 一个分） |
 | **B. loss 归一化粒度** | loss 怎么对 token / sequence 取均值 | token-sum / token-mean / batch-token-mean |
 
-本篇讲 **轴 B**（loss 归一化）。轴 A 是 reward 设计（outcome vs PRM），见 [[reward工程]]。两者正交但常被一锅炖，是误解之源。
+本篇讲 **轴 B**（loss 归一化）。轴 A 是 reward 设计（outcome vs PRM），见 [[整体目录#86. reward 工程|reward工程]]。两者正交但常被一锅炖，是误解之源。
 
 ### 2.2 为什么归一化粒度会引入长度偏差
 
@@ -204,11 +204,13 @@ for A, tag in [(1.0,"correct"), (-1.0,"wrong")]:
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[GRPO]]（其目标 $\frac1{|o_i|}$ 即方案 B）、[[DrGRPO]]（删 $1/|o_i|$ 改常数 `MAX_TOKENS`，方案 C）、[[DAPO]]（Trick 3 Token-Level Loss 即方案 C）、[[REINFORCE]] / [[policy gradient]]（方案 A 是标准 PG 原形）、[[advantage function]]、[[reward工程]]（轴 A reward 粒度，outcome vs PRM）。
+- 在不同 micro-batch 间保留 token 或序列权重，见 [[梯度累积与有效batch]]。
+
+- **上游（依赖）**: [[GRPO]]（其目标 $\frac1{|o_i|}$ 即方案 B）、[[DrGRPO]]（删 $1/|o_i|$ 改常数 `MAX_TOKENS`，方案 C）、[[DAPO]]（Trick 3 Token-Level Loss 即方案 C）、[[REINFORCE]] / [[整体目录#13. Policy Gradient体系|policy gradient]]（方案 A 是标准 PG 原形）、[[advantage function]]、[[整体目录#86. reward 工程|reward工程]]（轴 A reward 粒度，outcome vs PRM）。
 - **下游（应用）**: LLM-RL 框架（verl `loss_agg_func`、TRL、OpenRLHF）的归一化选型；R1-Zero 复现的 length-inflation 诊断与修复；long-CoT 训练的 token 效率。
 - **对比 / 易混**:
   - **token-sum(A) vs token-mean(B, GRPO) vs batch-token-mean(C)**：见 §3.2 表。A/C 无偏，B 有长度偏差。
-  - **loss 归一化粒度(轴B) vs reward 粒度(轴A)**：正交。本篇是轴 B。轴 A 见 [[reward工程]]。
+  - **loss 归一化粒度(轴B) vs reward 粒度(轴A)**：正交。本篇是轴 B。轴 A 见 [[整体目录#86. reward 工程|reward工程]]。
   - **"标准 PG token-level"(A) vs "GRPO token-level mean"(B)**：术语撞车，前者无偏后者有偏，看 `masked_mean` 分母区分。§4.5。
   - **[[DrGRPO]] MAX_TOKENS vs [[DAPO]] Token-Level Loss**：都实现方案 C（无偏），前者用固定常数 `MAX_TOKENS` 当分母、后者用全 batch 总 token $\sum L_j$ 当分母。差别仅在分母是"固定预算"还是"当前 batch 实际总长"，方向一致。
 
@@ -258,7 +260,7 @@ length bias（本篇）是**算法/归一化引入的偏差**，应从归一化�
 
 ### 8.4 内容来源
 
-[[DrGRPO]] arXiv:2503.20783 §3.1（length bias 定义）、§3.2（Dr.GRPO 删 $1/|o_i|$ 用 MAX_TOKENS）、Listing 1（masked_mean 偏差 vs 无偏）。[[DAPO]] arXiv:2503.14476 Trick 3（Token-Level Loss）。三方案形式化与梯度缩放推导基于标准 [[policy gradient]] / [[REINFORCE]]。verl `loss_agg_func` 见 verl 源码 `verl/trainer/ppo/core_algos.py`。开源 PPO 实现的 length bias 见 arXiv:2503.20783 Table 2。
+[[DrGRPO]] arXiv:2503.20783 §3.1（length bias 定义）、§3.2（Dr.GRPO 删 $1/|o_i|$ 用 MAX_TOKENS）、Listing 1（masked_mean 偏差 vs 无偏）。[[DAPO]] arXiv:2503.14476 Trick 3（Token-Level Loss）。三方案形式化与梯度缩放推导基于标准 [[整体目录#13. Policy Gradient体系|policy gradient]] / [[REINFORCE]]。verl `loss_agg_func` 见 verl 源码 `verl/trainer/ppo/core_algos.py`。开源 PPO 实现的 length bias 见 arXiv:2503.20783 Table 2。
 
 ---
-相关: [[GRPO体系]] | [[GRPO]] | [[DrGRPO]] | [[DAPO]] | [[REINFORCE]] | [[policy gradient]] | [[advantage function]] | [[reward工程]] | [[value network]] | [[baseline]] | [[variance reduction]] | [[PPO clipped objective]] | [[RLHF (PPO)]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]]
+相关: [[整体目录#79. GRPO 体系|GRPO体系]] | [[GRPO]] | [[DrGRPO]] | [[DAPO]] | [[REINFORCE]] | [[整体目录#13. Policy Gradient体系|policy gradient]] | [[advantage function]] | [[整体目录#86. reward 工程|reward工程]] | [[value network]] | [[baseline]] | [[variance reduction]] | [[PPO clipped objective]] | [[RLHF (PPO)]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]]

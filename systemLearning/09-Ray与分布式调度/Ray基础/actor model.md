@@ -1,14 +1,14 @@
 # actor model
 
-> **所属章节**: [[Ray基础]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#28. Ray基础|Ray基础]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: Ray actor / actor / 有状态远程对象
 > **难度**: 中（需懂分布式编程 + [[remote function]]）
 
 
 ## 1. 一句话定义
 
-**Ray actor（actor model）** 是 Ray 中**有状态的远程对象**：用 `@ray.remote` 装饰一个 class，实例化后在某个 worker 进程中**常驻**，外部通过 **actor handle** 异步调用其方法，方法在 actor 进程内**顺序（串行）执行**，状态（如模型权重、optimizer、replay buffer）跨方法保持。它是 Ray 区别于纯 [[task model]]（无状态函数）的核心抽象，RLHF 中 [[policy training (PT)]] 的 Learner、[[rollout worker]] 的 PolicyServer、[[replay buffer]] 都以 actor 实现。
+**Ray actor（actor model）** 是 Ray 中**有状态的远程对象**：用 `@ray.remote` 装饰一个 class，实例化后在某个 worker 进程中**常驻**，外部通过 **actor handle** 异步调用其方法，方法在 actor 进程内**顺序（串行）执行**，状态（如模型权重、optimizer、replay buffer）跨方法保持。它是 Ray 区别于纯 [[task model]]（无状态函数）的核心抽象，RLHF 中 [[policy training (PT)]] 的 Learner、[[rollout worker]] 的 PolicyServer、replay buffer 都以 actor 实现。
 
 > [!note] 三句话定位
 > - **是什么**：远程常驻的有状态对象，方法异步调用、串行执行。
@@ -202,7 +202,7 @@ print(a.get(r1), a.get(r2), a.get(r3))   # 1 2 2
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[remote function]]（task 的无状态基础，actor 是其有状态扩展）、[[task model]]（对比对象）、[[resource request]]（actor 的资源声明）。
-- **下游（应用）**: [[placement group]]（多 actor 副本的放置）、[[GPU绑定]]（actor 与 GPU 的绑定）、[[scheduling策略]]（actor 调度）、[[actor deadlock]]（actor 互相等待的死锁）、[[policy deployment (PD)]]（PD 侧 PolicyServer 常用 actor）、[[replay buffer]]（RLHF 的 buffer 常用 actor）。
+- **下游（应用）**: [[placement group]]（多 actor 副本的放置）、[[GPU绑定]]（actor 与 GPU 的绑定）、[[scheduling策略]]（actor 调度）、[[actor deadlock]]（actor 互相等待的死锁）、[[policy deployment (PD)]]（PD 侧 PolicyServer 常用 actor）、replay buffer（RLHF 的 buffer 常用 actor）。
 - **对比 / 易混**:
   - **actor vs [[task model]]**：actor 有状态常驻、方法串行；task 无状态、天然并行。有状态组件用 actor，无状态计算用 task。
   - **actor vs 普通对象**：普通对象在本地进程内同步调用；actor 在远程 worker、异步调用、状态跨网络保持。
@@ -257,4 +257,4 @@ verl/OpenRLHF 的 RLHF 架构大量用 actor：
 - Ray Serve：基于 actor 的模型服务框架，封装 HTTP 入口、autoscaling、路由，底层仍是 actor。LLM 服务（vLLM on Serve）常用。
 
 ---
-相关: [[Ray基础]] | [[task model]] | [[remote function]] | [[resource request]] | [[placement group]] | [[policy deployment (PD)]] | [[replay buffer]]
+相关: [[整体目录#28. Ray基础|Ray基础]] | [[task model]] | [[remote function]] | [[resource request]] | [[placement group]] | [[policy deployment (PD)]] | replay buffer

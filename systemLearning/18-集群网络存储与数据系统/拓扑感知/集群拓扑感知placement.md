@@ -1,14 +1,14 @@
 # 集群拓扑感知 placement
 
-> **所属章节**: [[拓扑感知]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#91. 拓扑感知|拓扑感知]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: topology-aware placement / 拓扑感知调度 / NUMA-aware placement / NVSwitch-domain placement / 跨交换机感知 / affinity-aware scheduling
 > **难度**: 中高（需懂 [[NVLink与NVSwitch]] / [[PCIe]] / [[InfiniBand]] / [[NCCL核心机制]] / [[Tensor Parallel]] / [[Pipeline Parallel]] / [[placement group]]）
 
 
 ## 1. 一句话定义
 
-**集群拓扑感知 placement（topology-aware placement）** 是调度器在给分布式训练任务分配 GPU/CPU/网卡资源时，**感知物理硬件拓扑层次**——从近到远依次是 **NUMA 节点（CPU 内存节点，同 NUMA 访存快、跨 NUMA 访存慢）→ PCIe switch（同 switch 下 GPU P2P 快、跨 switch 走 root 慢）→ NVSwitch domain（同 domain 内 GPU NVLink 全连接、跨 domain 走 IB 慢）→ ToR 交换机（同机柜/同 ToR 节点间带宽高、延迟低）→ spine 交换机（跨 spine 走胖树上行、带宽竞争）**——并把**通信最频繁的并行组放在最快的链路上**（TP 组放同 NVSwitch domain 吃 NVLink、PP 组可跨 domain 因 PP 通信量小、DP 组跨节点走 IB），**避免把高带宽需求的集合通信铺到慢链路上导致延迟暴增、训练吞吐塌陷**。它是 [[Megatron-LM]] 3D 并行调度、Ray [[placement group]] 资源打包、Kubernetes GPU 拓扑调度背后的**通用原则**；NCCL 自身也有拓扑探测（`nvidia-smi topo`、`NCCL_TOPO_DUMP_FILE`、自动选 channel/transport），但**框架层先做好 placement 才能让 NCCL 建出最优通信图**——placement 是"把对的 rank 放到对的硬件上"，NCCL 是"在给定硬件上建最优环"，两者互补缺一不可。
+**集群拓扑感知 placement（topology-aware placement）** 是调度器在给分布式训练任务分配 GPU/CPU/网卡资源时，**感知物理硬件拓扑层次**——由近到远依次是 **NUMA 节点（CPU 内存节点）→ PCIe switch → NVSwitch domain（同 domain 内 NVLink 全连接）→ ToR 交换机 → spine 交换机（跨机柜胖树上行、带宽竞争）**，并把**通信最频繁的并行组放在最快的链路上**（TP 组放同 NVSwitch domain 吃 NVLink、PP 组通信量小可跨 domain、DP 组跨节点走 IB），**避免把高带宽需求的集合通信铺到慢链路上导致延迟暴增、训练吞吐塌陷**。它是 [[Megatron-LM]] 3D 并行调度、Ray [[placement group]] 资源打包、Kubernetes GPU 拓扑调度背后的**通用原则**；NCCL 自身也有拓扑探测（`nvidia-smi topo`、`NCCL_TOPO_DUMP_FILE`、自动选 channel/transport），但 placement 是"把对的 rank 放到对的硬件上"、NCCL 是"在给定硬件上建最优环"——框架层先做好 placement，NCCL 才能建出最优通信图。
 
 > [!note] 三句话定位
 > - **是什么**：调度器按硬件拓扑层次（NUMA → PCIe switch → NVSwitch domain → ToR → spine）把并行组 rank 放到"通信最近"的硬件上，让高带宽集合通信走快链路。
@@ -206,7 +206,7 @@ for i in range(4):
 3. **NCCL 拓扑兜底**：即便框架层没精细排 rank，只要 8 个 rank 同节点，NCCL 探测到 NVSwitch 全连接后会自动建最优 ring。所以"PG 保证同节点 + NCCL 探测"组合通常够用。
 
 > [!note] Ray PG 不感知 NVLink，但够用
-> Ray PG 的策略粒度到"节点"（同/不同节点），不到"同 NVSwitch domain 内哪两卡 NVLink 直连"。但只要一个 TP 组全在同节点，NCCL 会接管把 ring 铺到 NVLink 上。所以实践中 **PG 做"同节点装箱"、NCCL 做"节点内 NVLink 建环"** 两层分工即可。极端拓扑（如 NVL72 跨机柜 NVLink-Network）才需框架层更精细的 rank 排布，**具体 NVLink-Network 跨机 rank 排布策略待核实**。
+> Ray PG 的策略粒度到"节点"（同/不同节点），不到"同 NVSwitch domain 内哪两卡 NVLink 直连"。实践中 **PG 做"同节点装箱"、NCCL 做"节点内 NVLink 建环"** 两层分工即可。极端拓扑（如 NVL72 跨机柜 NVLink-Network）才需框架层更精细的 rank 排布，**具体 NVLink-Network 跨机 rank 排布策略待核实**。
 
 ### 3.9 Kubernetes 与 Slurm 的拓扑调度
 
@@ -377,7 +377,7 @@ def ranks_3d(tp_size, pp_size, dp_size):
 ## 7. 常见误区与易错点
 
 > [!warning] 误区1：以为 NCCL 拓扑感知能补救 placement 错误
-> NCCL 只能在给定 rank 分布下优化。TP 组跨了节点，NCCL 只能建 IB ring，带宽上限就是 IB。**placement 决定上限，先 placement 再 NCCL**。
+> NCCL 只能在给定 rank 分布下优化（详见 §2.3 误区框）。**placement 决定上限，先 placement 再 NCCL**。
 
 > [!warning] 误区2：把 TP 组跨 NVSwitch domain
 > TP 每层 all-reduce 走 NVLink 才能 <20% 通信开销；跨 domain 走 IB 慢 9 倍，MFU 塌陷。**TP 组必须同 NVSwitch domain**（DGX 单机 = 8 卡 domain）。
@@ -426,4 +426,4 @@ Hopper + NVSwitch 支持 NVLink SHARP（reduce 在交换机硬件完成），Bla
 整理自 NVIDIA DGX/HGX 硬件白皮书、[[NVLink与NVSwitch]]/[[PCIe]]/[[InfiniBand]]/[[RDMA与GPUDirect]] 笔记、NCCL 官方文档（`NCCL_TOPO_FILE`/`NCCL_TOPO_DUMP_FILE`/`NCCL_CROSS_NIC`）、Ray [[placement group]] 文档、Megatron-LM 3D 并行 rank 排布实践。NVL72/NVLink-Network 细节以官方最新文档为准。
 
 ---
-相关: [[拓扑感知]] | [[NVLink与NVSwitch]] | [[PCIe]] | [[InfiniBand]] | [[RoCE]] | [[RDMA与GPUDirect]] | [[NCCL核心机制]] | [[NCCL通信拓扑]] | [[alpha-beta性能模型]] | [[placement group]] | [[Megatron-LM]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[3D parallelism]] | [[overlap strategy]] | [[18-集群网络存储与数据系统]]
+相关: [[整体目录#91. 拓扑感知|拓扑感知]] | [[NVLink与NVSwitch]] | [[PCIe]] | [[InfiniBand]] | [[RoCE]] | [[RDMA与GPUDirect]] | [[NCCL核心机制]] | [[NCCL通信拓扑]] | [[alpha-beta性能模型]] | [[placement group]] | [[Megatron-LM]] | [[Tensor Parallel]] | [[Pipeline Parallel]] | [[3D parallelism]] | [[overlap strategy]] | [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

@@ -1,10 +1,10 @@
 # FP4与低比特
 
-> **所属章节**: [[量化]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#75. 量化|量化]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: FP4 / 4-bit 浮点量化 / NF4 / NormalFloat4 / MXFP4 / Microscaling FP4 / NVFP4 / mBlock 量化 / microscaling block quantization / per-block shared scale
 > **难度**: 高（需懂 [[数值类型与精度]] 浮点位级 + [[FP8量化方案]] 8→4 递进 + 量化信息论 + per-block 共享 scale + Blackwell 硬件 FP4 Tensor Core）
-> **关联**: 本笔记讲 **4-bit 量化的浮点格式族**（NF4 / MXFP4 / NVFP4 / per-block mBlock）与定点 INT4 的区别；是 [[FP8量化方案]] 从 8-bit 到 4-bit 的递进，与 [[AWQ]] / [[GPTQ]]（定点 int4）对照，同属 [[量化]] 体系。
+> **关联**: 本笔记讲 **4-bit 量化的浮点格式族**（NF4 / MXFP4 / NVFP4 / per-block mBlock）与定点 INT4 的区别；是 [[FP8量化方案]] 从 8-bit 到 4-bit 的递进，与 [[AWQ]] / [[GPTQ]]（定点 int4）对照，同属 [[整体目录#75. 量化|量化]] 体系。
 
 
 ## 1. 一句话定义
@@ -268,13 +268,13 @@ A100/H100 无 FP4 Tensor Core，NF4/MXFP4 权重推理要 dequant 回 fp16 做 f
 
 B200 FP4 ~9 PFLOPS vs FP8 ~4.5 PFLOPS（2×），vs bf16 ~2.25 PFLOPS（4×）。B300（Blackwell Ultra）更高。NVIDIA 称 Blackwell "FP4 性能 4× Hopper"（含架构 + 精度双重红利）。具体 SKU 数字以 NVIDIA datasheet 为准，本笔记标"待核实"。
 
-### 8.4 与 FP8 的递进关系（再强调）
+### 8.4 与 FP8 的递进关系
 
-[[FP8量化方案]] 讲 8-bit 浮点（E4M3/E5M2 + per-tensor/per-block/delayed scaling），FP4 是其 8→4 的递进：同样"浮点元素 + scale"，但元素更窄（4 vs 8 bit）→ 更依赖 per-block 共享 scale 补动态范围（FP8 per-block 可选，FP4 per-block 几乎必须）。FP8 是训推通用甜点（Hopper+），FP4 是极致省 + Blackwell 前沿。两者 per-block/MX block scaling 机制同源，是 [[FP8量化方案]] "MXFP8 per-block" 行在 4-bit 的对应。
+[[FP8量化方案]] 讲 8-bit 浮点（E4M3/E5M2 + per-tensor/per-block/delayed scaling），FP4 是其 8→4 的递进：同样"浮点元素 + scale"，但元素更窄（4 vs 8 bit）→ 更依赖 per-block 共享 scale 补动态范围（**FP8 per-block 可选，FP4 per-block 几乎必须**）。MX block scaling 机制同源。
 
 ### 8.5 内容来源
 
 NF4 整理自 QLoRA 论文（Dettmers et al. 2023, arXiv:2305.14314）、bitsandbytes NF4 codebook、[[FP8量化方案]] 双量化对照。MXFP4 整理自 OCP Microscaling Formats (MX) v1.0 spec（2023）、OpenAI gpt-oss MXFP4 用法、知乎/CSDN MXFP4 vs NVFP4 解析。NVFP4 整理自 NVIDIA Blackwell 架构白皮书、vLLM `--quantization fp4`（NVFP4 W4A）文档与源码。E2M1 码本由 IEEE 754 风格浮点定义推算。算力数字标"待核实"者以 NVIDIA datasheet 为准。与 FP8 递进见 [[FP8量化方案]]。
 
 ---
-相关: [[量化]] | [[AWQ]] | [[GPTQ]] | [[INT8推理]] | [[FP8量化方案]] | [[数值类型与精度]] | [[mixed precision training]] | [[loss scaling]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[sampling throughput]]
+相关: [[整体目录#75. 量化|量化]] | [[AWQ]] | [[GPTQ]] | [[INT8推理]] | [[FP8量化方案]] | [[数值类型与精度]] | [[mixed precision training]] | [[loss scaling]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[sampling throughput]]

@@ -1,29 +1,29 @@
 # torch.distributed
 
-> **所属章节**: [[分布式基础]]
-> **所属模块**: [[03-PyTorch与框架工程]]
+> **所属章节**: [[整体目录#10. 分布式基础|分布式基础]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中等（多卡训练入门）
 
 ## 1. 一句话定义
 
 **`torch.distributed`（简称 `dist`）** 是 PyTorch 的**分布式通信后端框架**——它提供跨进程（通常一进程一 GPU）的**集合通信（collective ops：[[all-reduce|all-reduce]] / [[AllGather|all-gather]] / [[broadcast]] / [[reduce-scatter]]…）、进程组管理、点对点通信、屏障同步**等原语，是 [[Distributed Data Parallel|DDP]]、[[Fully Sharded Data Parallel|FSDP]]、[[RPC]]、[[Ray与分布式调度]] 集成 PyTorch 训练的底层基石。所有"多卡"训练，最终都落到 `torch.distributed` 的通信调用上。
 
-> [!note] 解答：[[DDP]]、[[FSDP]]、[[RPC]]、[[Ray与分布式调度]]、集合通信原语 新建补全
+> [!note] 解答：[[Distributed Data Parallel|DDP]]、[[Fully Sharded Data Parallel|FSDP]]、[[RPC]]、[[Ray与分布式调度]]、集合通信原语 新建补全
 >
 > 已全部落盘，按归属放到对应章节，并在 `整体目录.md` 加双链。下面是落地清单与判据：
 >
 > | 条目 | 处理 | 落点 |
 > |---|---|---|
-> | **[[Distributed Data Parallel\|DDP]]** | 已有完整笔记 `Distributed Data Parallel.md`（192 行），加 YAML `aliases: [DDP]` 使 `[[DDP]]` 短名自动解析；不再重复建 stub | `03-PyTorch与框架工程/并行训练/`（§11） |
+> | **[[Distributed Data Parallel\|DDP]]** | 已有完整笔记 `Distributed Data Parallel.md`（192 行），加 YAML `aliases: [DDP]` 使 `[[Distributed Data Parallel\|DDP]]` 短名自动解析；不再重复建 stub | `03-PyTorch与框架工程/并行训练/`（§11） |
 > | **[[Fully Sharded Data Parallel\|FSDP]]** | 同上，已有完整笔记 232 行，加 `aliases: [FSDP]` | `03-PyTorch与框架工程/并行训练/`（§11） |
 > | **[[RPC]]** | **新建** `RPC.md`，按模板写全：`torch.distributed.rpc` 三大支柱（rpc_sync/async、RRef、分布式 autograd）、与 Ray/Pipelining/DTensor 对比、被替代原因、误区 | `03-PyTorch与框架工程/分布式基础/`（§10） |
 > | **[[Ray与分布式调度]]** | **新建** 章总览 `Ray与分布式调度.md`：三大原语、调度+object store+GCS、与 NCCL/PyTorch 集成、RLHF 拓扑、子笔记索引 | `09-Ray与分布式调度/`（§28） |
-> | **[[all-reduce\|all-reduce]] / [[AllGather\|all-gather]] / [[reduce-scatter]]** | 已有完整笔记，无需新建 | `07-分布式与并行计算/通信机制/`（§23） |
+> | **[[all-reduce]] / [[AllGather\|all-gather]] / [[reduce-scatter]]** | 已有完整笔记，无需新建 | `07-分布式与并行计算/通信机制/`（§23） |
 > | **[[broadcast]]** | **新建** `broadcast.md`，与 all-reduce/AllGather/reduce-scatter 同风格：语义、ring/tree、与 AllGather/all-reduce 关系、DDP 启动对齐、误区 | `07-分布式与并行计算/通信机制/`（§23） |
 >
-> **关键决策**：DDP/FSDP 的全名笔记已是完整高质量内容，若再建同名 stub 会违反"宁可写长不要写空"+"不重复"。改用 Obsidian **aliases 前置 frontmatter**（`aliases: [DDP]`）让全库 30+ 处 `[[DDP]]` 短名链接自动解析到全名笔记，零重复、可点击。
+> **关键决策**：DDP/FSDP 的全名笔记已是完整高质量内容，若再建同名 stub 会违反"宁可写长不要写空"+"不重复"。改用 Obsidian **aliases 前置 frontmatter**（`aliases: [DDP]`）让全库 30+ 处 `[[Distributed Data Parallel|DDP]]` 短名链接自动解析到全名笔记，零重复、可点击。
 >
-> **本文件内的短名链接也改成 alias 形式**（`[[Distributed Data Parallel|DDP]]` / `[[Fully Sharded Data Parallel|FSDP]]`），点击即跳全名笔记。其他文件（forward/backward、optimizer state、nn.Module 等）的 `[[DDP]]`/`[[FSDP]]` 靠 aliases 已能解析，无需逐一改。
+> **本文件内的短名链接也改成 alias 形式**（`[[Distributed Data Parallel|DDP]]` / `[[Fully Sharded Data Parallel|FSDP]]`），点击即跳全名笔记。其他文件（forward/backward、optimizer state、nn.Module 等）的 `[[Distributed Data Parallel|DDP]]`/`[[Fully Sharded Data Parallel|FSDP]]` 靠 aliases 已能解析，无需逐一改。
 >
 > **双向链接**：[[RPC]]、[[Ray与分布式调度]]、[[broadcast]] 的"与其他知识点的关系"小节已补 [[torch.distributed]] 反向链；本笔记 §6 也已列它们为下游。
 >
@@ -105,7 +105,7 @@ GPU 训练几乎总是 `nccl`——它针对 NV 拓扑（NVLink/PCIe/NVSwitch）
 > - ❌ "HCCL 只是华为内部闭源黑盒" → 通信框架与算法层已开源在 `gitee.com/ascend/cann-hccl`，可定制、可重编、有 LLT 与 HCCL Test 工具链。
 > - ❌ "NCCL 更成熟所以一定更快" → 不一定。在 Ascend 硬件上 NCCL 根本跑不了；性能比较必须在各自原生硬件上做，且与拓扑、batch、算子融合强相关。
 >
-> **延伸**：DeepSeek-V4 适配 Ascend 950 集群时，关键工程之一就是把"原本基于 NCCL 的分布式通信"整体迁到 HCCL，这也是"CUDA exit"难在哪里的具体体现——通信库切换不是改个 import，而是要重做拓扑感知、容错、性能调优。详见 [[NCCL backend]]、[[CANN栈]]、[[Ascend NPU]]。
+> **延伸**：DeepSeek-V4 适配 Ascend 950 集群时，关键工程之一就是把"原本基于 NCCL 的分布式通信"整体迁到 HCCL，这也是"CUDA exit"难在哪里的具体体现——通信库切换不是改个 import，而是要重做拓扑感知、容错、性能调优。详见 [[NCCL backend]]、CANN栈、Ascend NPU。
 >
 > 来源：华为云 HCCL 文档 / CANN HCCL 用户指南 / Gitee cann-hccl README / arXiv:2504.19519 / UniOrch (techrxiv) / Intelligent Living CANN vs CUDA。
 
@@ -122,7 +122,7 @@ GPU 训练几乎总是 `nccl`——它针对 NV 拓扑（NVLink/PCIe/NVSwitch）
 | `barrier` | 同步点：所有 rank 到齐才继续 | 评估/保存的同步 |
 | `send`/`recv`/`isend`/`irecv` | 点对点 | Pipeline 并行、rollout 通信 |
 
-详见 [[all-reduce]]/[[all-gather]]/[[reduce-scatter]]（在并行章节）。
+详见 [[all-reduce]]/[[AllGather|all-gather]]/[[reduce-scatter]]（在并行章节）。
 
 ### 3.4 同步 vs 异步
 
@@ -197,7 +197,7 @@ if __name__ == "__main__":
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[NCCL backend]]（实际传输库）、[[process group]]（通信的"频道"）、[[rank与world size]]（身份与规模）。
-- **下游（应用）**: [[Distributed Data Parallel|DDP]]（梯度 all-reduce）、[[Fully Sharded Data Parallel|FSDP]]（参数/梯度/优化器状态分片，靠 all-gather/reduce-scatter）、[[Pipeline Parallel]]（点对点 send/recv，旧实现用 [[RPC]]）、[[torchrun]]（启动器）、[[Ray与分布式调度]]（Ray 调 PyTorch actor 时也用 dist 通信）、[[weight sync mechanism]]（训推分离的权重广播靠 [[broadcast]]）。
+- **下游（应用）**: [[Distributed Data Parallel|DDP]]（梯度 all-reduce）、[[Fully Sharded Data Parallel|FSDP]]（参数/梯度/优化器状态分片，靠 all-gather/reduce-scatter）、[[Pipeline Parallel]]（点对点 send/recv，旧实现用 [[RPC]]）、torchrun（启动器）、[[Ray与分布式调度]]（Ray 调 PyTorch actor 时也用 dist 通信）、[[weight sync mechanism]]（训推分离的权重广播靠 [[broadcast]]）。
 - **对比 / 易混**:
   - `torch.distributed` vs `nn.DataParallel`：前者多进程、后者单进程多线程（弃用）。
   - `dist` vs Ray：dist 是 GPU 集合通信原语，Ray 是通用分布式调度框架（任务/actor），二者正交，常组合（Ray 调起多个 dist 进程组）。
@@ -238,4 +238,4 @@ if __name__ == "__main__":
 `export NCCL_DEBUG=INFO` 打印 NCCL 拓扑探测、ring 建立、P2P 支持情况；`NCCL_DEBUG_SUBSYS=ALL` 更细。排查"卡死"和"慢"的第一手段，见 [[NCCL backend]] §8。
 
 ---
-相关: [[分布式基础]]、[[NCCL backend]]、[[process group]]、[[rank与world size]]、[[Distributed Data Parallel|DDP]]、[[Fully Sharded Data Parallel|FSDP]]、[[RPC]]、[[torchrun]]、[[broadcast]]、[[Ray与分布式调度]]
+相关: [[整体目录#10. 分布式基础|分布式基础]]、[[NCCL backend]]、[[process group]]、[[rank与world size]]、[[Distributed Data Parallel|DDP]]、[[Fully Sharded Data Parallel|FSDP]]、[[RPC]]、torchrun、[[broadcast]]、[[Ray与分布式调度]]

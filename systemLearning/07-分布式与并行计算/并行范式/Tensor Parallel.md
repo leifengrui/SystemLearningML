@@ -1,7 +1,7 @@
 # Tensor Parallel
 
-> **所属章节**: [[并行范式]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中高（需懂矩阵分块 + 集合通信）
 
 ## 1. 一句话定义
@@ -22,7 +22,7 @@
 3. **层内切分**：[[Pipeline Parallel]] 是层间切分（每卡若干层），但单层太大时仍需 TP 在层内再切；
 4. **推理也需**：大模型部署（[[policy deployment (PD)]]）单卡装不下，用 TP 切多卡服务（[[inference worker]]）。
 
-TP 通过矩阵分块把单层权重切到多卡，使任意大的单层都能跨卡装下。它是 3D parallelism（[[3D parallelism]]）中"层内"维度的并行，Megatron-LM 是标准实现。
+TP 是 3D parallelism（[[3D parallelism]]）中"层内"维度的并行，Megatron-LM 是标准实现。
 
 ## 3. 核心概念详解
 
@@ -35,9 +35,7 @@ TP 通过矩阵分块把单层权重切到多卡，使任意大的单层都能�
 | **ColumnParallel（列切）** | $W$ 按输出维 $d_{\text{out}}$ 切 N 份 | $Y_i=XW_i$（$W_i\in\mathbb{R}^{d_{\text{in}}\times d_{\text{out}}/N}$） | AllGather $[Y_1,...,Y_N]$ |
 | **RowParallel（行切）** | $W$ 按输入维 $d_{\text{in}}$ 切 N 份 | $Y_i=X_iW_i$（$X_i\in\mathbb{R}^{B\times d_{\text{in}}/N}$，$W_i\in\mathbb{R}^{d_{\text{in}}/N\times d_{\text{out}}}$） | AllReduce $\sum_i Y_i$ |
 
-- **ColumnParallel**：每卡算部分输出维，AllGather 拼完整输出；
-- **RowParallel**：每卡算部分输入维的部分结果，AllReduce 求和；
-- **Megatron 组合**：MLP 用 ColumnParallel（升维）→ GELU → RowParallel（降维），中间只在 GELU 后一次 AllReduce（减通信）。
+Megatron 的 MLP 组合切分（Column→GELU→Row，只末端一次 AllReduce）见 §3.2。
 
 ### 3.2 Megatron-LM 的 MLP 切分
 
@@ -83,15 +81,11 @@ $$
 W=[W_1, W_2, ..., W_N]\text{（按输出维列切）},\quad Y=XW=[XW_1, XW_2, ..., XW_N]
 $$
 
-每卡算 $Y_i=XW_i$，AllGather 拼接 $Y=[Y_1,...,Y_N]$。
-
 ### 4.2 RowParallel
 
 $$
 X=[X_1, X_2, ..., X_N]\text{（按输入维切）},\quad W=\begin{bmatrix}W_1\\ \vdots\\ W_N\end{bmatrix},\quad Y=XW=\sum_{i=1}^{N}X_iW_i
 $$
-
-每卡算 $Y_i=X_iW_i$，AllReduce 求和 $Y=\sum_i Y_i$。
 
 ### 4.3 Megatron MLP 的通信
 
@@ -119,7 +113,7 @@ $$
 \text{mem}_{\text{per GPU}}\approx\frac{P+A+G+O}{N}
 $$
 
-$P$ 权重、$A$ 激活、$G$ 梯度、$O$ 优化器状态。每卡 ~$1/N$。
+$P$ 权重、$A$ 激活、$G$ 梯度、$O$ 优化器状态。
 
 ## 5. 代码示例
 
@@ -216,9 +210,7 @@ print("TP 不省计算(总 FLOPS 同),只切显存到多卡")
 
 ### 8.1 Megatron-LM 的通信优化
 
-- **组合 Column+Row**：MLP 用 $W_1$列切+$W_2$行切，中间 GELU 不通信，只末端一次 AllReduce；
-- **减通信次数**：朴素 TP 每线性层一次 AllReduce，Megatron 组合后每 MLP 一次；
-- **注意力**：QKV 列切（多头）+ 输出行切，一次 AllReduce；
+- Column+Row 组合、每 MLP 一次 AllReduce、注意力 QKV 切分均见 §3.2 与 §3.3；
 - **LayerNorm**：不切（每卡全算，输入已 AllReduce 完整）。
 
 ### 8.2 TP 在推理（PD/rollout）
@@ -230,8 +222,7 @@ print("TP 不省计算(总 FLOPS 同),只切显存到多卡")
 
 ### 8.3 TP 与 ZeRO 的关系
 
-- **TP**：计算时分片（每层算部分），通信是激活；
-- **[[Fully Sharded Data Parallel|FSDP/ZeRO-3]]**：存储时分片（算时 AllGather 全层），通信是权重；
+- TP vs [[Fully Sharded Data Parallel|FSDP/ZeRO-3]] 的核心区别（计算时分片 vs 存储时分片、通信是激活 vs 权重）见 §6 对比项；
 - **组合**：大模型训练常用 TP（层内）+ ZeRO（数据维），或纯 ZeRO（中小模型）；
 - **选择**：TP 适合单层大（大隐维），ZeRO 适合层多（深网络）。
 
@@ -257,4 +248,4 @@ print("TP 不省计算(总 FLOPS 同),只切显存到多卡")
 - TP 是大模型训练/推理的基石，与 [[Pipeline Parallel]]/[[Data Parallel]] 组成 [[3D parallelism]]。
 
 ---
-相关: [[并行范式]]、[[Data Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]]、[[Fully Sharded Data Parallel]]、[[nn.Module]]、[[inference worker]]、[[policy deployment (PD)]]、[[sampling throughput]]、[[compute vs communication bottleneck]]、[[overlap strategy]]
+相关: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]、[[Data Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]]、[[Fully Sharded Data Parallel]]、[[nn.Module]]、[[inference worker]]、[[policy deployment (PD)]]、[[sampling throughput]]、[[compute vs communication bottleneck]]、[[overlap strategy]]

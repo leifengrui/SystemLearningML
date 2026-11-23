@@ -1,10 +1,10 @@
 # KSM与Keep-Routing
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: KSM / Keep Sampling Mask / Keep Routing / 截断 mask 复用 / 路由复用
-> **难度**: 高（需懂 [[训推不一致]]、[[R3 rollout routing replay]]、[[MoE路由]]、top-p/top-k 采样、[[GRPO体系|GRPO]]）
+> **难度**: 高（需懂 [[训推不一致]]、[[R3 rollout routing replay]]、[[MoE路由]]、top-p/top-k 采样、[[整体目录#79. GRPO 体系|GRPO]]）
 > **来源**: DeepSeek-AI, *DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models*, arXiv:2512.02556 (2025-12). 这是技术报告（非独立方法论文），机制描述为高级别，精确阈值未完全公开。
 
 ## 1. 一句话定义
@@ -130,4 +130,4 @@ R3（arXiv:2510.11370）**未引用** DeepSeek "Keep Routing"——两者是独�
 KSM/Keep Routing 机制、序列级几何均值 masking、无偏 KL 修正均来自 arXiv:2512.02556（2025-12-02 提交）全文已联网核实。R3 与 Keep Routing 的关系澄清来自 arXiv:2510.11370 全文。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[R3 rollout routing replay]] | [[MoE路由]] | [[IcePop]] | [[GSPO]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[R3 rollout routing replay]] | [[MoE路由]] | [[IcePop]] | [[GSPO]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

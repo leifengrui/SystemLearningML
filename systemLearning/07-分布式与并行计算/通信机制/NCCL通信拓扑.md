@@ -1,12 +1,12 @@
 # NCCL通信拓扑
 
-> **所属章节**: [[通信机制]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#23. 通信机制|通信机制]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中（需懂 GPU 互联 + 集合通信拓扑）
 
 ## 1. 一句话定义
 
-**NCCL 通信拓扑** 是 [[NVIDIA]] 的 **NCCL（NVIDIA Collective Communications Library）** 库实现的 GPU 集合通信**底层拓扑与算法**：自动根据 GPU 互联层次（**NVLink 节点内** ~300-900GB/s、**InfiniBand 节点间** ~100-400GB/s、**PCIe 兜底** ~32GB/s）选 **ring**（带宽优，大消息）或 **tree**（延迟优，小消息）拓扑，多 ring 并行充分利用带宽。它实现 [[all-reduce]]/[[AllGather]]/[[reduce-scatter]] 等原语，是 [[torch.distributed]] 的 [[NCCL backend]] 底层引擎、[[Data Parallel|DP]]/[[Tensor Parallel|TP]]/[[3D parallelism]] 通信基石。PyTorch `dist.init_process_group(backend='nccl')` 即调用它。
+**NCCL 通信拓扑** 是 NVIDIA 的 **NCCL（NVIDIA Collective Communications Library）** 库实现的 GPU 集合通信**底层拓扑与算法**：自动根据 GPU 互联层次（**NVLink 节点内** ~300-900GB/s、**InfiniBand 节点间** ~100-400GB/s、**PCIe 兜底** ~32GB/s）选 **ring**（带宽优，大消息）或 **tree**（延迟优，小消息）拓扑，多 ring 并行充分利用带宽。它实现 [[all-reduce]]/[[AllGather]]/[[reduce-scatter]] 等原语，是 [[torch.distributed]] 的 [[NCCL backend]] 底层引擎、[[Data Parallel|DP]]/[[Tensor Parallel|TP]]/[[3D parallelism]] 通信基石。PyTorch `dist.init_process_group(backend='nccl')` 即调用它。
 
 > [!note] NCCL 通信拓扑 vs [[NCCL backend]]
 > - **NCCL 通信拓扑（本篇）**：NCCL 库的底层拓扑/算法（ring/tree，互联层次）。
@@ -22,7 +22,7 @@ GPU 集合通信需优化拓扑以匹配互联：
 4. **多 ring 并行**：单 ring 用一对链路，多 ring 用多链路，提带宽；
 5. **自动拓扑发现**：NCCL 自动探测 GPU 拓扑（NVLink/IB/PCIe），建最优通信域。
 
-NCCL 是 NVIDIA 对 MPI 的 GPU 优化版，专为 GPU 集合通信设计，是当前 GPU 分布式训练的事实标准。
+NCCL 是当前 GPU 分布式训练的事实标准（与 MPI 的关系见 §8.6）。
 
 ## 3. 核心概念详解
 
@@ -94,16 +94,13 @@ $$
 \text{comm per GPU}=\frac{N-1}{N}V\approx V,\quad \text{latency}=2(N-1)\cdot t_{\text{step}}
 $$
 
-- $V$：数据量，$t_{\text{step}}$：单步延迟；
-- 带宽最优（每卡 $\sim V$），延迟 $O(N)$。
+- $V$：数据量，$t_{\text{step}}$：单步延迟。
 
 ### 4.2 tree 通信量与延迟
 
 $$
 \text{latency}=2\log_2 N\cdot t_{\text{step}},\quad \text{root bandwidth}=N\cdot V/N=V\text{（瓶颈）}
 $$
-
-- 延迟优 $O(\log N)$，根节点带宽瓶颈。
 
 ### 4.3 多 ring 带宽扩展
 
@@ -207,9 +204,7 @@ print(f"  故 TP 节点内(NVLink), DP/PP 跨节点(IB)")
 
 - NVIDIA GPU 专用互联，节点内 GPU 直连；
 - 带宽：V100 300GB/s，A100 600GB/s，H100 900GB/s；
-- 多通道（如 4 对），支持多 ring；
-- 远快于 PCIe（~32GB/s）；
-- 是 TP（每层通信）的必备条件。
+- 其余（多通道支持多 ring、与 PCIe 对比、TP 必备）见 §3.2 与 §3.6。
 
 ### 8.2 InfiniBand 详解
 
@@ -221,21 +216,14 @@ print(f"  故 TP 节点内(NVLink), DP/PP 跨节点(IB)")
 
 ### 8.3 多 ring 的实现
 
-- NVLink 多通道（如 4 对）→ 4 ring 并行；
-- IB 多端口 → 多 ring 跨节点；
-- NCCL `NCCL_NCHANNELS` 控制 ring 数；
-- 数据分块到各 ring，并行传递；
-- 带宽线性增（至 GPU 内带宽上限）。
+- 多通道（NVLink）/多端口（IB）调 ring 数，`NCCL_NCHANNELS` 控制之，见 §3.6 与 §8.5；
+- 数据分块到各 ring，并行传递，带宽线性增（至 GPU 内带宽上限）。
 
 ### 8.4 NCCL 拓扑发现流程
 
-1. 启动时探测：`ncclCommInitRank`；
-2. 查 `nvidia-smi topo` 获 GPU 互联；
-3. 建节点内 ring（NVLink 优先）；
-4. 跨节点：建节点间 ring（IB + GPUDirect RDMA）；
-5. 选算法：大消息 ring，小消息 tree；
-6. 创建 communicator，缓存拓扑；
-7. 后续集合通信用该拓扑。
+1. 启动时 `ncclCommInitRank` 探测拓扑，创建 communicator 并缓存；
+2. `nvidia-smi topo` 可查 GPU 互联（调试用）；
+3. 其余流程（节点内 NVLink ring、跨节点 IB ring、按消息大小选算法）见 §3.5 与 §3.7。
 
 ### 8.5 NCCL 环境变量调优
 
@@ -261,8 +249,8 @@ print(f"  故 TP 节点内(NVLink), DP/PP 跨节点(IB)")
 
 - `NCCL_DEBUG=INFO`：打印通信日志（拓扑/算法/带宽）；
 - `nccl-test`：基准测试（all-reduce 带宽/延迟）；
-- Nsight Systems（[[nsys]]）：trace NCCL 调用，查通信占比；
-- 详见 [[torch profiler]]/[[nsys]]（Chapter 10）/[[compute vs communication bottleneck]]。
+- Nsight Systems（[[nsys (Nsight Systems)|nsys]]）：trace NCCL 调用，查通信占比；
+- 详见 [[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（Chapter 10）/[[compute vs communication bottleneck]]。
 
 ---
-相关: [[通信机制]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL backend]]、[[torch.distributed]]、[[rank与world size]]、[[process group]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[weight sync mechanism]]、[[compute vs communication bottleneck]]、[[overlap strategy]]、[[torch profiler]]、[[nsys]]
+相关: [[整体目录#23. 通信机制|通信机制]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL backend]]、[[torch.distributed]]、[[rank与world size]]、[[process group]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[weight sync mechanism]]、[[compute vs communication bottleneck]]、[[overlap strategy]]、[[torch profiler]]、[[nsys (Nsight Systems)|nsys]]

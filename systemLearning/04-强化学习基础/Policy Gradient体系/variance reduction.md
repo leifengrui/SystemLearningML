@@ -1,7 +1,7 @@
 # variance reduction
 
-> **所属章节**: [[Policy Gradient体系]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
@@ -148,4 +148,4 @@ opt.step()
 **并行采样的方差收益**：N 个并行环境采的样本近似 i.i.d，方差 $\propto1/\sqrt N$。A3C/A2C/PPO 的多 env 并行既是吞吐也是方差缩减。
 
 ---
-相关: [[Policy Gradient体系]]、[[REINFORCE]]、[[baseline]]、[[advantage function]]、[[GAE]]、[[Actor-Critic]]、[[PPO clipped objective]]、[[reward normalization]]、[[梯度裁剪]]、[[entropy regularization]]
+相关: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]、[[REINFORCE]]、[[baseline]]、[[advantage function]]、[[GAE]]、[[Actor-Critic]]、[[PPO clipped objective]]、[[reward normalization]]、[[梯度裁剪]]、[[entropy regularization]]

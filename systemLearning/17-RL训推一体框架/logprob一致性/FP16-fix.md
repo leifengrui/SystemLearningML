@@ -1,7 +1,7 @@
 # FP16-fix
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: Defeating TIM via FP16 / FP16 defeats TIM / 精度根治 TIM
 > **难度**: 中（需懂 [[训推不一致]]、[[块缩放浮点格式]]、[[mixed precision training]]、[[rollout train reference logprob一致性]]）
@@ -140,4 +140,4 @@ FP16-fix（精度）可与 IcePop/TIS/DPPO（算法层）叠加：FP16 降 basel
 mantissa 位数、24× mismatch 降低、sanity test 99%、AIME24 34%→39%、Karpathy 背书均来自 arXiv:2510.26788（2025-10-30 提交）全文已联网核实。代码库 sail-sg/Precision-RL。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[块缩放浮点格式]] | [[mixed precision training]] | [[FP8量化方案]] | [[Bitwise-consistent-RL]] | [[VeXact]] | [[R3 rollout routing replay]] | [[rollout train reference logprob一致性]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[块缩放浮点格式]] | [[mixed precision training]] | [[FP8量化方案]] | [[Bitwise-consistent-RL]] | [[VeXact]] | [[R3 rollout routing replay]] | [[rollout train reference logprob一致性]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

@@ -1,7 +1,7 @@
 # IcePop
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: IcePop / token-level discrepancy masking / 双边 ratio masking
 > **难度**: 高（需懂 [[训推不一致]]、[[rollout train reference logprob一致性]]、[[importance sampling与off-policy correction]]、[[MoE路由]]）
@@ -30,7 +30,7 @@ $$\delta_{t+1}\ge\left(1+\tfrac{\eta}{2}\mu\right)\delta_t$$
 
 ### 2.3 为何不直接 recompute/R3
 
-[[rollout train reference logprob一致性]] §3.6 的 recompute 策略能消数值型 TIM 但多一次 forward（贵）；[[R3 rollout routing replay]] 只治 MoE 路由结构性 TIM。IcePop 走**算法层兜底**：不消根因，而是把"训推分歧过大"的 token 梯度丢弃，让噪声不进梯度。代价是丢少量数据，收益是不改引擎、即插即用。
+[[rollout train reference logprob一致性]] §3.6 的 recompute 策略用一次额外前向固定 PPO 裁剪锚点，采样仍来自 rollout 分布；[[R3 rollout routing replay]] 只治 MoE 路由结构性 TIM。IcePop 走**算法层兜底**：不消根因，而是把"训推分歧过大"的 token 梯度丢弃，让噪声不进梯度。代价是丢少量数据，收益是不改引擎、即插即用。
 
 ## 3. 核心概念详解
 
@@ -149,4 +149,4 @@ IcePop 的固定阈值局限 motivates 自适应 masking（KPop，binary KL 替�
 公式 $M(k;\alpha,\beta)$、目标 $J_{\text{IcePop}}$、Theorem 1、$\alpha=0.5/\beta=5.0$、裁剪 ~0.2%、Ring-mini-2.0 AIME +14%、Ring-1T 基准表均来自 arXiv:2510.18855 全文（v1 2025-10-21，v2 2025-10-25）已联网核实。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[R3 rollout routing replay]] | [[TIS]] | [[KSM与Keep-Routing]] | [[MoE路由]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[rollout train reference logprob一致性]] | [[importance sampling与off-policy correction]] | [[R3 rollout routing replay]] | [[TIS]] | [[KSM与Keep-Routing]] | [[MoE路由]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

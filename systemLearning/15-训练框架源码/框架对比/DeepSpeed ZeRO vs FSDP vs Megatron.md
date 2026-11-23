@@ -1,19 +1,19 @@
 # DeepSpeed ZeRO vs FSDP vs Megatron
 
-> **所属章节**: [[框架对比]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#65. 框架对比|框架对比]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: DeepSpeed ZeRO vs FSDP vs Megatron / ZeRO vs FSDP vs Megatron-DO / 三大分布式训练框架对比 / 分布式优化器对比 / 框架选型
-> **难度**: 中高（需懂 [[ZeRO]] + [[FSDP2]] + [[Megatron distributed optimizer]] + [[FSDP]] + [[3D parallelism]]）
+> **难度**: 中高（需懂 [[ZeRO (DeepSpeed)|ZeRO]] + [[FSDP2]] + [[Megatron distributed optimizer]] + [[Fully Sharded Data Parallel|FSDP]] + [[3D parallelism]]）
 
 
 ## 1. 一句话定义
 
-**DeepSpeed ZeRO vs FSDP vs Megatron** 是三大主流**分布式训练框架/优化器**的横向对比——[[DeepSpeed]] 的 **ZeRO**（Zero Redundancy Optimizer，ZeRO-1 切 optimizer state、ZeRO-2 切 grad、ZeRO-3 切 param，按 $D$ 维切，reduce-scatter + all-gather，配置驱动，易用，但框架侵入强、ZeRO-3 的 param all-gather 开销大）、[[FSDP]]（PyTorch 原生，FSDP1 用 flat param buffer（flatten），FSDP2 用 per-param DTensor（[[DTensor]] + [[DeviceMesh]]，torch.compile 友好，是 PyTorch 新主线）、[[Megatron-LM]] 的 **Megatron distributed optimizer**（[[Megatron distributed optimizer|Megatron-DO]]，原生 ZeRO-1/2，flat grad buffer + reduce-scatter async，与 TP/PP/EP/CP 紧耦合，框架原生、性能极致但配置复杂、封闭）。三者**切分粒度**（ZeRO-3 全切 param vs FSDP2 per-param vs Megatron-DO 只切 opt/grad）、**通信模式**（ZeRO-3/FSDP all-gather + reduce-scatter vs Megatron-DO reduce-scatter + all-gather，但 Megatron 与 TP all-reduce 耦合）、**易用性/可移植性**（DeepSpeed 配置易/FSDP2 PyTorch 原生最易/Megatron 封闭最难）、**与 torch.compile 集成**（FSDP2 最佳，Megatron 适配中，DeepSpeed 兼容弱）。是选型大模型分布式训练框架的核心决策表，决定显存、通信、易用、生态的权衡。
+**DeepSpeed ZeRO vs FSDP vs Megatron** 是三大主流**分布式训练框架/优化器**的横向对比——DeepSpeed 的 **ZeRO**（Zero Redundancy Optimizer，ZeRO-1 切 optimizer state、ZeRO-2 切 grad、ZeRO-3 切 param，按 $D$ 维切，reduce-scatter + all-gather，配置驱动，易用，但框架侵入强、ZeRO-3 的 param all-gather 开销大）、[[Fully Sharded Data Parallel|FSDP]]（PyTorch 原生，FSDP1 用 flat param buffer（flatten），FSDP2 用 per-param DTensor（[[DTensor]] + [[DeviceMesh]]，torch.compile 友好，是 PyTorch 新主线）、[[Megatron-LM]] 的 **Megatron distributed optimizer**（[[Megatron distributed optimizer|Megatron-DO]]，原生 ZeRO-1/2，flat grad buffer + reduce-scatter async，与 TP/PP/EP/CP 紧耦合，框架原生、性能极致但配置复杂、封闭）。三者**切分粒度**（ZeRO-3 全切 param vs FSDP2 per-param vs Megatron-DO 只切 opt/grad）、**通信模式**（ZeRO-3/FSDP all-gather + reduce-scatter vs Megatron-DO reduce-scatter + all-gather，但 Megatron 与 TP all-reduce 耦合）、**易用性/可移植性**（DeepSpeed 配置易/FSDP2 PyTorch 原生最易/Megatron 封闭最难）、**与 torch.compile 集成**（FSDP2 最佳，Megatron 适配中，DeepSpeed 兼容弱）。是选型大模型分布式训练框架的核心决策表，决定显存、通信、易用、生态的权衡。
 
 > [!note] 三句话定位
 > - **是什么**：三大分布式训练框架的横向对比（DeepSpeed ZeRO / PyTorch FSDP / Megatron-DO），按切分粒度、通信模式、易用性、compile 集成四维对比。
 > - **为什么**：不同框架在大模型训练的显存/性能/易用权衡不同，选型需对比表决策（极致性能选 Megatron，易用/原生选 FSDP2，存量生态选 DeepSpeed）。
-> - **与 [[ZeRO]] 关系**：ZeRO 是切分理念（切 opt/grad/param），三者是实现（DeepSpeed 最早实现、Megatron 原生实现、FSDP2 原生+DTensor）。ZeRO 是共同理论。
+> - **与 [[ZeRO (DeepSpeed)|ZeRO]] 关系**：ZeRO 是切分理念（切 opt/grad/param），三者是实现（DeepSpeed 最早实现、Megatron 原生实现、FSDP2 原生+DTensor）。ZeRO 是共同理论。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -72,7 +72,7 @@ torch.compile（[[torch.compile]]）是大模型训练的新主线（提算力�
 
 ### 3.2 ZeRO 切分（共同理论）
 
-[[ZeRO]] 是三者共同理论：
+[[ZeRO (DeepSpeed)|ZeRO]] 是三者共同理论：
 - ZeRO-1：切 optimizer state（每 rank 持 $\frac{1}{D}$ opt state）
 - ZeRO-2：切 grad（每 rank 持 $\frac{1}{D}$ grad）
 - ZeRO-3：切 param（每 rank 持 $\frac{1}{D}$ param，前向 all-gather）
@@ -241,7 +241,7 @@ optimizer = DistributedOptimizer(
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[ZeRO]]（共同切分理论）、[[FSDP2]]、[[FSDP]]、[[Megatron distributed optimizer]]、[[DeepSpeed]]、[[DTensor]]、[[DeviceMesh]]、[[torch.compile]]、[[3D parallelism]]、[[gradient bucket与通信重叠]]、[[overlap strategy]]。
+- **上游（依赖）**: [[ZeRO (DeepSpeed)|ZeRO]]（共同切分理论）、[[FSDP2]]、[[Fully Sharded Data Parallel|FSDP]]、[[Megatron distributed optimizer]]、DeepSpeed、[[DTensor]]、[[DeviceMesh]]、[[torch.compile]]、[[3D parallelism]]、[[gradient bucket与通信重叠]]、[[overlap strategy]]。
 - **下游（应用）**: 大模型分布式训练框架选型、训练框架迁移（DeepSpeed→FSDP2）、torch.compile 训练栈选型。
 - **对比 / 易混**:
   - **ZeRO-3 vs FSDP2 vs Megatron-DO**：ZeRO-3 切 param（DeepSpeed），FSDP2 per-param 切（PyTorch），Megatron-DO 不切 param（靠 TP）。切 param 策略不同。
@@ -302,4 +302,4 @@ torch.compile（[[torch.compile]]）是大模型训练新主线（提算力）�
 DeepSpeed ZeRO vs FSDP vs Megatron 对比整理自 DeepSpeed 文档、PyTorch FSDP 文档、Megatron-LM 文档、ZeRO 论文、社区对比文章（如 PyTorch blog "Introducing FSDP2"）。torch.compile 集成见 [[torch.compile]] 与 PyTorch compile 文档。融合趋势见 Megatron Core 与 FSDP2 的 DTensor 对齐。
 
 ---
-相关: [[框架对比]] | [[ZeRO]] | [[FSDP2]] | [[FSDP]] | [[Megatron distributed optimizer]] | [[DeepSpeed]] | [[DTensor]] | [[DeviceMesh]] | [[torch.compile]] | [[3D parallelism]] | [[gradient bucket与通信重叠]] | [[overlap strategy]] | [[HF与Megatron checkpoint转换]] | [[checkpoint转换]] | [[Megatron-LM]]
+相关: [[整体目录#65. 框架对比|框架对比]] | [[ZeRO (DeepSpeed)|ZeRO]] | [[FSDP2]] | [[Fully Sharded Data Parallel|FSDP]] | [[Megatron distributed optimizer]] | DeepSpeed | [[DTensor]] | [[DeviceMesh]] | [[torch.compile]] | [[3D parallelism]] | [[gradient bucket与通信重叠]] | [[overlap strategy]] | [[HF与Megatron checkpoint转换]] | [[checkpoint转换]] | [[Megatron-LM]]

@@ -1,7 +1,7 @@
 # VeXact
 
-> **所属章节**: [[logprob一致性]]
-> **所属模块**: [[17-RL训推一体框架]]
+> **所属章节**: [[整体目录#83. logprob 一致性|logprob一致性]]
+> **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **所属小节**: §83
 > **别名**: VeXact / Diagnosing TIM / 零 mismatch 诊断引擎
 > **难度**: 高（需懂 [[训推不一致]]、[[rollout train reference logprob一致性]]、[[trainer与rollout引擎组合]]、verl）
@@ -38,7 +38,7 @@ VeXact 不追求吞吐，追求**与 FSDP 训练引擎 bit 级一致**，同时�
 
 ### 3.2 诊断量：recompute vs bypass
 
-veRL 有 `bypass_mode`（见 [[rollout train reference logprob一致性]] §8.1、综述 §4）：bypass 时直接用 rollout 算的 `old_log_prob`（省一次 forward）但引入 TIM；recompute 时 trainer 用 $\theta_{old}$ 重算（消数值 TIM 但贵）。VeXact 定义修正比：
+veRL 有 `bypass_mode`（见 [[rollout train reference logprob一致性]] §8.1、综述 §4）：bypass 直接复用 rollout 概率作为近端锚点；recompute 在学习器上创建并固定独立的近端概率。VeXact 定义修正比：
 
 $$r_{\text{corr}}=\frac{\pi_{old}^{\text{train}}(a_t|s_t)}{\pi_{old}^{\text{rollout}}(a_t|s_t)}$$
 
@@ -118,7 +118,7 @@ print(f"超出 τ_tok=2 的 token 占比: {((r_corr>2)|(r_corr<0.5)).mean():.4f}
 > 论文实测 recompute 下前 700 步 $K_1/K_3$ 平但 reward 已降——KL 估计器对早期 TIM 不灵敏。要直接看 reward 与 $r_{\text{corr}}$ 分布。
 
 > [!warning] 误区 3：recompute 就等于 VeXact
-> recompute 让 old/new 同出自训练引擎，消数值型 TIM，但若 rollout 仍用 vLLM 生成，rollout 期的路由/采样动作空间仍可能与训练不一致（MoE）。VeXact 连 rollout 都用训练 kernel，更彻底。
+> recompute 让 old/new 的前向都来自训练引擎。若 rollout 仍用 vLLM 生成，行为概率、路由或采样支持集仍可能与训练概率不同。VeXact 连 rollout 都用训练 kernel，更彻底。
 
 ## 8. 延伸细节
 
@@ -132,4 +132,4 @@ print(f"超出 τ_tok=2 的 token 占比: {((r_corr>2)|(r_corr<0.5)).mean():.4f}
 两类 TIM 来源、VeXact 设计、$r_{\text{corr}}$、$K_1/K_3$、崩溃点（Qwen3-30B-A3B REINFORCE/GRPO、dense 1.7B）、TIS+RS 联合均来自 arXiv:2605.14220 全文已联网核实。代码 verl-project/vexact。截至 2026-09。
 
 ---
-相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[rollout train reference logprob一致性]] | [[Bitwise-consistent-RL]] | [[FP16-fix]] | [[R3 rollout routing replay]] | [[TIS]] | [[trainer与rollout引擎组合]] | [[17-RL训推一体框架]]
+相关: [[训练推理不一致TIM技术综述]] | [[训推不一致]] | [[rollout train reference logprob一致性]] | [[Bitwise-consistent-RL]] | [[FP16-fix]] | [[R3 rollout routing replay]] | [[TIS]] | [[trainer与rollout引擎组合]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

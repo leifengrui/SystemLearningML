@@ -1,7 +1,7 @@
 # broadcast
 
-> **所属章节**: [[通信机制]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#23. 通信机制|通信机制]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 易-中（最朴素的集合通信原语）
 
 ## 1. 一句话定义
@@ -224,4 +224,4 @@ if __name__ == "__main__":
 - broadcast 是最古老的 collective，理解它是理解其他 collective（reduce/AllGather/all-reduce）的基础。
 
 ---
-相关: [[通信机制]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[Distributed Data Parallel]]、[[weight sync mechanism]]、[[Data Parallel]]、[[overlap strategy]]
+相关: [[整体目录#23. 通信机制|通信机制]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[Distributed Data Parallel]]、[[weight sync mechanism]]、[[Data Parallel]]、[[overlap strategy]]

@@ -1,7 +1,7 @@
 # Interleaved schedule
 
-> **所属章节**: [[Pipeline调度]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#60. Pipeline 调度|Pipeline调度]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: Interleaved schedule / 1F1B-interleaved / virtual pipeline stage / interleaved 1F1B / 虚拟流水线 / chunk schedule
 > **难度**: 高（需懂 [[1F1B调度]] + [[Pipeline Parallel]] + [[Megatron Core目录与执行链路]]）
 
@@ -220,4 +220,4 @@ interleaved 的 send/recv async 与轮转计算 overlap。是 PP overlap 的复�
 interleaved schedule 整理自 Megatron-LM 论文 v3（"Interleaved Pipeline"）、`megatron/core/pipeline_parallel/schedules.py` 源码。气泡/通信分析与 $V$ 的 trade-off 见论文。与 1F1B 的关系见 [[1F1B调度]]。
 
 ---
-相关: [[Pipeline调度]] | [[1F1B调度]] | [[Pipeline Parallel]] | [[Megatron Core目录与执行链路]] | [[overlap strategy]] | [[activation memory]] | [[3D parallelism]] | [[gradient checkpointing]] | [[Megatron-LM]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]]
+相关: [[整体目录#60. Pipeline 调度|Pipeline调度]] | [[1F1B调度]] | [[Pipeline Parallel]] | [[Megatron Core目录与执行链路]] | [[overlap strategy]] | [[activation memory]] | [[3D parallelism]] | [[gradient checkpointing]] | [[Megatron-LM]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]]

@@ -1,10 +1,10 @@
 # AWQ
 
-> **所属章节**: [[量化]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#75. 量化|量化]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: AWQ / Activation-aware Weight Quantization / 激活感知权重量化 / activation-aware weight only quantization
 > **难度**: 中高（需懂 [[数值类型与精度]] + [[mixed precision training]] + [[memory bandwidth]] + [[Roofline模型]] + 量化基本式）
-> **关联**: 本笔记讲 AWQ 这一**权重低比特量化方法**的原理（per-channel scaling 保护显著通道）与工程集成；与 [[GPTQ]]（另一主流 int4 PTQ）互为对照，与 [[INT8推理]] / [[FP4与低比特]] 同属 [[量化]] 体系。
+> **关联**: 本笔记讲 AWQ 这一**权重低比特量化方法**的原理（per-channel scaling 保护显著通道）与工程集成；与 [[GPTQ]]（另一主流 int4 PTQ）互为对照，与 [[INT8推理]] / [[FP4与低比特]] 同属 [[整体目录#75. 量化|量化]] 体系。
 
 
 ## 1. 一句话定义
@@ -251,4 +251,4 @@ GPTQ 二阶补偿在 3-bit（int3）精度优势更明显（int4 两者接近，
 AWQ 整理自 Lin et al. "AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration"（MIT Han Lab, NeurIPS 2023）、AutoAWQ GitHub、vLLM `--quantization awq` 文档与 `vllm/model_executor/layers/quantization/awq/` 源码、Marlin kernel 论文。与 GPTQ 对照见 [[GPTQ]]。NF4 对照见 [[FP4与低比特]]。
 
 ---
-相关: [[量化]] | [[GPTQ]] | [[INT8推理]] | [[FP4与低比特]] | [[FP8量化方案]] | [[数值类型与精度]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[mixed precision training]] | [[sampling throughput]]
+相关: [[整体目录#75. 量化|量化]] | [[GPTQ]] | [[INT8推理]] | [[FP4与低比特]] | [[FP8量化方案]] | [[数值类型与精度]] | [[memory bandwidth]] | [[Roofline模型]] | [[新模型接入]] | [[model runner]] | [[Tensor Parallel]] | [[fused kernel融合算子]] | [[mixed precision training]] | [[sampling throughput]]

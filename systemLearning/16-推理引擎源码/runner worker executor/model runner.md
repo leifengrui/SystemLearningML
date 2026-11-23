@@ -1,7 +1,7 @@
 # model runner
 
-> **所属章节**: [[runner worker executor]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#72. runner / worker / executor|runner worker executor]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: model runner / GPUModelRunner / ModelRunner / GPU 侧执行核心 / 推理执行器 / MRV2
 > **难度**: 中高（需懂 [[vLLM scheduler]] + [[PagedAttention]] + [[KV block manager]] + [[推理 CUDA Graph]] + [[continuous batching的调度实现]]）
 
@@ -271,7 +271,7 @@ state.apply_write()                                    # 打包 copy -> 一个 k
 ## 7. 常见误区与易错点
 
 > [!warning] 误区1：以为 runner 做调度
-> 不做。runner 不决定 batch 组成、不 preempt、不分配 KV——那是 scheduler。runner 只把已定计划落成张量并执行。混淆会导致读代码时找错"谁决定谁进 batch"。
+> 不做。runner 不决定 batch 组成、不 preempt、不分配 KV——那是 scheduler（见 3.1 分工）。runner 只把已定计划落成张量并执行。
 
 > [!warning] 误区2：以为 prepare_inputs 每步全量重建张量就够
 > batch=256 时 Python 全量重建会成 CPU 瓶颈。V1 用 persistent batch 增量、MRV2 用 StagedWriteTensor + GPU-native 生成，正是为此优化。
@@ -299,4 +299,4 @@ state.apply_write()                                    # 打包 copy -> 一个 k
 - **多模态 runner**：多模态输入（图像 token）的拼接、ViT 编码也在 runner 侧（或其 mixin），`mm`/`vit_cuda_graph_runner` 等处理视觉编码路径。
 
 ---
-相关: [[runner worker executor]]、[[worker与executor]]、[[vLLM scheduler]]、[[continuous batching的调度实现]]、[[PagedAttention]]、[[KV block manager]]、[[推理 CUDA Graph]]、[[TTFT与TPOT]]
+相关: [[整体目录#72. runner / worker / executor|runner worker executor]]、[[worker与executor]]、[[vLLM scheduler]]、[[continuous batching的调度实现]]、[[PagedAttention]]、[[KV block manager]]、[[推理 CUDA Graph]]、[[TTFT与TPOT]]

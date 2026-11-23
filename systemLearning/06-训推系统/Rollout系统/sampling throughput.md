@@ -1,7 +1,7 @@
 # sampling throughput
 
-> **所属章节**: [[Rollout系统]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#21. Rollout系统|Rollout系统]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（需懂生成瓶颈 + vLLM 优化）
 
 ## 1. 一句话定义
@@ -190,7 +190,7 @@ print("RLHF 中生成占 60-80% 耗时,吞吐优化是关键")
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[trajectory generation]]（任务）、[[rollout worker]]（执行单元）、[[vLLM基础]]、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[Tensor Parallel]]、[[量化]]。
+- **上游（依赖）**: [[trajectory generation]]（任务）、[[rollout worker]]（执行单元）、[[请求生命周期|vLLM基础]]、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[Tensor Parallel]]、[[整体目录#75. 量化|量化]]。
 - **下游（应用）**: [[batching strategy]]（批次组织）、RLHF 训练成本/周期、[[asynchronous training]]（生成-训练重叠提总吞吐）。
 - **对比 / 易混**:
   - **sampling throughput（本篇）vs training throughput**：生成 tokens/sec vs 训练 FLOPS。前者是 RLHF 瓶颈。
@@ -214,32 +214,22 @@ print("RLHF 中生成占 60-80% 耗时,吞吐优化是关键")
 
 ### 8.1 vLLM PagedAttention 的原理
 
-- KV cache 分页（如 OS 虚拟内存），按需分配；
-- 不同长度请求共享显存，无碎片；
-- 并发提升 2~4×（vs 连续分配）；
+- KV cache 分页（如 OS 虚拟内存）按需分配，不同长度请求共享显存、无碎片，并发 2~4×（vs 连续分配）；
 - 详见 [[KV cache management]]（待展开）。
 
 ### 8.2 speculative decoding 详解
 
-- 小模型（draft）预测 $k$ token；
-- 大模型（target）一次前向验证 $k$ token；
-- accept 则跳过 $k$ 次大模型前向，reject 则回退；
-- accept rate 高（小模型近大模型）则增益 2~3×；
+- 小模型（draft）预测 $k$ token，大模型（target）一次前向验证：accept 则跳过 $k$ 次大模型前向，reject 则回退（增益公式见 §4.4）；
+- accept rate 高（draft 近 target）则增益 2~3×；
 - 详见 [[speculative decoding]]（待展开）。
 
 ### 8.3 tensor parallel 在 rollout
 
-- 大模型（70B）切多卡（TP=8），每卡存部分 $\theta$；
-- 每 token 前向需卡间通信（AllReduce）；
-- 单卡吞吐降，但总吞吐升（支持大模型）；
-- 与训练 TP 类似（[[Tensor Parallel]]）。
+- 大模型（70B）切多卡（TP=8），每卡存部分 $\theta$；每 token 前向需卡间 AllReduce；单卡吞吐降但总吞吐升（tradeoff 见 §3.2 表）。与训练 TP 类似（[[Tensor Parallel]]）。
 
 ### 8.4 rollout 与训练的吞吐比
 
-- **生成 bound**：rollout 慢（auto-regressive），训练快（一次前向+反向）；
-- **优化比**：生成占 60~80%，优化生成提总吞吐最有效；
-- **异步重叠**：worker 生成时 learner 训上一批，隐藏生成延迟（[[asynchronous training]]）；
-- **batch 对齐**：rollout batch 与 learner batch 对齐，减数据 sync 浪费（[[batching strategy]]）。
+生成 bound（§1 callout、§4.1 的 $T/2$ 倍耗时）使优化生成提总吞吐最有效；两个配合机制：**异步重叠**（worker 生成时 learner 训上一批，隐藏生成延迟，§3.5 第 6 条，[[asynchronous training]]）与 **batch 对齐**（rollout batch 与 learner batch 对齐，减数据 sync 浪费，[[batching strategy]]）。
 
 ### 8.5 成本视角
 
@@ -250,12 +240,7 @@ print("RLHF 中生成占 60-80% 耗时,吞吐优化是关键")
 
 ### 8.6 吞吐监控与调优
 
-- **tokens/sec/replica**：主指标；
-- **GPU 利用率**：< 80% 则 batch 不够或瓶颈；
-- **KV cache 占用**：满则并发限；
-- **queue 长度**：worker 队列长则生成跟不上训练；
-- **生成/训练耗时比**：监控 rollout 占比，优化 ROI。
-调优循环：监控 → 瓶颈定位 → 优化（batch/TP/speculative/量化）→ 再测。
+监控指标同 §3.3 表；本节补充 **queue 长度**（worker 队列长则生成跟不上训练）与 **生成/训练耗时比**（定位优化 ROI）。调优循环：监控 → 瓶颈定位 → 优化（batch/TP/speculative/量化）→ 再测。
 
 ---
-相关: [[Rollout系统]]、[[trajectory generation]]、[[batching strategy]]、[[rollout worker]]、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[Tensor Parallel]]、[[量化]]、[[vLLM基础]]、[[asynchronous training]]、[[policy training (PT)]]、[[训练稳定性工程]]
+相关: [[整体目录#21. Rollout系统|Rollout系统]]、[[trajectory generation]]、[[batching strategy]]、[[rollout worker]]、[[continuous batching]]、[[KV cache management]]、[[speculative decoding]]、[[Tensor Parallel]]、[[整体目录#75. 量化|量化]]、[[请求生命周期|vLLM基础]]、[[asynchronous training]]、[[policy training (PT)]]、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]

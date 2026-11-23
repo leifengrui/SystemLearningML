@@ -1,7 +1,7 @@
 # InfiniBand
 
-> **所属章节**: [[网络]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#90. 网络|网络]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: IB / InfiniBand / 子网管理器 / Subnet Manager / SM / LID
 > **难度**: 中高(需懂 [[RDMA与GPUDirect]] / [[RoCE]] / [[NCCL核心机制]] / [[NVLink与NVSwitch]] / [[alpha-beta性能模型]])
 
@@ -226,4 +226,4 @@ IB 交换机支持 **Adaptive Routing(AR)**:SM 下发多路径表,交换机按�
 NVIDIA Spectrum-X 以太网平台用"以太网 + RoCE + Adaptive Routing + 主机端遥测"逼近 IB 性能,是"以太网派"对 IB 的正面竞争。GB200 NVL72 机柜内用 NVLink,跨机柜仍以 IB 或 Spectrum-X 二选一。详见 [[RoCE]] §8。
 
 ---
-相关: [[RDMA与GPUDirect]] · [[RoCE]] · [[NVLink与NVSwitch]] · [[PCIe]] · [[NCCL核心机制]] · [[alpha-beta性能模型]] · [[集群拓扑感知placement]] · [[18-集群网络存储与数据系统]]
+相关: [[RDMA与GPUDirect]] · [[RoCE]] · [[NVLink与NVSwitch]] · [[PCIe]] · [[NCCL核心机制]] · [[alpha-beta性能模型]] · [[集群拓扑感知placement]] · [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

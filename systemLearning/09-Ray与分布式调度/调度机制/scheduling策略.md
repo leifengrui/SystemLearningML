@@ -1,7 +1,7 @@
 # scheduling策略
 
-> **所属章节**: [[调度机制]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#29. 调度机制|调度机制]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: scheduling策略 / 调度策略 / scheduling policy / 调度算法
 > **难度**: 中（需懂 [[resource request]] + [[placement group]]）
 
@@ -23,7 +23,7 @@
 task 声明 `num_gpus=1` 后，集群可能有多个满足的 worker（8 个 4-GPU worker 都有空闲 GPU）。选哪个？这影响：
 
 - **利用率**：bin packing 填满一个再开下一个，空闲 worker 可关机省电/缩容。
-- **locality**：选有 task 输入数据（[[object store]] 的生产方）的 worker，零拷贝传数据。
+- **locality**：选有 task 输入数据（object store 的生产方）的 worker，零拷贝传数据。
 - **容错**：spread 分散，单 worker 挂掉影响小。
 - **公平**：多租户/多 job 不应一个独占集群。
 
@@ -60,7 +60,7 @@ first-fit：按 worker 列表顺序，第一个能放下的就用。填满一个
 
 ### 3.3 locality（数据本地）
 
-优先把消费方 task 调度到生产方 task 同 worker（[[object store]] 零拷贝）。Ray 的调度器把 task 的输入 ObjectRef 的 location 作为优先信号。
+优先把消费方 task 调度到生产方 task 同 worker（object store 零拷贝）。Ray 的调度器把 task 的输入 ObjectRef 的 location 作为优先信号。
 
 ```python
 @ray.remote
@@ -182,7 +182,7 @@ for strat in ['BIN_PACK', 'SPREAD']:
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[resource request]]（task 声明资源）、[[placement group]]（组级策略）、worker 资源上报、[[object store]]（locality 依据）。
+- **上游（依赖）**: [[resource request]]（task 声明资源）、[[placement group]]（组级策略）、worker 资源上报、object store（locality 依据）。
 - **下游（应用）**: [[actor deadlock]]（调度策略不当可能死锁）、[[resource starvation]]（fairness 缺失导致饿死）、[[task queue backlog]]（调度慢导致堆积）、[[GPU utilization]]（bin packing 提利用率）。
 - **对比 / 易混**:
   - **bin packing vs spread**：装箱（集中、高利用、易碎片、容错差）vs 分散（散开、低利用、反碎片、容错好）。最核心对比。
@@ -236,4 +236,4 @@ verl/OpenRLHF 默认 bin packing + PG colocate，生产多租户开 fairness。
 Ray 支持自定义调度器插件（如按 GPU 拓扑、按网络亲和）。高级场景（如按 NVLink 拓扑绑 TP rank）需自定义。
 
 ---
-相关: [[调度机制]] | [[resource request]] | [[placement group]] | [[object store]] | [[actor deadlock]] | [[resource starvation]] | [[task queue backlog]] | [[GPU utilization]] | [[policy training (PT)]] | [[rollout worker]]
+相关: [[整体目录#29. 调度机制|调度机制]] | [[resource request]] | [[placement group]] | object store | [[actor deadlock]] | [[resource starvation]] | [[task queue backlog]] | [[GPU utilization]] | [[policy training (PT)]] | [[rollout worker]]

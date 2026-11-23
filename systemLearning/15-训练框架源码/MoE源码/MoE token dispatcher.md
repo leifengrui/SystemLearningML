@@ -1,9 +1,9 @@
 # MoE token dispatcher
 
-> **所属章节**: [[MoE源码]]
-> **所属模块**: [[15-训练框架源码]]
+> **所属章节**: [[整体目录#62. MoE 源码|MoE源码]]
+> **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: MoE token dispatcher / token dispatcher / token 派发 / All-to-All dispatcher / 专家容量 / aux-loss-free / 无辅助损失负载均衡 / group-limited MoE
-> **难度**: 高（需懂 [[Mixture of Experts|MoE]] + [[all-to-all]] + [[EP]] + [[grouped GEMM]]）
+> **难度**: 高（需懂 [[MoE]] + [[专家并行|all-to-all]] + [[专家并行|EP]] + [[grouped GEMM]]）
 
 
 ## 1. 一句话定义
@@ -20,11 +20,11 @@
 
 ### 2.1 MoE 的稀疏激活需派发
 
-[[Mixture of Experts|MoE]] 每 token 只激活部分 expert（top-k）。expert 分布在不同 rank（[[EP]] expert parallel）。token 需派发到选中 expert 所在 rank 算。是 MoE 的核心调度。
+[[MoE]] 每 token 只激活部分 expert（top-k）。expert 分布在不同 rank（[[专家并行|EP]] expert parallel）。token 需派发到选中 expert 所在 rank 算。是 MoE 的核心调度。
 
 ### 2.2 all-to-all 通信
 
-每 rank 同时有"该派给 expert 在别 rank 的 token"与"别 rank 派给本 rank expert 的 token"。用 `all-to-all`（每 rank 互发互收）一次完成派发。是 MoE 的通信原语。详见 [[all-to-all]]。
+每 rank 同时有"该派给 expert 在别 rank 的 token"与"别 rank 派给本 rank expert 的 token"。用 `all-to-all`（每 rank 互发互收）一次完成派发。是 MoE 的通信原语。详见 [[专家并行|all-to-all]]。
 
 ### 2.3 负载不均的显存爆/偏斜
 
@@ -197,7 +197,7 @@ $$L_{\text{aux}} = E \cdot \sum_{i=1}^{E} f_i \cdot P_i, \quad f_i = \frac{\text
 
 ### 4.6 all-to-all 通信量
 
-每 rank 派发 $\propto N \cdot d$（token size）给所有 rank，收 $\propto N \cdot d$（总接收）。单 all-to-all $\propto N \cdot d$（每 rank 发/收总量）。两次（派发+派回）$\propto 2 N d$。是 MoE 的通信大头。见 [[all-to-all]]。
+每 rank 派发 $\propto N \cdot d$（token size）给所有 rank，收 $\propto N \cdot d$（总接收）。单 all-to-all $\propto N \cdot d$（每 rank 发/收总量）。两次（派发+派回）$\propto 2 N d$。是 MoE 的通信大头。见 [[专家并行|all-to-all]]。
 
 
 ## 5. 代码示例（可选）
@@ -228,7 +228,7 @@ for e in range(num_experts):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[Mixture of Experts|MoE]]（MoE 概念）、[[all-to-all]]（派发通信）、[[EP]]（expert parallel）、[[grouped GEMM]]（expert 算）、[[NCCL通信拓扑]]、[[Megatron Core目录与执行链路]]。
+- **上游（依赖）**: [[MoE]]（MoE 概念）、[[专家并行|all-to-all]]（派发通信）、[[专家并行|EP]]（expert parallel）、[[grouped GEMM]]（expert 算）、[[NCCL通信拓扑]]、[[Megatron Core目录与执行链路]]。
 - **下游（应用）**: [[Megatron-LM]] 的 MoE 实现、DeepSeek-MoE/MoE 模型训练、[[EP TP DP CP组合规则]]（EP 维的组合）、MoE 推理（[[TP PP DP EP推理]]）。
 - **对比 / 易混**:
   - **aux-loss-free vs aux loss**：见 3.6，bias 动态调 vs 加 loss 项。aux-loss-free 省 loss 不拖稳定。
@@ -280,4 +280,4 @@ dispatcher 的 all-to-all 沿 EP 维（expert 在不同 rank）。与 TP/DP/CP �
 MoE token dispatcher 整理自 Megatron-LM `megatron/core/moe/token_dispatcher.py` 源码、DeepSeek-MoE 论文（aux-loss-free）、GShard/Switch Transformer 论文（aux loss、capacity）。aux-loss-free vs aux loss 的对比见 DeepSeek-MoE 论文。与 grouped GEMM 的关系见 [[grouped GEMM]]。
 
 ---
-相关: [[MoE源码]] | [[Mixture of Experts]] | [[all-to-all]] | [[EP]] | [[grouped GEMM]] | [[NCCL通信拓扑]] | [[Megatron Core目录与执行链路]] | [[EP TP DP CP组合规则]] | [[TP PP DP EP推理]] | [[Megatron-LM]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]]
+相关: [[整体目录#62. MoE 源码|MoE源码]] | [[MoE|Mixture of Experts]] | [[专家并行|all-to-all]] | [[专家并行|EP]] | [[grouped GEMM]] | [[NCCL通信拓扑]] | [[Megatron Core目录与执行链路]] | [[EP TP DP CP组合规则]] | [[TP PP DP EP推理]] | [[Megatron-LM]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]]

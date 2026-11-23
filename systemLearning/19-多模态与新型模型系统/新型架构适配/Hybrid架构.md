@@ -1,14 +1,14 @@
 # Hybrid架构
 
-> **所属章节**: [[新型架构适配]]
-> **所属模块**: [[19-多模态与新型模型系统]]
+> **所属章节**: [[整体目录#104. 新型架构适配|新型架构适配]]
+> **所属模块**: [[整体目录#十九、多模态与新型模型系统|19-多模态与新型模型系统]]
 > **别名**: Hybrid SSM-Attention / Transformer-Mamba 混合 / attention+SSM hybrid / Jamba-style 架构 / eidetic+fading memory
 > **难度**: 高（需懂 [[Mamba]] + [[自注意力]] + [[MoE]] + [[位置编码]] + 训推系统适配）
 
 
 ## 1. 一句话定义
 
-**Hybrid 架构** 是把 **Transformer（[[自注意力]]）** 与 **SSM（[[Mamba]]）** 在同网络内**混合**的架构范式——纯 Mamba 有局限（固定状态压缩→长程记忆容量有限、难学精确检索如 MQAR/needle-in-haystack），纯 Transformer 长序列 $O(N^2)$ 贵且推理 [[KV cache]] 膨胀；Hybrid **部分层用 attention**（提供全局精确检索/可编辑上下文，称 eidetic memory "全息记忆"）+ **部分层用 SSM**（提供 $O(N)$ 高效长序列建模/状态压缩，称 fading memory "衰减记忆"），两者互补，兼得 SSM 的线性复杂度与 attention 的全局精确性。典型 pattern：**"N 层 SSM + 1 层 attention 间隔"**（如每 5~8 层 Mamba 后插 1 层 attention，Jamba 用 8:1），或 **"前 SSM 后 attention"** / **"交错"**。代表作 **Jamba**（arXiv:2403.19887，AI21，Transformer-Mamba **+ [[MoE]]** 混合，256K 上下文，单 80GB GPU 可放）、**Jamba-1.5**（arXiv:2408.12570，94B/12B active）、Falcon-Mamba、Zamba 等。理论框架 B'MOJO（arXiv:2407.06324）把 Transformer/Mamba/Jamba 统一为 eidetic+fading memory 的可调混合。**为什么 Hybrid**：纯 SSM 召回弱、纯 attention 长序列贵，混合是当前长上下文 + 召回 + 效率的工程最优解。是 [[新型架构适配]] 中介于纯 Transformer 与纯 Mamba 之间的主流落地路线。混合后训练/推理系统需适配（见 [[Transformer与新型架构适配]]）。
+**Hybrid 架构** 是把 **Transformer（[[自注意力]]）** 与 **SSM（[[Mamba]]）** 在同网络内**混合**的架构范式——纯 Mamba 有局限（固定状态压缩→长程记忆容量有限、难学精确检索如 MQAR/needle-in-haystack），纯 Transformer 长序列 $O(N^2)$ 贵且推理 [[KV cache]] 膨胀；Hybrid **部分层用 attention**（提供全局精确检索/可编辑上下文，称 eidetic memory "全息记忆"）+ **部分层用 SSM**（提供 $O(N)$ 高效长序列建模/状态压缩，称 fading memory "衰减记忆"），两者互补，兼得 SSM 的线性复杂度与 attention 的全局精确性。典型 pattern：**"N 层 SSM + 1 层 attention 间隔"**（如每 5~8 层 Mamba 后插 1 层 attention，Jamba 用 8:1），或 **"前 SSM 后 attention"** / **"交错"**。代表作 **Jamba**（arXiv:2403.19887，AI21，Transformer-Mamba **+ [[MoE]]** 混合，256K 上下文，单 80GB GPU 可放）、**Jamba-1.5**（arXiv:2408.12570，94B/12B active）、Falcon-Mamba、Zamba 等。理论框架 B'MOJO（arXiv:2407.06324）把 Transformer/Mamba/Jamba 统一为 eidetic+fading memory 的可调混合。**为什么 Hybrid**：纯 SSM 召回弱、纯 attention 长序列贵，混合是当前长上下文 + 召回 + 效率的工程最优解。是 [[整体目录#104. 新型架构适配|新型架构适配]] 中介于纯 Transformer 与纯 Mamba 之间的主流落地路线。混合后训练/推理系统需适配（见 [[Transformer与新型架构适配]]）。
 
 > [!note] 三句话定位
 > - **是什么**：部分层 attention（精确检索/全局）+ 部分层 SSM（线性高效/长序列）混合。典型 N:1 间隔（Jamba 8:1）+ [[MoE]] 增容。
@@ -40,7 +40,7 @@ attention 与 SSM 互补：
 
 ### 2.4 pattern 探索的结论
 
-社区实验发现：**纯 Mamba 召回差，但加少量 attention（如每 8 层 1 层）召回即恢复**且仍保 SSM 大部分效率。Jamba 的消融：N:1 间隔（8 Mamba : 1 attention）+ [[MoE]] 是大模型最优配置之一。这是 [[新型架构适配]] 当前长上下文工程最优解。
+社区实验发现：**纯 Mamba 召回差，但加少量 attention（如每 8 层 1 层）召回即恢复**且仍保 SSM 大部分效率。Jamba 的消融：N:1 间隔（8 Mamba : 1 attention）+ [[MoE]] 是大模型最优配置之一。这是 [[整体目录#104. 新型架构适配|新型架构适配]] 当前长上下文工程最优解。
 
 
 ## 3. 核心概念详解
@@ -243,4 +243,4 @@ print(f"hybrid (1/8 attn): {flops_hybrid:.2e}, ratio {flops_pure_attn/flops_hybr
 整理自 Jamba (arXiv:2403.19887)、Jamba-1.5 (arXiv:2408.12570)、B'MOJO (arXiv:2407.06324) 论文。eidetic/fading 框架据 B'MOJO。与纯 Mamba/Transformer 对比据 [[Mamba]]、[[自注意力]]。SISA 编号 2606.02332 待核实。
 
 ---
-相关: [[新型架构适配]] | [[Mamba]] | [[自注意力]] | [[Transformer与新型架构适配]] | [[MoE]] | [[位置编码]] | [[RoPE]] | [[KV cache]] | [[FlashAttention]] | [[autoregressive decoding]]
+相关: [[整体目录#104. 新型架构适配|新型架构适配]] | [[Mamba]] | [[自注意力]] | [[Transformer与新型架构适配]] | [[MoE]] | [[位置编码]] | [[RoPE]] | [[KV cache]] | [[FlashAttention]] | [[autoregressive decoding]]

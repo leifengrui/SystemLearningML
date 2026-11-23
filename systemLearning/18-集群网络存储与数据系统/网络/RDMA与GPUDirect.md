@@ -1,14 +1,14 @@
 # RDMA与GPUDirect
 
-> **所属章节**: [[网络]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#90. 网络|网络]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: RDMA / Remote Direct Memory Access / GPUDirect / GPUDirect RDMA / GPUDirect Storage / NVLink-NT / peer-2-peer / P2P
 > **难度**: 中高(需懂 [[InfiniBand]] / [[RoCE]] / [[PCIe]] / [[NVLink与NVSwitch]] / [[NCCL核心机制]] / [[all-reduce]])
 
 
 ## 1. 一句话定义
 
-**RDMA(Remote Direct Memory Access,远程直接内存访问)** 是一种让一端网卡(NIC)硬件**直接读写对端内存/显存、不经对端 CPU 与 OS、零拷贝**的通信范式;**GPUDirect** 是 NVIDIA 在 RDMA 上的 GPU 专用扩展家族,核心是 **GPUDirect RDMA**(NIC 与 GPU 之间做 PCIe P2P DMA,跨机 NCCL all-reduce 时数据直接 GPU↔NIC,不绕 CPU 内存四次拷贝)。GPUDirect 家族还有 **GPUDirect Storage**(GPU↔NVMe 直连)、**GPUDirect P2P**(同机 GPU↔GPU 直连)与 **NVLink-NT**(NVLink 跨节点网络化扩展)。**为什么需要它**:不用 RDMA 跨机 all-reduce 的路径是 GPU0→CPU0 内存→NIC0→…→NIC1→CPU1 内存→GPU1 四次拷贝 + 两次 CPU 参与,延迟大、带宽吃 CPU 内存带宽;GPUDirect RDMA 把它压成 GPU0→NIC0→…→NIC1→GPU1 两次 PCIe/DMA 转发、零 CPU 参与。**关键关系**:GPUDirect RDMA 是 [[NCCL核心机制]] 跨机通信的底层(NCCL `NET` transport 默认走它),也是 [[InfiniBand]]/[[RoCE]] 上跑 GPU 集合通信的物理基础。
+**RDMA(Remote Direct Memory Access,远程直接内存访问)** 是一种让一端网卡(NIC)硬件**直接读写对端内存/显存、不经对端 CPU 与 OS、零拷贝**的通信范式;**GPUDirect** 是 NVIDIA 在 RDMA 上的 GPU 专用扩展家族,核心是 **GPUDirect RDMA**(NIC 与 GPU 之间做 PCIe P2P DMA,跨机 NCCL all-reduce 时数据直接 GPU↔NIC,不绕 CPU 内存四次拷贝——动机详见 §2)。GPUDirect 家族还有 **GPUDirect Storage**(GPU↔NVMe 直连)、**GPUDirect P2P**(同机 GPU↔GPU 直连)与 **NVLink-NT**(NVLink 跨节点网络化扩展)。**关键关系**:GPUDirect RDMA 是 [[NCCL核心机制]] 跨机通信的底层(NCCL `NET` transport 默认走它),也是 [[InfiniBand]]/[[RoCE]] 上跑 GPU 集合通信的物理基础。
 
 > [!note] 三句话定位
 > - **是什么**:RDMA = 网卡硬件直接读写对端内存(零拷贝、绕 CPU/OS);GPUDirect = RDMA 的 GPU 版本,NIC 直 DMA GPU 显存(NIC↔GPU PCIe P2P),跨机 all-reduce 不绕 CPU 内存。
@@ -86,7 +86,7 @@ GPU0 --[PCIe P2P]-- NIC0 ====网络==== NIC1 --[PCIe P2P]-- GPU1
 
 ### 3.4 GPUDirect Storage
 
-存储直接进显存:NVMe SSD → DPU/网卡 → 直接 DMA GPU 显存,省"SSD→CPU内存→GPU"。训练数据加载(从 NVMe/共享 FS 读 batch)、checkpoint 保存/加载(几百 GB 模型权重直接 GPU↔SSD)都受益。NVIDIA Magnum IO + GPUDirect Storage 是典型栈。详见 [[存储]] / [[数据加工]]。
+存储直接进显存:NVMe SSD → DPU/网卡 → 直接 DMA GPU 显存,省"SSD→CPU内存→GPU"。训练数据加载(从 NVMe/共享 FS 读 batch)、checkpoint 保存/加载(几百 GB 模型权重直接 GPU↔SSD)都受益。NVIDIA Magnum IO + GPUDirect Storage 是典型栈。详见 [[整体目录#94. 存储|存储]] / [[整体目录#98. 数据加工|数据加工]]。
 
 ### 3.5 NVLink-NT(NVLink-Network)
 
@@ -134,7 +134,7 @@ GPUDirect RDMA 在大消息场景省 ms 级,在小消息场景省 10-20μs 系�
 
 ### 4.2 PCIe P2P 与 GPUDirect 的带宽上限
 
-单 GPU↔NIC 路径带宽上限 = $\min(B_{\text{PCIe}}, B_{\text{net}})$。H100 PCIe Gen5 x16 单向 63 GB/s,NIC NDR 单向 50 GB/s,$\min=50$,GPUDirect 受网络限制;若用 800G RoCE 单向 ~94 GB/s,则受 PCIe 限制(63)。所以**高带宽网卡 + PCIe Gen5 必须配套**,否则 PCIe 是瓶颈。GH200 用 NVLink-C2C 接 NIC(900 GB/s),突破 PCIe 瓶颈,这是 GH200 的关键优势。
+单 GPU↔NIC 路径带宽上限 = $\min(B_{\text{PCIe}}, B_{\text{net}})$。H100 PCIe Gen5 x16 单向 63 GB/s,NIC NDR 单向 50 GB/s,$\min=50$,GPUDirect 受网络限制;若用 800G RoCE 单向 ~94 GB/s,则受 PCIe 限制(63)。所以**高带宽网卡 + PCIe Gen5 必须配套**,否则 PCIe 是瓶颈。GH200 用 NVLink-C2C 接 NIC 突破这一瓶颈(见 §7 补充框)。
 
 ### 4.3 集合通信跨机跳延迟(all-reduce ring)
 
@@ -205,7 +205,7 @@ NCCL_DEBUG=INFO NCCL_NET=IB NCCL_IB_HCA=mlx5_0 \
 ## 6. 与其他知识点的关系
 
 - **上游(依赖)**: [[InfiniBand]](RDMA 原生实现)、[[RoCE]](RDMA 以太网实现)、[[PCIe]](NIC↔GPU P2P 通道)、[[NVLink与NVSwitch]](机内 P2P/Grace-Hopper NIC↔GPU)
-- **下游(应用)**: [[NCCL核心机制]](GPUDirect RDMA 是 NCCL NET transport 底层)、[[NCCL backend]]、[[all-reduce]](跨机 all-reduce 走 GPUDirect RDMA)、[[存储]](GPUDirect Storage)、[[数据加工]](训练数据加载)
+- **下游(应用)**: [[NCCL核心机制]](GPUDirect RDMA 是 NCCL NET transport 底层)、[[NCCL backend]]、[[all-reduce]](跨机 all-reduce 走 GPUDirect RDMA)、[[整体目录#94. 存储|存储]](GPUDirect Storage)、[[整体目录#98. 数据加工|数据加工]](训练数据加载)
 - **对比 / 易混**: [[NVLink与NVSwitch]](机内专用 vs 跨机通用 RDMA)、[[PCIe]](P2P 物理层)、socket 通信(对比基准)
 
 
@@ -246,15 +246,15 @@ GPUDirect RDMA 大吞吐时,PCIe 写顺序约束会让 NIC 与 GPU DMA 互相阻
 
 ### 8.3 GPUDirect Storage 落地
 
-训练数据(图片/tokenized shard)从共享 FS / NVMe 直接 DMA 到 GPU 显存,省"FS→CPU内存→GPU"一跳。Magnum IO + cuFile API + GDS 是典型栈。对 I/O 受限训练(图像/多模态)提速明显。详见 [[数据加工]] / [[存储]]。
+训练数据(图片/tokenized shard)从共享 FS / NVMe 直接 DMA 到 GPU 显存,省"FS→CPU内存→GPU"一跳。Magnum IO + cuFile API + GDS 是典型栈。对 I/O 受限训练(图像/多模态)提速明显。详见 [[整体目录#98. 数据加工|数据加工]] / [[整体目录#94. 存储|存储]]。
 
 ### 8.4 RDMA 与 [[Ray与分布式调度]] 的关系
 
-Ray 的 actor/worker 间通信默认用 TCP/Arrow Plasma,不走 RDMA。但 Ray 在 GPU 集群上跑训练时,真正的 GPU 集合通信(梯度同步)仍走 NCCL over RDMA,Ray 只管调度与数据搬。Ray Data 可用 Arrow/Parquet + GDS 读存储。详见 [[Ray与分布式调度]] / [[数据加工]]。
+Ray 的 actor/worker 间通信默认用 TCP/Arrow Plasma,不走 RDMA。但 Ray 在 GPU 集群上跑训练时,真正的 GPU 集合通信(梯度同步)仍走 NCCL over RDMA,Ray 只管调度与数据搬。Ray Data 可用 Arrow/Parquet + GDS 读存储。详见 [[Ray与分布式调度]] / [[整体目录#98. 数据加工|数据加工]]。
 
 ### 8.5 一句话总结五者关系
 
 > **RDMA** 是范式(NIC 直接读写对端内存),**[[InfiniBand]] / [[RoCE]]** 是它的两种物理实现,**GPUDirect RDMA** 是 RDMA 的 GPU 版(NIC 直 DMA 显存),**[[NVLink与NVSwitch]]** 是机内 GPU 专用互连(替代跨机 RDMA 的角色),**[[NCCL核心机制]]** 在机内用 NVLink、跨机用 GPUDirect RDMA,二者协同构成大模型训练的通信底层。PCIe Gen5 / NVLink-C2C 是 NIC↔GPU 这一跳的物理通道。
 
 ---
-相关: [[InfiniBand]] · [[RoCE]] · [[PCIe]] · [[NVLink与NVSwitch]] · [[NCCL核心机制]] · [[NCCL backend]] · [[all-reduce]] · [[alpha-beta性能模型]] · [[存储]] · [[数据加工]] · [[Ray与分布式调度]] · [[memory bandwidth]] · [[18-集群网络存储与数据系统]]
+相关: [[InfiniBand]] · [[RoCE]] · [[PCIe]] · [[NVLink与NVSwitch]] · [[NCCL核心机制]] · [[NCCL backend]] · [[all-reduce]] · [[alpha-beta性能模型]] · [[整体目录#94. 存储|存储]] · [[整体目录#98. 数据加工|数据加工]] · [[Ray与分布式调度]] · [[memory bandwidth]] · [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

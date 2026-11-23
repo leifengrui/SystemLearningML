@@ -1,7 +1,7 @@
 # warmup
 
-> **所属章节**: [[常见trick]]
-> **所属模块**: [[12-训练稳定性工程]]
+> **所属章节**: [[整体目录#38. 常见trick|常见trick]]
+> **所属模块**: [[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]
 > **别名**: warmup / 学习率预热 / lr warmup / linear warmup
 > **难度**: 入门（需懂 lr schedule + [[gradient explosion and vanishing]]）
 
@@ -44,7 +44,7 @@ Adam 更新：$\theta \leftarrow \theta - \eta \cdot \hat{m}_t / (\sqrt{\hat{v}_
 
 ### 2.4 muP 的依赖
 
-[[muP]]（maximal update parameterization）通过调参让超参可从 small model 迁移到 large model。muP 的稳定性高度依赖 warmup——前期小 lr 防 init 不当致 layer 间 update 失衡。muP 的 warmup 比标准 init 更关键。
+muP（maximal update parameterization）通过调参让超参可从 small model 迁移到 large model。muP 的稳定性高度依赖 warmup——前期小 lr 防 init 不当致 layer 间 update 失衡。muP 的 warmup 比标准 init 更关键。
 
 ### 2.5 RLHF 的 warmup
 
@@ -186,7 +186,7 @@ print(f"有 warmup 前 5 步 loss: {[round(x,2) for x in with_warmup[:5]]}")
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: lr schedule（warmup 的上下文）、Adam optimizer（$v$ 冷启动是 warmup 必要性之一）、[[gradient explosion and vanishing]]（warmup 防早期爆炸）、初始化策略（He/Xavier）。
-- **下游（应用）**: [[loss spike handling]]（warmup 预防早期 spike）、[[clipping strategies]]（与 warmup 并列防 spike）、[[KL divergence control]]（RLHF warmup 稳前期）、[[reward normalization]]（RLHF 稳定性组合）、LLM 预训练（标准 schedule）、[[muP]]（依赖 warmup）、RLHF/PPO 训练。
+- **下游（应用）**: [[loss spike handling]]（warmup 预防早期 spike）、[[clipping strategies]]（与 warmup 并列防 spike）、[[KL divergence control]]（RLHF warmup 稳前期）、[[reward normalization]]（RLHF 稳定性组合）、LLM 预训练（标准 schedule）、muP（依赖 warmup）、RLHF/PPO 训练。
 - **对比 / 易混**:
   - **warmup vs cosine decay**：warmup 是前期升（0→peak），cosine decay 是后期降（peak→0）。方向相反，配合用。
   - **warmup vs constant lr**：constant lr 无升阶段，早期大 lr 易炸；warmup 缓解。
@@ -218,7 +218,7 @@ print(f"有 warmup 前 5 步 loss: {[round(x,2) for x in with_warmup[:5]]}")
 
 ### 8.1 muP 与 warmup
 
-[[muP]]（maximal update parameterization）通过调 init scale 和 lr scale 让 update 大小与宽度无关，实现超参从小模型迁移到大模型。muP 的稳定性对 warmup 敏感——前期小 lr 防 init 不当时 layer 间 update 失衡（某些层 update 过大）。muP 推荐更长 warmup。
+muP（maximal update parameterization）通过调 init scale 和 lr scale 让 update 大小与宽度无关，实现超参从小模型迁移到大模型。muP 的稳定性对 warmup 敏感——前期小 lr 防 init 不当时 layer 间 update 失衡（某些层 update 过大）。muP 推荐更长 warmup。
 
 ### 8.2 LLM 的典型 schedule
 
@@ -249,4 +249,4 @@ warmup 后仍 spike：
 warmup 是预防之一，非万能，需与其他稳定性手段配合。
 
 ---
-相关: [[常见trick]] | [[clipping strategies]] | [[loss spike handling]] | [[gradient explosion and vanishing]] | [[KL divergence control]] | [[reward normalization]] | [[entropy regularization]] | [[混合精度]] | [[AdamW]] | [[muP]] | [[cosine decay]] | [[lr schedule]] | [[attention]] | [[LayerNorm]]
+相关: [[整体目录#38. 常见trick|常见trick]] | [[clipping strategies]] | [[loss spike handling]] | [[gradient explosion and vanishing]] | [[KL divergence control]] | [[reward normalization]] | [[entropy regularization]] | [[mixed precision training|混合精度]] | [[Adam与AdamW|AdamW]] | muP | [[学习率调度|cosine decay]] | [[学习率调度|lr schedule]] | [[自注意力|attention]] | [[layer norm|LayerNorm]]

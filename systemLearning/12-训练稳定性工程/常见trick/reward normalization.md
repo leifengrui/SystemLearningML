@@ -1,14 +1,14 @@
 # reward normalization
 
-> **所属章节**: [[常见trick]]
-> **所属模块**: [[12-训练稳定性工程]]
+> **所属章节**: [[整体目录#38. 常见trick|常见trick]]
+> **所属模块**: [[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]
 > **别名**: reward normalization / reward scaling / reward 归一化
-> **难度**: 中（需懂 RLHF + [[reward model]] + PPO）
+> **难度**: 中（需懂 RLHF + [[Reward Model|reward model]] + PPO）
 
 
 ## 1. 一句话定义
 
-**reward normalization（reward 归一化）** 是 RLHF/PPO 训练中对 [[reward model]] 输出做归一化（减均值、除标准差、或除 running scale），使 reward 尺度稳定，便于 [[KL divergence control]] 的 $\beta$ 调节和 PPO advantage 估计稳定。reward model 输出尺度不定（取决于偏好数据/训练），不同 batch 波动大；不归一化则 $\beta$ 难调、advantage 高方差、训练不稳。常见方式：**batch normalization**（用当前 batch 的 μ/σ）、**running mean/std**（EMA 全局统计）、**reward scaling**（除常数 scale）。与 advantage normalization 配合稳 PPO。InstructGPT 用 reward scaling（除 KL 系数相关 scale）。
+**reward normalization（reward 归一化）** 是 RLHF/PPO 训练中对 [[Reward Model|reward model]] 输出做归一化（减均值、除标准差、或除 running scale），使 reward 尺度稳定，便于 [[KL divergence control]] 的 $\beta$ 调节和 PPO advantage 估计稳定。reward model 输出尺度不定（取决于偏好数据/训练），不同 batch 波动大；不归一化则 $\beta$ 难调、advantage 高方差、训练不稳。常见方式：**batch normalization**（用当前 batch 的 μ/σ）、**running mean/std**（EMA 全局统计）、**reward scaling**（除常数 scale）。与 advantage normalization 配合稳 PPO。InstructGPT 用 reward scaling（除 KL 系数相关 scale）。
 
 > [!note] 三句话定位
 > - **是什么**：对 reward model 输出归一化（减 μ / 除 σ），使 reward 尺度稳定。
@@ -20,7 +20,7 @@
 
 ### 2.1 reward model 输出的尺度不定
 
-[[reward model]] 输出是标量 $r(x,y)$，但尺度取决于：
+[[Reward Model|reward model]] 输出是标量 $r(x,y)$，但尺度取决于：
 
 - 偏好数据的标注分布（高分/低分习惯）。
 - reward model 的训练（loss scale、init）。
@@ -159,7 +159,7 @@ print("normalized:", [round(a,3) for a in normalize_advantage(advs)])
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[reward model]]（被归一化的 reward 来源）、PPO/RLHF（归一化的场景）、统计学（归一化数学）。
+- **上游（依赖）**: [[Reward Model|reward model]]（被归一化的 reward 来源）、PPO/RLHF（归一化的场景）、统计学（归一化数学）。
 - **下游（应用）**: [[KL divergence control]]（归一化是 $\beta$ 可调的前提）、[[loss spike handling]]（稳 reward 防 spike）、[[entropy regularization]]（稳 reward 稳探索）、[[clipping strategies]]（稳 advantage 使 PPO clip 有效）、RLHF 训练 pipeline、advantage estimation（GAE）。
 - **对比 / 易混**:
   - **reward normalization vs reward shaping**：前者只改尺度不改序/目标，后者改 reward 函数改目标。详见 §3.5。
@@ -237,4 +237,4 @@ PPO 训练流程：
 归一化是稳定性栈之一，失败需查其他环节。
 
 ---
-相关: [[常见trick]] | [[KL divergence control]] | [[loss spike handling]] | [[entropy regularization]] | [[clipping strategies]] | [[warmup]] | [[reward model]] | [[PPO]] | [[RLHF]] | [[DPO]] | [[advantage estimation]] | [[GAE]] | [[gradient explosion and vanishing]] | [[mixed precision]]
+相关: [[整体目录#38. 常见trick|常见trick]] | [[KL divergence control]] | [[loss spike handling]] | [[entropy regularization]] | [[clipping strategies]] | [[warmup]] | [[Reward Model|reward model]] | [[整体目录#15. PPO（核心）|PPO]] | [[RLHF (PPO)|RLHF]] | [[DPO]] | [[advantage estimation]] | [[GAE]] | [[gradient explosion and vanishing]] | [[mixed precision training|mixed precision]]

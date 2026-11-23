@@ -1,7 +1,7 @@
 # reward hacking
 
-> **所属章节**: [[LLM特有RL问题]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 中（概念清晰，但防法涉及多组件协同）
 
 ## 1. 一句话定义
@@ -176,7 +176,7 @@ print(f"加长度惩罚后 reward 不再单调鼓励拉长:{r_penalized[0]:.3f} 
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[RLHF (PPO)]]、[[PPO optimization]]（reward hacking 发生场景）、[[Reward Model]]（proxy 来源）、[[KL penalty与KL control]]（防法）、[[Goodhart定律]]（原理，待展开）。
+- **上游（依赖）**: [[RLHF (PPO)]]、[[PPO optimization]]（reward hacking 发生场景）、[[Reward Model]]（proxy 来源）、[[KL penalty与KL control]]（防法）、Goodhart定律（原理，待展开）。
 - **下游（应用）**: RLHF 调参诊断、RM 设计、对齐质量评估。
 - **对比 / 易混**:
   - **reward hacking vs [[KL explosion]]**：前者是 proxy-true 差距（reward 涨但质量降），后者是 $\pi_\theta$ 漂离 ref（KL 爆、语言崩）。常并发但机制不同。
@@ -228,11 +228,11 @@ OpenAI 的 "Scaling Laws for Reward Model Overoptimization" 实证：
 
 ### 8.4 RLAIF 与 reward hacking
 
-[[RLAIF]] 用 AI 标偏好替代人类，RM 是 AI 偏好的 proxy，hacking 风险更高（AI 偏好本身有偏差）。需更强的 KL 约束 + AI RM 集成 + 人类抽检校准。
+RLAIF 用 AI 标偏好替代人类，RM 是 AI 偏好的 proxy，hacking 风险更高（AI 偏好本身有偏差）。需更强的 KL 约束 + AI RM 集成 + 人类抽检校准。
 
 ### 8.5 reward hacking 的哲学
 
 reward hacking 是**对齐问题的缩影**：用任何 proxy 优化 true 目标，proxy 必有偏差，优化放大偏差。这不只是 RLHF 的问题，是所有"用指标代目标"系统的通病（经济 GDP、考试分数、算法指标）。RLHF 的解法（集成 + KL + 在线 + 人评）是工程缓解，非根治。理解此有助理解为什么对齐是"持续过程"而非"一次性解决"。
 
 ---
-相关: [[LLM特有RL问题]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[Reward Model]]、[[KL penalty与KL control]]、[[policy collapse]]、[[mode collapse]]、[[KL explosion]]、[[exposure bias]]、[[reward normalization]]、[[RLAIF]]、[[Goodhart定律]]
+相关: [[整体目录#18. LLM特有RL问题|LLM特有RL问题]]、[[RLHF (PPO)]]、[[PPO optimization]]、[[Reward Model]]、[[KL penalty与KL control]]、[[policy collapse]]、[[mode collapse]]、[[KL explosion]]、[[exposure bias]]、[[reward normalization]]、RLAIF、Goodhart定律

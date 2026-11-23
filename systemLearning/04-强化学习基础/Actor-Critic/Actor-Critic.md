@@ -1,11 +1,11 @@
 # Actor-Critic
 
-> **所属章节**: [[Actor-Critic]]
-> **所属模块**: [[04-强化学习基础]]
+> **所属章节**: [[整体目录#14. Actor-Critic|Actor-Critic]]
+> **所属模块**: [[整体目录#四、强化学习基础|04-强化学习基础]]
 
 ## 1. 一句话定义
 
-**Actor-Critic（A-C）** 是策略梯度的**两网络联合学习架构**：actor = 策略网络 $\pi_\theta(a\mid s)$ 负责决策、被策略梯度直接优化；critic = 价值网络 $V_\phi(s)$（见 [[value network]]）评估当前策略、给 actor 提供**低方差的 advantage 权重** $\hat A_t$（见 [[advantage estimation]]）。它把 [[REINFORCE]] 的"用实际 return $G_t$ 当权重、无偏但方差爆炸"升级为"用 critic 估的 $V_\phi$ 减底色、有偏但方差低、可在线"，是 [[A2C]]/[[A3C]]/[[PPO clipped objective]]/RLHF-PPO 的统一骨架。
+**Actor-Critic（A-C）** 是策略梯度的**两网络联合学习架构**：actor = 策略网络 $\pi_\theta(a\mid s)$ 负责决策、被策略梯度直接优化；critic = 价值网络 $V_\phi(s)$（见 [[value network]]）评估当前策略、给 actor 提供**低方差的 advantage 权重** $\hat A_t$（见 [[advantage estimation]]）。它把 [[REINFORCE]] 的"用实际 return $G_t$ 当权重、无偏但方差爆炸"升级为"用 critic 估的 $V_\phi$ 减底色、有偏但方差低、可在线"，是 A2C/A3C/[[PPO clipped objective]]/RLHF-PPO 的统一骨架。
 
 > [!note] reward → return → value → advantage
 > reward $r_t$ → 累加得 return $G_t$ → 取期望得 $V^\pi(s)=\mathbb E[G_t\mid s]$ → 相减得 advantage $A^\pi=Q^\pi-V^\pi$（动作比平均好/坏多少）。A-C 用 advantage 而非 reward 当 actor 权重：扣掉"状态底色"只留"动作选择带来的增量"，且对策略动作期望为 0。

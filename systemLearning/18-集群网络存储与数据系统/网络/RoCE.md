@@ -1,9 +1,9 @@
 # RoCE
 
-> **所属章节**: [[网络]]
-> **所属模块**: [[18-集群网络存储与数据系统]]
+> **所属章节**: [[整体目录#90. 网络|网络]]
+> **所属模块**: [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]
 > **别名**: RoCE / RDMA over Converged Ethernet / RoCEv1 / RoCEv2 / 无损以太网
-> **难度**: 中高(需懂 [[InfiniBand]] / [[RDMA与GPUDirect]] / [[NCCL核心机制]] / [[拓扑感知]])
+> **难度**: 中高(需懂 [[InfiniBand]] / [[RDMA与GPUDirect]] / [[NCCL核心机制]] / [[整体目录#91. 拓扑感知|拓扑感知]])
 
 
 ## 1. 一句话定义
@@ -86,7 +86,7 @@ mlnx_qos -i eth1 --pfc 0,0,0,1,0,0,0,0  # priority 3 开 PFC
 
 ### 3.6 与 RDMA/GPUDirect 的关系
 
-RoCE 是 **RDMA 的一种以太网实现**(物理层用以太网,RDMA verbs 传输层同 IB)。GPUDirect RDMA 在 RoCE 上同样工作:NIC 直接 DMA GPU 显存(NIC↔GPU P2P),NCCL 跨机 all-reduce 走 RoCE GPUDirect RDMA。详见 [[RDMA与GPUDirect]]。
+RoCE 是 **RDMA 的一种以太网实现**(物理层用以太网,RDMA verbs 传输层同 IB)。GPUDirect RDMA 在 RoCE 上同样工作(NIC 直接 DMA GPU 显存),NCCL 跨机 all-reduce 走 RoCE GPUDirect RDMA。详见 [[RDMA与GPUDirect]] 与 §8.4。
 
 
 ## 4. 数学原理 / 公式
@@ -175,7 +175,7 @@ NCCL_DEBUG=INFO NCCL_NET=SOCKET NCCL_IB_DISABLE=0 \
 ## 6. 与其他知识点的关系
 
 - **上游(依赖)**: [[InfiniBand]](verbs 传输层来源)、[[RDMA与GPUDirect]](RoCE 是 RDMA 的一种以太网实现)、[[PCIe]](NIC 经 PCIe)
-- **下游(应用)**: [[NCCL核心机制]](NCCL NET over RoCE)、[[拓扑感知]](leaf-spine + ECMP)、[[集群拓扑感知placement]]
+- **下游(应用)**: [[NCCL核心机制]](NCCL NET over RoCE)、[[整体目录#91. 拓扑感知|拓扑感知]](leaf-spine + ECMP)、[[集群拓扑感知placement]]
 - **对比 / 易混**: [[InfiniBand]](原生专用 vs 以太网平替)、[[PCIe]](机内 vs 跨机)、NVLink-Network(机柜级专用)
 
 
@@ -234,4 +234,4 @@ GPUDirect RDMA 在 RoCE 上同样工作:ConnectX 网卡通过 PCIe P2P 直接 DM
 - 机内无 NVLink 兜底 → [[PCIe]] P2P
 
 ---
-相关: [[InfiniBand]] · [[RDMA与GPUDirect]] · [[NVLink与NVSwitch]] · [[PCIe]] · [[NCCL核心机制]] · [[拓扑感知]] · [[集群拓扑感知placement]] · [[18-集群网络存储与数据系统]]
+相关: [[InfiniBand]] · [[RDMA与GPUDirect]] · [[NVLink与NVSwitch]] · [[PCIe]] · [[NCCL核心机制]] · [[整体目录#91. 拓扑感知|拓扑感知]] · [[集群拓扑感知placement]] · [[整体目录#十八、集群网络、存储与数据系统|18-集群网络存储与数据系统]]

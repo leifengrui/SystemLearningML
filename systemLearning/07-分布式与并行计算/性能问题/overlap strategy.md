@@ -1,12 +1,12 @@
 # overlap strategy
 
-> **所属章节**: [[性能问题]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#24. 性能问题|性能问题]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中（需懂计算-通信依赖 + 流水线调度）
 
 ## 1. 一句话定义
 
-**overlap strategy（重叠策略）** 是让**计算与通信并行执行**以隐藏通信延迟的性能优化：反向计算时同步发起梯度 [[all-reduce]]（**梯度分桶 gradient bucketing**，小桶先发）、[[Pipeline Parallel|PP]] 气泡时做 [[Data Parallel|DP]] 通信、[[Fully Sharded Data Parallel|ZeRO-3]] 算时 AllGather 权重与前向重叠。串行时 $T=T_{\text{comp}}+T_{\text{comm}}$，重叠后 $T\approx\max(T_{\text{comp}},T_{\text{comm}})$，隐藏较小者。它是缓解 [[compute vs communication bottleneck|comm-bound]] 的核心手段（非消除——若 $T_{\text{comm}}>T_{\text{comp}}$ 仍有残余通信）。[[Distributed Data Parallel|DDP]] 默认梯度分桶 overlap，Megatron/DeepSpeed 在 3D 中广泛用。
+**overlap strategy（重叠策略）** 是让**计算与通信并行执行**以隐藏通信延迟的性能优化：反向计算时同步发起梯度 [[all-reduce]]（**梯度分桶 gradient bucketing**，小桶先发）、[[Pipeline Parallel|PP]] 气泡时做 [[Data Parallel|DP]] 通信、[[Fully Sharded Data Parallel|ZeRO-3]] 算时 AllGather 权重与前向重叠（时间公式见下方 callout）。它是缓解 [[compute vs communication bottleneck|comm-bound]] 的核心手段（非消除）。[[Distributed Data Parallel|DDP]] 默认梯度分桶 overlap，Megatron/DeepSpeed 在 3D 中广泛用。
 
 > [!note] overlap 的本质
 > - **串行**：$T=T_{\text{comp}}+T_{\text{comm}}$（通信时 GPU 空等）；
@@ -23,8 +23,6 @@ comm-bound 时通信串行浪费 GPU：
 4. **减感知延迟**：隐藏 $T_{\text{comp}}$ 部分（若 $T_{\text{comm}}<T_{\text{comp}}$ 则近消除通信感知）；
 5. **免费午餐**：不改算法/精度，只调度，提效明显；
 6. **3D 必备**：大模型 3D 训练通信重，overlap 是标配。
-
-overlap 是分布式训练性能优化的"便宜且有效"手段，DDP/ZeRO/Megatron 都内置。
 
 ## 3. 核心概念详解
 
@@ -201,7 +199,7 @@ print("  # ZeRO-3: FSDP(forward_prefetch=True) 预取下一层权重 overlap")
 > - **DDP**：`bucket_cap_mb`（默认 25MB），自动梯度分桶 overlap；
 > - **FSDP**：`forward_prefetch=True` 预取权重 overlap 前向；
 > - **Megatron**：1F1B + DP overlap，PP 气泡填 DP 通信；
-> - **监控**：profiler 查通信是否与计算重叠（[[torch profiler]]/[[nsys]]）。
+> - **监控**：profiler 查通信是否与计算重叠（[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]）。
 
 ## 6. 与其他知识点的关系
 
@@ -221,7 +219,7 @@ print("  # ZeRO-3: FSDP(forward_prefetch=True) 预取下一层权重 overlap")
 > 3. **"overlap 不需硬件支持"**：错。需 GPU 独立通信引擎（NVLink/IB 与 SM 并行），否则通信阻塞计算。
 > 4. **"TP 也能 overlap"**：难。TP 每 layer all-reduce 与计算紧耦合（下一 layer 需上一 layer 输出），overlap 空间小。
 > 5. **"梯度分桶越大越好"**：错。桶大则 all-reduce 慢，与反向 overlap 空间小；桶小则 all-reduce 次数多，延迟增。有最优（DDP 默认 25MB）。
-> 6. **"overlap 不需 profiler 验证"**：错。需 profiler 确认通信确实与计算重叠（[[torch profiler]]/[[nsys]]）。
+> 6. **"overlap 不需 profiler 验证"**：错。需 profiler 确认通信确实与计算重叠（[[torch profiler]]/[[nsys (Nsight Systems)|nsys]]）。
 > 7. **"ZeRO-3 overlap 无开销"**：错。预取权重需额外显存（存下一层权重），且调度复杂。
 > 8. **"PP 气泡 overlap 消除气泡"**：错。气泡仍存在，overlap 用气泡时间做 DP 通信，隐藏两者（非消除气泡）。
 
@@ -229,25 +227,17 @@ print("  # ZeRO-3: FSDP(forward_prefetch=True) 预取下一层权重 overlap")
 
 ### 8.1 DDP 梯度分桶详解
 
-- 参数按倒序（反向顺序）分桶；
-- 每桶 25MB（默认），可调 `bucket_cap_mb`；
-- 反向算完一桶 → 异步 all-reduce（与后续层反向并行）；
-- 反向结束时大部分桶已 all-reduce 完；
-- 仅尾桶待 all-reduce 完才优化器更新（尾延迟小）；
-- 是 DDP 默认行为，无需手动。
+机制见 §3.2 与 §4.2；每桶默认 25MB（`bucket_cap_mb` 可调），DDP 默认开启、无需手动。
 
 ### 8.2 ZeRO-3 的 overlap
 
-- `forward_prefetch=True`：前向时预取下一层 AllGather 权重（与当前层 forward 重叠）；
-- 反向时：AllGather 下一层权重 + reduce-scatter 当前层梯度（重叠）；
-- 隐藏权重 AllGather 通信；
-- 代价：预取占额外显存（下一层权重）。
+见 §3.4（`forward_prefetch=True` 预取、反向 AllGather+reduce-scatter 重叠）；代价：预取占额外显存（下一层权重）。
 
 ### 8.3 Megatron 的 3D overlap
 
-- **1F1B + DP overlap**：PP 气泡时做 DP all-reduce 梯度；
-- **TP overlap**：有限（TP 紧耦合），但 layer 间 TP all-reduce 可与下一 layer 前向部分重叠；
-- **interleaved PP**：减气泡，更多 overlap 空间；
+- 1F1B + PP 气泡填 DP 通信见 §3.3；
+- TP overlap 有限（紧耦合），但 layer 间 TP all-reduce 可与下一 layer 前向部分重叠；
+- interleaved PP 减气泡，更多 overlap 空间；
 - 是 3D 训练性能的关键。
 
 ### 8.4 overlap 的硬件支持
@@ -259,19 +249,16 @@ print("  # ZeRO-3: FSDP(forward_prefetch=True) 预取下一层权重 overlap")
 
 ### 8.5 overlap 的 profiler 验证
 
-- [[torch profiler]]/[[nsys]] trace；
+- [[torch profiler]]/[[nsys (Nsight Systems)|nsys]] trace；
 - 查 NCCL 调用是否与 CUDA kernel 时间重叠（非串行）；
 - 查 GPU idle（空等 → overlap 未生效）；
 - 查通信占比（overlap 后应降）；
-- 详见 [[torch profiler]]/[[nsys]]（Chapter 10）。
+- 详见 [[torch profiler]]/[[nsys (Nsight Systems)|nsys]]（Chapter 10）。
 
 ### 8.6 overlap 的局限
 
-- $T_{\text{comm}}>T_{\text{comp}}$ 时残余通信瓶颈（overlap 只隐藏 $T_{\text{comp}}$）；
-- 紧耦合通信（TP 每 layer）overlap 空间小；
-- 调度复杂，框架支持需求；
-- 硬件依赖（独立通信引擎）；
-- 故 overlap 是缓解非消除，需与减通信量/提带宽组合。
+- 前提条件（通信<计算、硬件独立通信引擎、调度复杂）见 §3.5；紧耦合通信（TP 每 layer）overlap 空间小；
+- 故 overlap 是缓解非消除，需与减通信量/提带宽组合（§8.7）。
 
 ### 8.7 overlap 与其他优化的组合
 
@@ -282,4 +269,4 @@ print("  # ZeRO-3: FSDP(forward_prefetch=True) 预取下一层权重 overlap")
 - 组合用，详见 [[compute vs communication bottleneck]]。
 
 ---
-相关: [[性能问题]]、[[compute vs communication bottleneck]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[torch profiler]]、[[nsys]]、[[gradient checkpointing]]、[[overlap strategy]]
+相关: [[整体目录#24. 性能问题|性能问题]]、[[compute vs communication bottleneck]]、[[all-reduce]]、[[AllGather]]、[[reduce-scatter]]、[[NCCL通信拓扑]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]、[[Pipeline Parallel]]、[[3D parallelism]]、[[torch profiler]]、[[nsys (Nsight Systems)|nsys]]、[[gradient checkpointing]]、[[overlap strategy]]

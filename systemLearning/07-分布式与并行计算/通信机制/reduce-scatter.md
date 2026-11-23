@@ -1,11 +1,11 @@
 # reduce-scatter
 
-> **所属章节**: [[通信机制]]
-> **所属模块**: [[07-分布式与并行计算]]
+> **所属章节**: [[整体目录#23. 通信机制|通信机制]]
+> **所属模块**: [[整体目录#七、分布式系统与并行计算|07-分布式与并行计算]]
 > **难度**: 中（需懂集合通信 + ring 拓扑）
 
 ## 1. 一句话定义
-![[Pasted image 20260709113122.png|418]]
+![[images/Pasted image 20260709113122.png|418]]
 
 **reduce-scatter（归约分散）** 是集合通信原语：**每 rank 持有完整数据 $V_i$，经归约（sum）后按片分散，每 rank 得到归约结果的一片 $R_j$**（各 rank 片不同）。它是 [[all-reduce]] 的"前半"——all-reduce = reduce-scatter + [[AllGather]]。主要用途：[[Fully Sharded Data Parallel|ZeRO-2/3]] 梯度归约分片（各 rank 只存/更新自己负责的梯度片，省显存）。ring reduce-scatter 每卡通信量 $(N-1)/N\cdot V$（带宽最优）。[[NCCL通信拓扑]] 底层实现。与 [[AllGather]]（片→全量）方向相反：reduce-scatter 是全量→归约片。
 
@@ -29,10 +29,7 @@ reduce-scatter 是"分片存、归约分散"模式的核心，ZeRO 用它把 DP 
 
 ### 3.1 语义
 
-$N$ rank，各持全量 $V_i=[v_{i,0},...,v_{i,N-1}]$（分 $N$ 片）：
-- **归约**：$R_j=\text{op}_i(v_{i,j})$（如 sum）；
-- **分散**：rank $j$ 得 $R_j$（归约片）；
-- 各 rank 输出不同（片不同），非 all-reduce 的相同全量。
+语义（全量 $V_i$ → 归约片 $R_j$，各 rank 输出不同、非 all-reduce 的相同全量）见 §1 定义与语义 callout；归约算子 $\text{op}_i$ 可为 sum/max 等。
 
 ### 3.2 ring reduce-scatter（带宽最优）
 
@@ -63,9 +60,7 @@ $N$ rank 排环，数据分 $N$ 块：
 
 ### 3.5 通信量与延迟
 
-- **通信量**（每卡）：$\frac{N-1}{N}\cdot V\approx V$（$N$ 大），带宽最优；
-- **延迟**：$O(N)$（ring），$O(\log N)$（tree 变种）；
-- **vs all-reduce**：reduce-scatter 是 all-reduce 的一半（无 all-gather 阶段）。
+通信量（每卡 $\frac{N-1}{N}\cdot V$）及"all-reduce 的一半"对比见 §3.2 与 §4.1/§4.2；延迟 $O(N)$（ring）、$O(\log N)$（tree 变种）。
 
 ## 4. 数学原理 / 公式
 
@@ -189,11 +184,7 @@ print("  显存: G+O -> (G+O)/N(省 N 倍)")
 
 ### 8.1 reduce-scatter 在 ZeRO-2/3
 
-**ZeRO-2**：
-- 反向后 reduce-scatter 梯度（各 rank 得归约梯度片 $G/N$）；
-- 各 rank 用 $G/N$ + 优化器片 $O/N$ 更新自己参数片；
-- 显存：$P$（权重全）+ $G/N$ + $O/N$（省梯度+优化器）；
-- 通信：reduce-scatter（$\sim V$），同 all-reduce 一半。
+**ZeRO-2**：反向后 reduce-scatter 梯度，各 rank 用归约梯度片 $G/N$ + 优化器片 $O/N$ 更新自己参数片；显存 $P+G/N+O/N$（阶梯见 §4.3），通信 $\sim V$（all-reduce 一半）。
 
 **ZeRO-3**：
 - + 权重分片，算时 AllGather 权重拼全；
@@ -212,10 +203,7 @@ PyTorch 新 API（`dist.reduce_scatter_tensor`）：
 
 ### 8.3 ring reduce-scatter 的两阶段
 
-reduce-scatter 实际是 all-reduce 的 scatter-reduce 阶段（无 all-gather）：
-1. $N-1$ 步累加，每 rank 得一个块的完整归约；
-2. 结束：各 rank 持归约片；
-3. 不做 all-gather（故输出片不同）。
+两阶段流程见 §3.2——即 all-reduce 的 scatter-reduce 阶段，不做 all-gather（故各 rank 输出片不同）。
 
 ### 8.4 reduce-scatter 的负载均衡
 
@@ -239,4 +227,4 @@ reduce-scatter 实际是 all-reduce 的 scatter-reduce 阶段（无 all-gather�
 - 详见 [[overlap strategy]]/[[compute vs communication bottleneck]]。
 
 ---
-相关: [[通信机制]]、[[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[Fully Sharded Data Parallel]]、[[overlap strategy]]、[[compute vs communication bottleneck]]
+相关: [[整体目录#23. 通信机制|通信机制]]、[[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[Fully Sharded Data Parallel]]、[[overlap strategy]]、[[compute vs communication bottleneck]]

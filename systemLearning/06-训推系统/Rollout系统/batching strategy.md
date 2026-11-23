@@ -1,7 +1,7 @@
 # batching strategy
 
-> **所属章节**: [[Rollout系统]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#21. Rollout系统|Rollout系统]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **难度**: 中（需懂 PPO minibatch + 显存管理）
 
 ## 1. 一句话定义
@@ -9,10 +9,7 @@
 **batching strategy（批次策略）** 是 [[rollout worker]] 生成与 [[policy training (PT)]]/learner 消费的**批次组织策略**：包括 batch 层级（rollout batch → learner batch → PPO minibatch）、**长度分桶**（length bucketing 减 padding 浪费）、动态 padding、rollout-learner batch 对齐、batch size 调优（吞吐 vs 稳定性 vs 显存）。好的 batching strategy 提 [[sampling throughput]]、稳 PPO 训练、省显存。它是 [[trajectory generation]] 产数据到 [[PPO clipped objective]] 消费数据的"中间调度"，verl/OpenRLHF 都有 batch 配置参数（`rollout_batch_size`/`train_batch_size`/`ppo_mini_batch_size`/`ppo_micro_batch_size`）。
 
 > [!note] batch 层级
-> - **rollout batch**：rollout worker 一次生成的 prompt 数（生成并发）。
-> - **learner batch**：learner 一次 PPO 更新消费的 trajectory 数（= rollout batch 或其倍数）。
-> - **PPO minibatch**：learner batch 切分成 K 份，每份一次梯度更新（SGD-style）。
-> - **micro batch**：minibatch 再切分进 GPU 显存（gradient accumulation）。
+> rollout batch（生成并发）→ learner batch（一次 PPO 更新消费的 trajectory 数）→ PPO minibatch（切 K 份，每份一次梯度）→ micro batch（显存限的切片，gradient accumulation）。层级表与数值例见 §3.1。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -120,9 +117,7 @@ $$
 \text{waste}=\frac{\sum_{i=1}^{B}(L_{\max}-L_i)}{\sum_{i=1}^{B}L_{\max}}=1-\frac{\bar L}{L_{\max}}
 $$
 
-- $L_{\max}$：batch 最长，$\bar L$：平均；
-- 不分桶：长度差异大则 waste 高（如 $\bar L=100,L_{\max}=2000$，waste=95%）；
-- 分桶：桶内 $L_{\max}\approx\bar L$，waste 低。
+$L_{\max}$：batch 最长，$\bar L$：平均。不分桶时长度异构 waste 高（极端例见 §3.2 表），分桶后桶内 $L_{\max}\approx\bar L$，waste 低。
 
 ### 4.2 PPO minibatch 的梯度噪声
 
@@ -264,21 +259,11 @@ print("batching strategy: 分桶减 waste + minibatch 切 K + micro accumulation
 
 ### 8.1 verl 的 batch 配置详解
 
-verl（参考）：
-- `data.rollout_batch=512`：rollout 一次生成 512 prompt；
-- `ppo.train_batch_size=512`：learner 消费 512 trajectory（对齐）；
-- `ppo.mini_batch_size=64`：切 8 份 minibatch；
-- `ppo.micro_batch_size=4`：每 minibatch 累积 16 次（显存限）；
-- `ppo.epochs=4`：每 minibatch 4 epoch；
-- 总梯度步数 = 8 × 4 = 32 per PPO round。
-OpenRLHF/DeepSpeed-Chat 类似。
+即 §3.6 的配置块：`rollout_batch=512`（对齐 `train_batch_size=512`）、`mini_batch_size=64`（K=8）、`micro_batch_size=4`、`epochs=4`，总梯度步数 = 8 × 4 = 32 per PPO round。OpenRLHF/DeepSpeed-Chat 类似。
 
 ### 8.2 PPO minibatch 与 clip 的关系
 
-- 每 epoch 复用旧数据，ratio $\rho=\pi_{\theta_{\text{new}}}/\pi_{\theta_{\text{old}}}$ 偏离；
-- clip 截断超 $[1-\epsilon,1+\epsilon]$ 的样本梯度；
-- epoch 多 → ratio 偏离大 → clip freq 高 → 有效梯度信号弱；
-- **target_kl 早停**：每 epoch 算 KL，超 target（如 0.05）则 break，防过度偏离（[[KL penalty与KL control]]）。
+多 epoch 复用旧数据使 ratio $\rho$ 偏离、clip 频发、有效梯度信号变弱（见 §3.4 与误区 6）。对策是 **target_kl 早停**：每 epoch 算 KL，超 target（如 0.05）则 break，防过度偏离（[[KL penalty与KL control]]）。
 
 ### 8.3 长度分桶的实现
 
@@ -299,7 +284,7 @@ OpenRLHF/DeepSpeed-Chat 类似。
 - batch 过小 → 梯度噪声大 → PPO 更新抖 → [[KL explosion]]/[[policy collapse]]；
 - batch 过大 → stale 重（生成慢） → ratio 失真 → 同样不稳；
 - minibatch epoch 多 → ratio 偏离 → clip 频发 → 信号弱；
-- 故 batching strategy 是 RLHF 稳定性工程的调参点（[[训练稳定性工程]]），与 target_kl/clip 协同。
+- 故 batching strategy 是 RLHF 稳定性工程的调参点（[[整体目录#十二、训练稳定性工程|训练稳定性工程]]），与 target_kl/clip 协同。
 
 ### 8.6 异步训练的 batch 策略
 
@@ -309,4 +294,4 @@ OpenRLHF/DeepSpeed-Chat 类似。
 - **tradeoff**：异步提吞吐但增 stale，需 weight sync + clip 协同（[[stale policy problem]]）。
 
 ---
-相关: [[Rollout系统]]、[[trajectory generation]]、[[sampling throughput]]、[[rollout worker]]、[[policy training (PT)]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、[[Data Parallel]]、[[asynchronous training]]、[[stale policy problem]]、[[continuous batching]]、[[KV cache management]]、[[KL explosion]]、[[policy collapse]]、[[训练稳定性工程]]
+相关: [[整体目录#21. Rollout系统|Rollout系统]]、[[trajectory generation]]、[[sampling throughput]]、[[rollout worker]]、[[policy training (PT)]]、[[PPO clipped objective]]、[[KL penalty与KL control]]、[[Data Parallel]]、[[asynchronous training]]、[[stale policy problem]]、[[continuous batching]]、[[KV cache management]]、[[KL explosion]]、[[policy collapse]]、[[整体目录#十二、训练稳定性工程|训练稳定性工程]]

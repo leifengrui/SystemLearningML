@@ -1,9 +1,9 @@
 # KV cache management
 
-> **所属章节**: [[推理优化]]
-> **所属模块**: [[08-推理系统]]
+> **所属章节**: [[整体目录#25. 推理优化|推理优化]]
+> **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: KV cache / 键值缓存 / KV 缓存 / KV-Cache
-> **难度**: 中高（需懂 [[attention]] + 显存系统）
+> **难度**: 中高（需懂 [[自注意力|attention]] + 显存系统）
 
 
 ## 1. 一句话定义
@@ -183,12 +183,12 @@ $$
 > 2. **调度策略完全不同**（这正是 vLLM / SGLang 的核心战场）：
 >    - prefill 是 compute-bound → 应该**攒成大 batch 一次算**，但攒太久会拖高 TTFT；
 >    - decode 是 memory-bound → 应该**多个请求凑批**共享一次 KV cache 读取（[[continuous batching]] 的本质：decode 阶段不同请求的 cache 各自独立，可同时算、共用一次 kernel launch）；
->    - 两阶段抢的资源冲突 → 产生 [[chunked prefill]]、[[prefill-decode disaggregation]]、SGLang 的 **chunked prefill + decode 融合**等调度策略：把长 prefill 切块穿插进 decode 流水，或干脆 prefill/decode 分到不同 GPU（PD 分离）各跑各的 kernel。
+>    - 两阶段抢的资源冲突 → 产生 [[chunked prefill]]、[[PD分离|prefill-decode disaggregation]]、SGLang 的 **chunked prefill + decode 融合**等调度策略：把长 prefill 切块穿插进 decode 流水，或干脆 prefill/decode 分到不同 GPU（PD 分离）各跑各的 kernel。
 >
 > ### 四、一句话总结
 > **prefill 与 decode 本质是同一个 "算 KV + attention" 操作的两种调用模式**；之所以分两阶段，根本原因是**自回归生成的串行因果依赖**使 decode 无法并行（而非仅仅"prompt 拿到得早"），并由此衍生出 compute-bound vs memory-bound 两套截然不同的 kernel / 调度 / 指标体系。你的直觉抓住了表象，但工程上真正的"为什么"是 attention 的因果串行链 + 两阶段瓶颈切换。
 >
-> 关联：[[attention]]（因果 mask 决定 prefill 能并行）、[[continuous batching]]（decode 凑批）、[[chunked prefill]]（两阶段融合调度）、[[prefill-decode disaggregation]]（PD 分离）、[[GPU utilization]]（compute-bound vs memory-bound 判据）、[[batching tradeoff]]。
+> 关联：[[自注意力|attention]]（因果 mask 决定 prefill 能并行）、[[continuous batching]]（decode 凑批）、[[chunked prefill]]（两阶段融合调度）、[[PD分离|prefill-decode disaggregation]]（PD 分离）、[[GPU utilization]]（compute-bound vs memory-bound 判据）、[[batching tradeoff]]。
 ### 3.2 增量更新（append 语义）
 
 解码第 $t$ 步：
@@ -217,7 +217,7 @@ $$
 
 ### 3.4 KV cache 量化
 
-把 FP16 的 $K/V$ 存成 **FP8 / INT8 / INT4**，显存直接减半 / 减 4× / 减 8×。代价是精度损失（$K$ 对量化敏感因 attention score 放大误差，$V$ 相对鲁棒）。典型：FP8 KV 几乎无损，INT4 KV 需配 grouped-query attention + 细调。FP8 的不同格式（E4M3/E5M2）与缩放方案（per-tensor/per-token/delayed）详见 [[FP8量化方案]]；定点 INT8/INT4 的 [[量化]]（待展开，Chapter 1/2）。
+把 FP16 的 $K/V$ 存成 **FP8 / INT8 / INT4**，显存直接减半 / 减 4× / 减 8×。代价是精度损失（$K$ 对量化敏感因 attention score 放大误差，$V$ 相对鲁棒）。典型：FP8 KV 几乎无损，INT4 KV 需配 grouped-query attention + 细调。FP8 的不同格式（E4M3/E5M2）与缩放方案（per-tensor/per-token/delayed）详见 [[FP8量化方案]]；定点 INT8/INT4 的 [[整体目录#75. 量化|量化]]（待展开，Chapter 1/2）。
 
 ### 3.5 cache 管理策略
 
@@ -292,7 +292,7 @@ $$
 > - ❌ **"GQA 是把每个 head 的维度缩小"**——错。GQA 的 $d_{\text{head}}$ 与 MHA 相同，减的是**KV 头的个数**（多 Q 头共用一个 KV 头）。
 > - ❌ **"MQA cache 是 MHA 的 $1/n_h$ 是因为缩小了 $d_{\text{head}}$"**——错，是因为只剩 1 个 KV 头，元素数 $= 1 \cdot d_{\text{head}}$。
 >
-> 关联：[[attention]]（MHA/GQA/MQA 的定义与投影矩阵）、§4.3 GQA/MQA 对 cache 的影响。
+> 关联：[[自注意力|attention]]（MHA/GQA/MQA 的定义与投影矩阵）、§4.3 GQA/MQA 对 cache 的影响。
 
 用 $d_{\text{model}} = n_{\text{heads}} \cdot d_{\text{head}}$ 化简：
 
@@ -332,7 +332,7 @@ $$
 - **MQA**（Multi-Query）：所有 query head 共享 **1** 个 KV 头 → cache 缩 $\times \frac{1}{n_{\text{heads}}}$。
 - **GQA**（Grouped-Query）：分 $g$ 组，每组共享 1 KV 头（$g$ 个 KV 头）→ cache 缩 $\times \frac{g}{n_{\text{heads}}}$。
 
-Llama-2 70B / Llama-3 全系用 GQA，正是为压 KV cache 显存、提升 decode 吞吐。详见 [[attention]]（Chapter 2，待展开 / 已有）。
+Llama-2 70B / Llama-3 全系用 GQA，正是为压 KV cache 显存、提升 decode 吞吐。详见 [[自注意力|attention]]（Chapter 2，待展开 / 已有）。
 
 
 ## 5. 代码示例（可选
@@ -444,7 +444,7 @@ print(f"{kv_cache_bytes(32, 4096, 2048, 64, 2)/1e9:.1f} GB")   # ~68.7 GB
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[attention]]（自注意力机制，K/V 从哪来）、[[Transformer]]（整体结构）、[[混合精度训练|FP16/BF16 精度]]（决定 $p$）。
+- **上游（依赖）**: [[自注意力|attention]]（自注意力机制，K/V 从哪来）、Transformer（整体结构）、[[mixed precision training|FP16/BF16 精度]]（决定 $p$）。
 - **下游（应用）**: [[continuous batching]]（基于 KV cache 的迭代级调度）、[[prefix caching]]（复用公共前缀 KV）、[[speculative decoding]]（草稿模型也要写主模型 cache）、[[batching tradeoff]]（batch 大小受 KV 显存约束）、[[GPU utilization]]（decode 阶段带宽瓶颈在 cache 读取）、[[activation memory]]（KV 是激活显存的最大组成）。
 - **对比 / 易混**:
   - **KV cache vs 模型权重**：权重是共享参数（固定，推理时不改）；KV cache 是**每个请求独立**的激活（动态，随序列增长）。推理显存 = 权重 + 所有并发请求的 KV cache 之和。
@@ -508,4 +508,4 @@ decode 每步只算 1 个 token 的 forward（计算量极小），但要**读�
 | DeepSpeed-FastGen | Dynamic Splitfuse | prefill/decode 融合调度 |
 
 ---
-相关: [[推理优化]] | [[continuous batching]] | [[prefix caching]] | [[attention]] | [[activation memory]]
+相关: [[整体目录#25. 推理优化|推理优化]] | [[continuous batching]] | [[prefix caching]] | [[自注意力|attention]] | [[activation memory]]

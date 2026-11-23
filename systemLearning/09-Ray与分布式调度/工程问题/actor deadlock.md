@@ -1,7 +1,7 @@
 # actor deadlock
 
-> **所属章节**: [[工程问题]]
-> **所属模块**: [[09-Ray与分布式调度]]
+> **所属章节**: [[整体目录#30. 工程问题|工程问题]]
+> **所属模块**: [[整体目录#九、Ray / 分布式调度|09-Ray与分布式调度]]
 > **别名**: actor deadlock / actor 死锁 / 循环等待死锁
 > **难度**: 中高（需懂 [[actor model]] + 并发）
 
@@ -337,4 +337,4 @@ Ray 无内置分布式死锁检测。高级场景可用：周期性探活（acto
 actor 死锁是**分布式版本的线程死锁**：线程死锁是锁循环等待，actor 死锁是 actor 调用循环等待。Coffman 四条件相同。解法也类似（避免环、剥夺、检测恢复）。actor 死锁更难调试（跨进程跨节点）。
 
 ---
-相关: [[工程问题]] | [[actor model]] | [[remote function]] | [[task model]] | [[scheduling策略]] | [[task queue backlog]] | [[resource starvation]] | [[policy training (PT)]] | [[rollout worker]] | [[policy deployment (PD)]]
+相关: [[整体目录#30. 工程问题|工程问题]] | [[actor model]] | [[remote function]] | [[task model]] | [[scheduling策略]] | [[task queue backlog]] | [[resource starvation]] | [[policy training (PT)]] | [[rollout worker]] | [[policy deployment (PD)]]

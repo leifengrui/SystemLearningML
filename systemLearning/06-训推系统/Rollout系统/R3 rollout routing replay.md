@@ -1,7 +1,7 @@
 # R3 rollout routing replay
 
-> **所属章节**: [[Rollout系统]]
-> **所属模块**: [[06-训推系统]]
+> **所属章节**: [[整体目录#21. Rollout系统|Rollout系统]]
+> **所属模块**: [[整体目录#六、训推系统（Training System）|06-训推系统]]
 > **别名**: R3 / Rollout Routing Replay / Router Replay R3 / 训推路由对齐回放
 > **难度**: 中高级（需懂 [[MoE路由|Mixture-of-Experts 路由]] + RLHF rollout/训练双引擎架构 + PPO 重要性采样）
 > **来源**: Ma et al., *Stabilizing MoE Reinforcement Learning by Aligning Training and Inference Routers*, arXiv:2510.11370 (2025-10); 工程实现见 NeMo-RL / verl + vLLM·SGLang + Megatron。
@@ -35,34 +35,18 @@
 > rollout_routed_experts.shape == (len(tokens) - 1, num_layers, moe_router_topk)
 > dtype: int32
 > ```
-> - 第一维 `len(tokens)-1`：生成序列长度（去掉最后一个 token，它没有"被路由到下一步"的语义）。
-> - 第二维 `num_layers`：**全部 transformer 层**（含 dense 层，dense 层对应位用全 `-1` sentinel 占位，因为 dense 层没有 router）。
-> - 第三维 `moe_router_topk`：每 token 每层选 $K$ 个专家的编号。例如 Qwen3-30B-A3B 是 `(seq-1, 48, 8)`（48 层、topk=8）。
-> 这个 int32 张量就是"路由记录"，随轨迹一起从推理端流到训练端。
+> 三维语义（去掉最后一个 token、含 dense 层用 `-1` sentinel 占位、每层 TopK 编号）见 §3.4。例如 Qwen3-30B-A3B 是 `(seq-1, 48, 8)`。这个 int32 张量就是"路由记录"，随轨迹一起从推理端流到训练端。
 >
 > **3. 怎么记录（推理端，vLLM/SGLang）**
-> - **SGLang**（端到端原生支持）：启动加 `--enable-return-routed-experts`，引擎生成时把路由张量序列化成 base64 int32 buffer，放在响应的 `meta_info.routed_experts` 字段。rollout worker 直接取用。
-> - **vLLM**（需 patch）：启动加 `--enable-return-routed-experts` 开引擎内部捕获（`RoutedExpertsCapturer`，在 `FusedMoE` 首次 forward 时绑定）。但 HTTP `/inference/v1/generate` 默认不回显路由字段，要 patch 暴露两段：`prompt_routed_experts`（prompt 阶段路由，response 顶层）+ `choices[].routed_experts`（decode 阶段路由，每个 choice 内）。client 端把两段 `np.concatenate` 成完整张量。
-> - **关键坑**（见 §7 误区 5）：①捕获时机——vLLM 里 capturer 在 KV-cache init 时创建，但 `FusedMoE` 在 init 时 bind capture 会错过，要在首次 forward 延迟绑定；②EPLB——开专家并行负载均衡会把逻辑 ID 映成物理 ID，必须在 EPLB 映射**之前**捕获逻辑 ID；③dense 层偏移——用 router 的全局 `layer_number` 映射，别用局部 `i+offset`。
+> - **SGLang**（端到端原生支持）：启动加 `--enable-return-routed-experts`，路由张量放在响应的 `meta_info.routed_experts`。
+> - **vLLM**（需 patch）：同 flag 开引擎内部捕获，但 HTTP 层需 patch 暴露 `prompt_routed_experts` + `choices[].routed_experts` 两段，client 端 concatenate。
+> - 捕获时机、EPLB 逻辑 ID、dense 层偏移三个关键坑见 §7 误区 5；vLLM 还要 `--no-async-scheduling`。
 >
-> **4. 怎么传递（rollout→learner 的数据通路）**
-> 路由张量随轨迹走标准 RLHF 数据通路，但每一步都要**保 token 身份不变**：
-> ```
-> vLLM/SGLang 生成 → sample.rollout_routed_experts（rollout worker 塞入）
->   → TransferQueue（跨 worker 传输，token 对齐不能错位）
->   → packing（多条轨迹拼 batch，路由张量要按 token 顺序拼）
->   → context-parallel slicing（CP 切序列，路由张量要同步切）
->   → Megatron actor 前向
-> ```
-> 任一步把 token 和它的路由记录错位，R3 就失效（甚至比不开更糟）。NeMo-RL 有专门 checker 验证这条链路。
+> **4. 怎么传递（rollout→learner）**
+> 路由张量随轨迹走 TransferQueue → packing → CP slicing 到 Megatron（流水见 §3.4）。任一步把 token 和它的路由记录错位，R3 就失效（甚至比不开更糟）；NeMo-RL 有专门 checker 验证这条链路。
 >
 > **5. 怎么使用（训练端，Megatron）**
-> Megatron 的 `TopKRouter` 旁挂一个 `RouterReplay` 模块。前向到某 MoE 层时：
-> - 不调 `TopKRouter` 算 `I_train`；
-> - 从 `rollout_routed_experts` 张量取**当前 token、当前层**对应的那组专家索引，构造掩码 $I_{\text{infer}}$；
-> - 用 $I_{\text{infer}}$ 选专家，但 gating 仍用训练侧 logits 算：$g_{\text{replay}}=\text{softmax}(s_{\text{train}})\odot I_{\text{infer}}$（保梯度流，见 §3.3）。
-> - 缺失的路由条目（vLLM 偶尔返回不全）用全 `-1` sentinel，对这些 token 回退到 Megatron 自己的 router（局部 fallback，不整批禁用 R3），并记 `r3/routed_experts_fallback_token_route_fraction`（应≈0）。
-> - `RouterReplay` 在 **prev-logprob 阶段和 train 阶段都要装**（两处前向都用同一组路由）。
+> `TopKRouter` 旁挂 `RouterReplay`：不重算 `I_train`，直接安装 $I_{\text{infer}}$，gating 仍用 $g_{\text{replay}}=\text{softmax}(s_{\text{train}})\odot I_{\text{infer}}$ 保梯度（§3.3）。缺失条目用 `-1` sentinel、对这些 token 局部回退自有 router 并记 fallback 比例（应≈0）。`RouterReplay` 在 prev-logprob 阶段和 train 阶段都要装。
 >
 > **6. 落地步骤清单**
 > 1. 确认模型是 MoE（dense 不需要 R3）。
@@ -214,25 +198,15 @@ R3 不改 PPO/GRPO 算法本身，只改"训推前向怎么算 logprob"。在标
 
 ### 4.1 标准 MoE 前向（无 R3）
 
-单层、单 token，router 输入 $x$：
-
-$$
-s = x W_r,\quad I = \text{TopKMask}(s, K),\quad g = \text{softmax}(s)\odot I,\quad y = \sum_{i\in I} g_i E_i(x)
-$$
+单层、单 token：$s = x W_r,\ I = \text{TopKMask}(s, K),\ g = \text{softmax}(s)\odot I,\ y = \sum_{i\in I} g_i E_i(x)$（推导见 §3.1）。
 
 ### 4.2 训推 mask 不一致
 
-$$
-I_{\text{infer}} = \text{TopKMask}(s_{\text{infer}}),\quad I_{\text{train}} = \text{TopKMask}(s_{\text{train}}),\quad \Pr[I_{\text{infer}} \neq I_{\text{train}}] \approx 10\%
-$$
-
-（论文实测 Qwen3-30B-A3B，约 10% 的 router 训推选不同专家。）
+$I_{\text{infer}} = \text{TopKMask}(s_{\text{infer}}),\ I_{\text{train}} = \text{TopKMask}(s_{\text{train}})$；论文实测 Qwen3-30B-A3B 下 $\Pr[I_{\text{infer}} \neq I_{\text{train}}] \approx 10\%$（根因分析见 §3.2）。
 
 ### 4.3 R3 回放
 
-$$
-g_{\text{replay}} = \text{softmax}(s_{\text{train}}) \odot I_{\text{infer}},\quad y_{\text{replay}} = \sum_{i\in I_{\text{infer}}} g_{\text{replay},i}\, E_i(x_{\text{train}})
-$$
+$g_{\text{replay}} = \text{softmax}(s_{\text{train}}) \odot I_{\text{infer}},\ y_{\text{replay}} = \sum_{i\in I_{\text{infer}}} g_{\text{replay},i}\, E_i(x_{\text{train}})$（双目的见 §3.3）。
 
 梯度流：$\partial y_{\text{replay}}/\partial W_r$ 经 $\text{softmax}(s_{\text{train}})$ 回传（$I_{\text{infer}}$ 是常数掩码，不回传）；只对 $i\in I_{\text{infer}}$ 的专家 $E_i$ 有梯度。
 
@@ -337,7 +311,7 @@ print("与推理 mask 是否一致:", torch.equal(train_mask, infer_mask))
 - **对比 / 易混**:
   - **R3（跨引擎回放）vs R2（训练引擎内回放）**：R2 只在 Megatron 内部记录并回放路由，不解决推理→训练 gap；R3 跨引擎，直击根因。实测 R2 对 TIM 几乎无改善。
   - **R3 vs GSPO/TIS（算法层裁断）**：算法层靠 clip/丢弃超阈样本治标，TIM 涨快时样本丢光训练停摆；R3 不丢数据，从工程根因消除 mismatch。论文里 R3 在稳定性上优于 GSPO、TIS。
-  - **R3 的"路由回放" vs experience replay 的"经验回放"**：都叫 replay 但完全不同——R3 回放的是**MoE 专家选择掩码**（前向路由一致性），experience replay 回放的是**RL 轨迹**（样本复用，见 [[R3 误解纠正前内容|旧版误记]] 已废弃）。
+  - **R3 的"路由回放" vs experience replay 的"经验回放"**：都叫 replay 但完全不同——R3 回放的是**MoE 专家选择掩码**（前向路由一致性），experience replay 回放的是**RL 轨迹**（样本复用）。
   - **R3（训推前向一致）vs weight sync（训推权重一致）**：weight sync 保证两边权重 $\theta$ 相同（[[weight sync mechanism]]），R3 保证**即便权重相同、前向算出的专家选择也相同**。前者是参数一致，后者是计算路径一致，正交但都需做。
   - **R3 vs bitwise consistency**：逐 bit 一致（同实现、定 determinism）最彻底但性能开销大；R3 只对齐离散的专家选择，保留 softmax 数值自由度，是"够用且轻"的折中。
 
@@ -408,4 +382,4 @@ R3 是"前向路由一致"这一层，**不替代**上下的权重同步或数�
 - **从 MoE 路由推广到更一般的"训推离散选择"对齐**：任何训推两侧存在不连续选择（如量化区间选择、采样温度下的具体 token）的地方，都有类似的"记录-回放"思路。
 
 ---
-相关: [[Rollout系统]]、[[MoE路由]]、[[trajectory generation]]、[[rollout worker]]、[[weight sync mechanism]]、[[stale policy problem]]、[[PPO clipped objective]]、[[policy collapse]]、[[KL explosion]]、[[训推分离]]、[[asynchronous training]]
+相关: [[整体目录#21. Rollout系统|Rollout系统]]、[[MoE路由]]、[[trajectory generation]]、[[rollout worker]]、[[weight sync mechanism]]、[[stale policy problem]]、[[PPO clipped objective]]、[[policy collapse]]、[[KL explosion]]、[[训推分离]]、[[asynchronous training]]

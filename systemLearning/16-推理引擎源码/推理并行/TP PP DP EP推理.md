@@ -1,19 +1,19 @@
 # TP PP DP EP 推理
 
-> **所属章节**: [[推理并行]]
-> **所属模块**: [[16-推理引擎源码]]
+> **所属章节**: [[整体目录#73. 推理并行|推理并行]]
+> **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: 推理并行 / inference parallelism / TP 推理 / PP 推理 / DP 推理 / EP 推理 / vLLM TP / SGLang PD 分离 / expert parallel 推理 / 张量并行推理
 > **难度**: 中高（需懂 [[Tensor Parallel]] + [[Pipeline Parallel]] + [[Data Parallel]] + [[专家并行]] + [[MoE]] + [[MoE路由]] + [[worker与executor]] + [[model runner]]）
 
 
 ## 1. 一句话定义
 
-**推理并行** 是把一个 LLM 推理请求的**算子/权重/请求**分布到多 GPU 上执行的方式，主流有四种维度：**TP（张量并行，把每层权重列/行切分到多卡，每卡算一片，linear 后 all-reduce 聚合）**、**PP（流水线并行，按 layer 把模型切多段，跨节点，每段一卡/几卡，激活跨段传递）**、**DP（数据并行，多副本各自服务不同请求，forward 间零通信，最简单的纯扩吞吐）**、**EP（专家并行，MoE 的 expert 切到多卡，token 经 All-to-All 派发到目标 expert 所在卡算完再收回）**。与训练侧**"DP 为主流"**相反，推理侧**"TP 为主流"**——因为推理权重冻结、无梯度反向通信，且 TP 的 all-reduce 在 decode（seq=1）时通信量极小（仅 `batch×1×hidden`），而单请求往往放不下一卡需切分权重，TP 既能让单请求用多卡降延迟、又能切权重放得下，是"装得下 + 单请求加速"的最优解；DP 在推理是"装下之后纯堆副本扩吞吐"的叠加项，不能帮装下。vLLM 用 `--tensor-parallel-size`（`-tp`）/`--pipeline-parallel-size`（`-pp`）/`--data-parallel-size`（`-dp`）/`--enable-expert-parallel`（EP）控制这四维；SGLang 除 TP/EP 外，**PD 分离**（prefill/decode 池分离）是**部署架构维度**而非这里的"模型切分并行维度"，但常与 TP/EP 组合部署。
+**推理并行** 是把一个 LLM 推理请求的**算子/权重/请求**分布到多 GPU 上执行的方式，主流四种维度：**TP（张量并行，把每层权重列/行切分到多卡，每卡算一片，linear 后 all-reduce 聚合）**、**PP（流水线并行，按 layer 把模型切多段，跨节点，激活跨段传递）**、**DP（数据并行，多副本各自服务不同请求，forward 间零通信）**、**EP（专家并行，MoE 的 expert 切到多卡，token 经 All-to-All 派发到目标 expert 所在卡算完再收回）**。与训练侧"DP 为主流"相反，推理侧"TP 为主流"（根因见 2.5）。vLLM 用 `--tensor-parallel-size`（`-tp`）/`--pipeline-parallel-size`（`-pp`）/`--data-parallel-size`（`-dp`）/`--enable-expert-parallel`（EP）控制这四维；SGLang 的 **PD 分离**是部署架构维度而非模型切分并行维度，但常与 TP/EP 组合部署。
 
 > [!note] 三句话定位
 > - **是什么**：把推理的权重/算子/请求/专家分布到多卡。TP 切权重列行、PP 切层、DP 堆副本、EP 切专家。四维正交可组合。
-> - **为什么 TP 主流**：推理权重冻结无梯度通信；TP all-reduce 在 decode 通信量极小（`B×1×H`）；单请求放不下需切权重，TP 既装得下又单请求加速。DP 是装下后扩吞吐的叠加。
-> - **与训练侧区别**：训练侧 DP 主流（梯度 all-reduce 被大批 token 摊薄，compute:comm 比高），推理侧 TP 主流（DP 零通信但帮不了装下，TP 才能切权重装下 + 单请求多卡）。这是两边并行选型分叉的根因。
+> - **为什么 TP 主流**：推理权重冻结无梯度通信；TP all-reduce 在 decode 通信量极小（`B×1×H`）；TP 既装得下又单请求加速。DP 是装下后扩吞吐的叠加。
+> - **与训练侧区别**：训练 DP 主流（梯度 all-reduce 被大批 token 摊薄），推理 TP 主流。两边选型分叉的根因见 2.5。
 
 
 ## 2. 为什么需要它（动机与背景）
@@ -39,9 +39,6 @@ MoE 模型（如 DeepSeek-V3，671B、每层 256 expert）的**全部 expert 权
 训练要**反向传播**：DP（DDP）每卡算不同数据，反向时 all-reduce **全模型梯度**（通信量 = 模型大小）。但训练 batch/seq 大，算力（`6×batch×seq×params`）远大于通信（`2×params`），compute:comm 比高，DP 最高效。TP 训练要每层 forward+backward 都 all-reduce（次数多、且 backward 翻倍），故训练只在装不下时才上 TP。
 
 推理**无反向**：DP 零通信（forward 各算各的，不 sync），看似最优。但 DP 帮不了"装下"（要复制，更费显存），也帮不了"单请求低延迟"。所以推理**先用 TP 切权重装下 + 单请求多卡**，**再用 DP 堆副本扩吞吐**。TP 在 decode 的 all-reduce 通信量 `B×1×H` 极小（seq=1），开销可忽略，这是 TP 在推理"便宜"的关键。
-
-> [!tip] 一句话记牢
-> 训练侧 DP 主流（梯度通信被大批 token 摊薄）；推理侧 TP 主流（无梯度通信 + TP decode 通信极小 + TP 能装下能单请求加速；DP 是装下后的吞吐叠加项）。
 
 
 ## 3. 核心概念详解
@@ -358,7 +355,7 @@ class RowParallelLinear:
 - **上游（依赖）**: [[Tensor Parallel]]（Megatron 列/行并行算法）、[[Pipeline Parallel]]（按层切）、[[Data Parallel]]（副本）、[[专家并行]]（MoE expert 切）、[[MoE]] / [[MoE路由]]（EP 的 gate + 派发）、[[worker与executor]]（TP/PP worker 的封装）、[[model runner]]（每卡 runner 跑自己那片）、[[NCCL通信拓扑]]（all-reduce / All-to-All 后端）、[[alpha-beta性能模型]]（通信公式）。
 - **下游（应用）**: vLLM/SGLang 多卡推理 serving、超大模型部署、MoE 推理、单请求低延迟、PD 分离池内 TP/EP 组合、[[goodput]]（并行选型影响吞吐与延迟）、[[TTFT与TPOT]]（TP 降单请求延迟）。
 - **对比 / 易混**:
-  - **推理并行 vs 训练并行**：训练侧 DP 主流（梯度通信被大批 token 摊薄）；推理侧 TP 主流（无梯度通信 + TP decode 通信极小 + TP 能装下能降单请求延迟）。见 4.2/4.3 推导。
+  - **推理并行 vs 训练并行**：训练 DP 主流、推理 TP 主流，根因与推导见 2.5 与 4.2/4.3。
   - **TP vs [[Pipeline Parallel]]**：TP 切每层权重（all-reduce），PP 切层（P2P + bubble）。TP 通信频繁但每步小、单机 NVLink 友好；PP 通信少但有 bubble、跨节点才用。
   - **TP vs [[专家并行]]**：TP 切 head/hidden 维（dense 层），EP 切 expert 维（MoE 层）。正交，可组合（expert 内仍 TP）。
   - **DP 推理 vs DP 训练**：训练 DP 要 all-reduce 梯度；推理 DP 零通信。同名不同本。
@@ -375,7 +372,7 @@ class RowParallelLinear:
 > decode 时 `S=1`，all-reduce 消息 `B·H` 极小（MB 级），在 NVLink 上微秒级，**几乎免费**。贵的是 prefill 时 `S=L_p`，但 chunked prefill 切块后也变小。TP 推理"贵"是相对训练的误解。
 
 > [!warning] 误区 3：DP 能帮装下大模型
-> DP 是**复制**模型，每卡一份完整权重，更费显存。装不下要用 TP/PP/EP **切分**。DP 只在装下后扩吞吐。
+> DP 是**复制**模型（见 2.1/4.3），装不下必须用 TP/PP/EP **切分**。
 
 > [!warning] 误区 4：TP size 可以任意大
 > 受 **GQA 的 `num_kv_heads`** 约束（KV head 不够会被迫复制）。也受单机 GPU 数、NVLink 拓扑约束。跨节点 TP 性能差（all-reduce 走 IB），跨节点应改 PP。
@@ -383,13 +380,10 @@ class RowParallelLinear:
 > [!warning] 误区 5：PP 推理和 PP 训练一样高效
 > PP 训练靠大 micro-batch 数填满流水线掩盖 bubble；推理 batch 小、延迟敏感，bubble 暴露。故 PP 推理少用，只在超大模型跨节点时用。
 
-> [!warning] 误区 6：PD 分离是一种并行维度
-> PD 分离是**部署架构**（prefill/decode 池分离），不切模型权重，与 TP/PP/DP/EP 正交。PD 池内仍可开 TP/EP。
-
-> [!warning] 误区 7：EP 的 All-to-All 和 TP 的 all-reduce 通信量同阶
+> [!warning] 误区 6：EP 的 All-to-All 和 TP 的 all-reduce 通信量同阶
 > EP 是 **All-to-All（全互联）**，每对节点都可能传，对网络拓扑敏感（需 NVSwitch/All-to-All 优化）；TP 是 **all-reduce（ring/tree）**，对单机 NVLink 友好。EP 跨节点更挑网络。
 
-> [!warning] 误区 8：开了 EP 就不用 TP
+> [!warning] 误区 7：开了 EP 就不用 TP
 > EP 切 expert 维，TP 切 head/hidden 维，**正交可组合**。MoE 模型可同时 EP（切 expert）+ TP（切每个 expert 的权重列/行）。vLLM 的 `--enable-expert-parallel` 控制 MoE 层是否走 EP，dense 层仍 TP。
 
 
@@ -413,4 +407,4 @@ vLLM 的 `--kv-transfer-config` 与 SGLang 的 PD 分离都涉及跨实例 KV ca
 
 ---
 
-相关: [[Tensor Parallel]] | [[Pipeline Parallel]] | [[Data Parallel]] | [[专家并行]] | [[PD分离]] | [[continuous batching的调度实现]] | [[model runner]] | [[worker与executor]] | [[KV cache management]] | [[MoE]] | [[MoE路由]] | [[grouped GEMM]] | [[PagedAttention]] | [[chunked prefill]] | [[TTFT与TPOT]] | [[goodput]] | [[NCCL通信拓扑]] | [[alpha-beta性能模型]] | [[16-推理引擎源码]]
+相关: [[Tensor Parallel]] | [[Pipeline Parallel]] | [[Data Parallel]] | [[专家并行]] | [[PD分离]] | [[continuous batching的调度实现]] | [[model runner]] | [[worker与executor]] | [[KV cache management]] | [[MoE]] | [[MoE路由]] | [[grouped GEMM]] | [[PagedAttention]] | [[chunked prefill]] | [[TTFT与TPOT]] | [[goodput]] | [[NCCL通信拓扑]] | [[alpha-beta性能模型]] | [[整体目录#十六、推理引擎源码|16-推理引擎源码]]

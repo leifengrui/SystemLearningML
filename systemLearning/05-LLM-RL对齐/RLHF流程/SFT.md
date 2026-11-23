@@ -1,7 +1,7 @@
 # SFT
 
-> **所属章节**: [[RLHF流程]]
-> **所属模块**: [[05-LLM-RL对齐]]
+> **所属章节**: [[整体目录#16. RLHF流程|RLHF流程]]
+> **所属模块**: [[整体目录#五、LLM RL（RLHF / RLAIF）|05-LLM-RL对齐]]
 > **难度**: 中等（RLHF 的起点，工程成熟但细节多）
 
 ## 1. 一句话定义
@@ -99,7 +99,7 @@ SFT 本身就是一种**对齐**（alignment）：把续写模型对齐成"有�
 
 - **Instruction tuning**：SFT 的同义词，强调用指令数据；
 - **Chain-of-Thought SFT (CoT-SFT)**：示范含推理过程，教模型"想一步答一步"；
-- **Constitutional AI (CAI) / RLAIF**：用 AI（而非人工）生成 SFT 数据或偏好，降低人工成本（[[RLAIF]] 待展开）；
+- **Constitutional AI (CAI) / RLAIF**：用 AI（而非人工）生成 SFT 数据或偏好，降低人工成本（RLAIF 待展开）；
 - **多阶段 SFT**：先通用 SFT，再领域 SFT（代码/数学），分层对齐。
 
 ## 4. 数学原理 / 公式
@@ -255,4 +255,4 @@ Anthropic 的 CAI/RLAIF：用 AI（更强模型）生成 SFT 数据或偏好标�
 好的 SFT 不仅学会具体示范，还**泛化到未见过的指令**（"instruction generalization"）。关键：数据多样性（覆盖多种任务类型）+ 模板多样性 + 适度规模。单一任务 SFT 会过拟合到该任务。
 
 ---
-相关: [[RLHF流程]]、[[Reward Model]]、[[PPO optimization]]、[[KL penalty与KL control]]、[[DPO]]、[[IPO]]、[[exposure bias]]、[[nn.Module]]、[[损失函数分类]]、[[REINFORCE]]
+相关: [[整体目录#16. RLHF流程|RLHF流程]]、[[Reward Model]]、[[PPO optimization]]、[[KL penalty与KL control]]、[[DPO]]、[[IPO]]、[[exposure bias]]、[[nn.Module]]、[[损失函数分类]]、[[REINFORCE]]

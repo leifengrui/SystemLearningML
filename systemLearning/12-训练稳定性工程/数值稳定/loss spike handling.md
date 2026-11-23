@@ -1,7 +1,7 @@
 # loss spike handling
 
-> **所属章节**: [[数值稳定]]
-> **所属模块**: [[12-训练稳定性工程]]
+> **所属章节**: [[整体目录#37. 数值稳定|数值稳定]]
+> **所属模块**: [[整体目录#十二、训练稳定性工程|12-训练稳定性工程]]
 > **别名**: loss spike handling / loss spike / loss 飙升 / 训练发散 / spike recovery
 > **难度**: 中（需懂 [[gradient explosion and vanishing]] + LLM 训练 + 数值稳定性）
 
@@ -279,4 +279,4 @@ LLM 训练的 lr schedule（warmup + cosine decay）：
 前期 warmup 防早期 spike，后期 decay 防晚期 spike。peak 阶段最易 spike，需 clip + watchdog。
 
 ---
-相关: [[数值稳定]] | [[gradient explosion and vanishing]] | [[KL divergence control]] | [[clipping strategies]] | [[warmup]] | [[reward normalization]] | [[entropy regularization]] | [[混合精度]] | [[optimizer state memory]] | [[attention]] | [[nsys]] | [[torch profiler]]
+相关: [[整体目录#37. 数值稳定|数值稳定]] | [[gradient explosion and vanishing]] | [[KL divergence control]] | [[clipping strategies]] | [[warmup]] | [[reward normalization]] | [[entropy regularization]] | [[mixed precision training|混合精度]] | [[optimizer state memory]] | [[自注意力|attention]] | [[nsys (Nsight Systems)|nsys]] | [[torch profiler]]
