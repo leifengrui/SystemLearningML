@@ -4,22 +4,22 @@
 > **所属模块**: [[整体目录#八、推理系统（Inference System）|08-推理系统]]
 > **别名**: speculative decoding / 推测解码 / 投机解码 / speculative sampling
 > **难度**: 高（需懂 [[KV cache management]] + 拒绝采样 + 分布对齐）
-> **2026 生产默认**: EAGLE-3 / EAGLE-3.1
+> **主要示例**: EAGLE-3
 
 > [!note] 解答：已按批注重写——以 EAGLE-3 为主线重新整理整篇
 > 原批注（重写整篇以 EAGLE-3 为主线、可联网）已处理。本次重写以 **EAGLE-3 为主线**重组全文：§2.3 给出演进脉络，§3 以 EAGLE 系列演进（feature 预测→动态树→token+多层 hidden+training-time test）为骨架讲核心概念，§8 整合 2024–2026 联网调研的工程实践、框架支持、RL rollout（verl-SpeCo 等）与训推一致性关系。经典 draft+verify 接受-拒绝原理作为 EAGLE-3 的理论基础在 §3.1/§4 保留。联网来源见 §8.7。
 
 ## 1. 一句话定义
 
-**speculative decoding（推测解码）** 是 LLM 推理的**无损加速**技术：用一个轻量 **draft** 快速串行生成 $k$ 个候选 token，再用大 **target model** **一次 forward 并行验证**这 $k$ 个候选（按 target 分布接受-拒绝），把"每步生成 1 token"加速到"每轮 $\approx k \cdot \text{接受率}$ 个 token"，且**输出分布严格等于纯 target 采样**（lossless）。由 Leviathan et al. 2023（Google）与 Chen et al. 2023（DeepMind）独立提出。
+**speculative decoding（推测解码）** 由轻量草稿器先提议候选，再由目标模型并行求出各位置的条件分布，按规则提交连续前缀并由目标模型补一枚 token。严格的接受-拒绝及校正保留目标采样分布。早期方法用独立小模型串行草拟，后续也有树、块并行与半自回归草稿。完整演进、接受长度和耗时公式见 [[投机解码演进与源码导学]]。
 
 > [!note] 三句话定位
 > - **是什么**：小模型先猜、大模型并行验、按概率接受-拒绝。
 > - **为什么**：大模型 decode 是 memory-bound，单步算力闲置；用小模型猜 + 大模型一次并行验，摊薄访存成本。
 > - **关键性质**：lossless——输出分布严格等于 target 模型分布（不是"近似无损"，是数学上严格相等）。
 
-> [!tip] 2026 年的生产形态：EAGLE-3
-> 经典 speculative 用独立小 draft model，但 2026 年生产默认已收敛到 **EAGLE-3**：不再用独立小模型，而是在 target 上挂一个**轻量 draft head**，让它预测 target 的内部 hidden state 轨迹（而非离散 token），用**动态草稿树**一次 forward 验证多分支，接受率达 70–80%，加速 3.5–4×（13B 上 5.6× vs vanilla），几乎不占额外 VRAM，预训练 head 拿来即用。本文以 EAGLE-3 为主线，经典两阶段原理作为它的理论基础先讲清。
+> [!tip] EAGLE-3
+> EAGLE-3 使用 target 的多层 hidden state 作为 draft 输入，并直接训练 token 预测；候选树可由 target 并行验证。收益和额外显存随模型、草稿器、负载及硬件变化。 [EAGLE-3 论文](https://arxiv.org/abs/2503.01840)
 
 > [!note] 解答：细说 EAGLE-3 的四个概念——target / 轻量 draft head / hidden state / 一次验证多分支
 > 你问的四个点正是理解 EAGLE-3 的"四块拼图"，结论先行：
@@ -64,7 +64,7 @@
 > | draft 词表 | 32000（target 可能 151552） | draft 用缩小词表，再映射回 target 词表 |
 > | checkpoint 大小 | **~1.2GB** | vs target 8B 的 ~16GB，约 1/13 |
 >
-> **为什么"轻量"**：① 只有 1 层 decoder（target 是 32 层）；② 参数量是 target 的几十分之一；③ 复用 target 的 hidden state 作输入，不用自己从头算 embedding；④ draft 的 LM head 用缩小词表（32k vs 151k）；⑤ 预训练 head 已发布（RedHatAI speculator models collection，覆盖 Llama-3/Qwen3/gpt-oss/gemma-4/Llama-4-Maverick），拿来即用。它"轻"到几乎不占额外 VRAM（1–2GB），所以能几乎免费地挂上去。
+> **为什么"轻量"**：上例的 draft 只有一层 decoder，参数量小于 target，但仍需存放 draft 权重和缓存。实际额外显存由 draft 配置、精度和实现决定。
 >
 > > [!warning] draft head 绑定单一 target
 > > 这个 head 是针对**某个具体 target** 训的（学到该 target 的内部 feature 轨迹）。`EAGLE3-LLaMA3.1-Instruct-8B` 只能配 Llama-3.1-8B，换 target 必须换/重训 head。这也是为什么预训练 head 只覆盖主流模型。
@@ -81,7 +81,7 @@
 > 2. **EAGLE-3 抓 target 的 3 个层**——**early（如第 2 层）/ mid（N//2）/ late（N-3）**——的 hidden state，concat 成 $3k$ 维，经一个 FC 投影回 $k$ 维得到 $g$，融合了低/中/高三级语义信息，给 draft 更丰富的 target 内部轨迹。
 > 3. **training-time test**：训练 draft 时就模拟"多步自回归 + 把 draft 自己上一步的输出 $a_{t+1}$ 当下一步输入"（而不是只喂 target 的真实 feature），让 draft 学会处理自己生成时的误差累积，而非只在"喂真实 feature"的温室里训。
 >
-> 一句话：**hidden state = target 内部层的连续向量表示；EAGLE-3 从 3 个层抓它融合后喂给 draft，让 draft 预测 target 的内部轨迹而不是硬猜离散 token，接受率因此飙升。**
+> 一句话：**hidden state 是 target 内部层的连续向量表示；EAGLE-3 融合多层表示作为 draft 输入，直接预测 token。**
 >
 > ### 四、为什么一次 forward 能验证多分支——tree attention 的核心
 > 这是 speculative decoding 最反直觉的一点。直觉上"分支 A 的 token 怎么能和分支 B 的 token 一起算，它们语境不同啊"。答案：**用定制的 attention mask（tree attention mask）让每个 token 只能看见自己的祖先链，看不见其他分支**，于是把整棵树塞进一次 forward 也不会信息泄漏。
@@ -164,12 +164,12 @@ speculative decoding 在 2024–2026 快速演进，主线趋势：**独立 draf
 | **vanilla speculative** (Leviathan/Chen) | 2023 | 小 draft model 串行猜 + 大模型并行验 + 拒绝采样保证无损 | 2.0–2.8× | 经典基线，需独立 draft model；论文精读见 [[投机解码原论文精读]] |
 | **Medusa** (Cai et al.) | 2024 | 在 target 上接 **K 个并行预测头**，每头预测 +1/+2/.../+K 位置 token，一次 forward 出 K 候选；tree attention 验证 | 1.8–2.5× | 接受率 50–65%，**正被 EAGLE 取代**，但架构简单、HF/vLLM 原生支持 |
 | **EAGLE-1** (Li et al.) | 2024 | 关键洞察：draft 不预测离散 token，**预测 target 倒数第二层 hidden state（feature）**——feature 连续平滑远比 token 可预测；1 FC + 1 decoder layer 的轻量 head，复用 target 的 LM head 解码 draft token；保持无损 | 2.5–3× | 接受率 70–80%，显著高于 Medusa |
-| **EAGLE-2** | 2024 | 在 EAGLE-1 上加 **dynamic draft tree**：不再固定线性猜 K 个，按 target confidence 动态展开候选树，一次 forward 验证多分支 | 3.0–3.5× | 主流生产方法之一 |
-| **EAGLE-3** (arXiv:2503.01840) | 2025 | **放弃 feature 预测，改回直接 token 预测**，但用**多层 hidden state 聚合**（不只顶层）+ training-time test（训练时就对齐 target 内部轨迹），接受率再上一个台阶 | 3.5–4×（13B 上 5.6× vs vanilla） | **2026 生产默认**，预训练 head 已发布（Llama-3/Qwen3/gpt-oss/gemma-4 等） |
+| **EAGLE-2** | 2024 | 使用 draft 的 confidence 动态展开候选树，target 并行验证多分支 | 取决于实验设置 | 参考 EAGLE-2 论文 |
+| **EAGLE-3** (arXiv:2503.01840) | 2025 | 直接 token 预测，结合多层 hidden state 聚合和 training-time test | 取决于实验设置 | 需要与 target 匹配的 draft |
 | **EAGLE-3.1** (vLLM blog 2026-05) | 2026 | EAGLE 团队 + vLLM + TorchSpec 协作：FC normalization、post-norm hidden-state feedback、TorchSpec 训练管线，提升鲁棒性与跨模型泛化 | — | vLLM 主推 |
 
-> [!note] 为什么 EAGLE 系列赢了
-> 2026 年所有生产指南（localaimaster / inference.net / vizuara）结论一致：**新部署直接上 EAGLE-3**，其他方法基本只剩历史/niche 价值。理由：①接受率最高（每轮验出最多 token）；②几乎不占额外 VRAM（小 head 而非第二模型）；③无 tokenizer 匹配问题（draft token 经 target 的 LM head 解码）；④预训练 head 已发布拿来即用；⑤vLLM 一行 `--speculative-config` 即开。EAGLE-3 的限制：draft head **绑定单一 target**（学到该 target 的内部 feature 轨迹），换 target 必须换 head；小 target + 快 GPU 是"难场景"（8B 在快卡上 decode 本身就快，memory-bandwidth 余量小，draft 自己的 forward 吃掉大部分收益），EAGLE-3 在 **70B+ 大 target** 上收益更大（~4×）。
+> [!note] 选型依据
+> 对比加速方法时固定 target、硬件、输入输出长度、并发和采样配置，分别测量延迟、吞吐、接受长度与显存。draft 需要与 target 和推理引擎兼容。
 
 
 ## 3. 核心概念详解（以 EAGLE-3 为主线）
@@ -208,17 +208,17 @@ target 对序列 $[\text{prefix}, x_1, \dots, x_k]$ 做一次 forward，得到�
 
 ### 3.3 EAGLE-3：改回 token + 多层 hidden 聚合 + training-time test
 
-EAGLE-3（arXiv:2503.01840, 2025）是当前生产默认，相对 EAGLE-1/2 的关键改动：
+EAGLE-3（arXiv:2503.01840, 2025）相对 EAGLE-1/2 的关键改动：
 
 1. **放弃 feature 预测，改回直接 token 预测**：EAGLE-1 预测 feature 再经 target LM head 解码，EAGLE-3 直接让 draft head 输出 token logits（但仍用 target 的多层 hidden state 作输入），省去 feature→LM head 的环节，draft 更直接、训练更稳。
 2. **多层 hidden state 聚合**：不只取 target 倒数第二层，而是**聚合 target 多个层的 hidden state**（用 FC 层投影拼接），给 draft 更丰富的 target 内部信息，提升对齐度。
-3. **Training-time test（训练时就对齐 target 内部轨迹）**：训练 draft head 时不只看最终 token loss，还让 draft 在训练时就经历 target 的内部前向轨迹（"test-time"信息进训练），让 draft 学到的不是"表面模仿 token"而是"复现 target 的推理路径"，接受率再上一个台阶。
+3. **Training-time test**：训练时模拟多步 draft 生成，让后续步接收先前 draft 输出，减轻训练输入与推测生成输入之间的差异。 [EAGLE-3 论文](https://arxiv.org/abs/2503.01840)
 
-结果：13B 模型上 5.6× vs vanilla、1.8× vs EAGLE-1；接受率显著高于 EAGLE-1/2。预训练 EAGLE-3 head 已发布（Llama-3.1-8B、Qwen3-8B、gpt-oss-20b、gemma-4-31B、Llama-4-Maverick 等，RedHatAI speculator models collection），拿来即用。
+论文在特定模型与任务上报告加速收益，实际结果取决于 target、draft、硬件和负载。 [EAGLE-3 论文](https://arxiv.org/abs/2503.01840)
 
 ### 3.4 动态草稿树（EAGLE-2/3）
 
-EAGLE-2 引入、EAGLE-3 继承的 **dynamic draft tree**：不再固定线性猜 $k$ 个 token（一条链），而是按 target 的 confidence **动态展开候选树**——高 confidence 的位置多展开几个分支，一次 target forward 用 tree attention 验证整棵树的所有分支。
+EAGLE-2 引入、EAGLE-3 继承的 **dynamic draft tree**：按 draft 的 confidence 动态展开候选树，再用 target forward 和 tree attention 验证候选分支。
 
 - 等效 $k$ 更大但显存预算不变（树共享前缀）。
 - 高 confidence 路径接受率高，低 confidence 早停，减少浪费。
@@ -233,13 +233,13 @@ EAGLE-2 引入、EAGLE-3 继承的 **dynamic draft tree**：不再固定线性�
 通过接受-拒绝 + 重采样的修正，最终每个 token 的输出分布**严格等于** target 分布 $p$（证明见 §4.3）。所以 speculative decoding 不是"近似无损"，而是**数学上严格无损**——用 speculative 与纯 target 采样，得到的序列分布完全相同（只是具体随机数不同）。
 
 > [!warning] 无损性的边界（RL 场景）
-> 经典 spec decode 数学上无损（输出分布 = target），但**draft head 训练后冻结、target 在 RL 中演化**会破坏这个保证的工程意义——draft 提的候选经 target 验证仍无损，但 acceptance 掉 = 退化为接近 vanilla 速度。verl-SpeCo 的协同训练正是为维持高 acceptance（见 §8.4）。
+> RL 更新 target 后，固定 drafter 与当前策略的分布可能逐渐偏离，接受率和速度收益随之下降。用实际提议分布和当前 target 分布做精确验证与校正时，输出仍服从当轮 target。verl-SpeCo 用协同训练改善接受率（见 §8.4）。
 
 ### 3.7 方法家族对比（EAGLE-3 之外还有什么）
 
 | 方法 | draft 来源 | 速度 | 训练 | 最佳场景 |
 |---|---|---|---|---|
-| **EAGLE-3** | target 上的轻量 head（预测 token+多层 hidden） | 3.5–4× | 需训 head（预训练版可即用） | **生产默认**，支持的主流模型 |
+| **EAGLE-3** | 多层 hidden 输入，draft 预测 token | 取决于负载 | 需匹配 target 的 draft | 推理引擎需要支持该架构 |
 | **EAGLE-2** | target 上的轻量 head（预测 feature+动态树） | 3.0–3.5× | 需训 head | EAGLE-3 不可用时的备选 |
 | **Medusa** | target 上 K 个并行头 | 1.8–2.5× | fine-tune 1–2 GPU-day | 想要简单架构、无 EAGLE head |
 | **vanilla** | 独立同族小模型 | 2.0–2.8× | 无 | target 有强小兄弟（Llama-70B+Llama-8B） |
@@ -453,7 +453,7 @@ llm = LLM("meta-llama/Llama-3.1-8B-Instruct", speculative_config=spec_cfg)
 > 不是近似，是**严格无损**。通过接受-拒绝 + $(p-q)_+$ 重采样，输出分布数学上等于 target 分布 $p$（§4.3 证明）。同一 prompt 采样，speculative 与纯 target 得到的序列分布完全相同（仅随机数不同）。它加速但不改变输出质量。
 
 > [!warning] 误区 2：以为任意小模型都能当 draft
-> draft 必须与 target **分布相近**（高 $\alpha$）才有正收益。若 draft 太弱（$\alpha$ 低），接受率低，draft 的 $k$ 步开销纯浪费，甚至负优化。经典 vanilla 要求同 tokenizer、同训练数据、规模适配（7B target 配 1B draft，70B 配 7B）；EAGLE-3 用 target 自己的 hidden state 训 draft head，天然对齐，这也是它接受率高的根因。
+> draft 的分布越接近 target，通常越有利于接受候选。实际收益还取决于 draft 开销、验证成本与负载。经典算法要求概率定义在相同 token 空间，draft 与 target 的训练数据不必相同。
 
 > [!warning] 误区 3：以为 EAGLE-3 的 draft head 通用
 > EAGLE-3 的 draft head **绑定单一 target**——它学到的是该 target 的内部 feature 轨迹。`EAGLE3-LLaMA3.1-Instruct-8B` 只能配 Llama-3.1-8B，换 target 必须换/重训 head。预训练 head 已覆盖主流模型（Llama-3/Qwen3/gpt-oss/gemma-4/Llama-4-Maverick），冷门模型要自己训。
@@ -468,7 +468,7 @@ llm = LLM("meta-llama/Llama-3.1-8B-Instruct", speculative_config=spec_cfg)
 > 8B 在快卡（H100）上 decode 本身就快（~45 tok/s），memory-bandwidth 余量小，draft head 自己的 forward 吃掉大部分收益，EAGLE-3 经济性远不如 70B（ Published ~2.4× for 8B vs ~4× for 70B）。小模型快卡是"难场景"，先量化再开。
 
 > [!warning] 误区 7：RL 中 weight sync 后忘重载 draft
-> [[weight sync mechanism]] 推新 $\theta$ 给 target 后，EAGLE draft head 若还指向旧 $\theta$ 的 feature 轨迹，acceptance 崩 + 输出偏差。verl PR #5925 的关键 fix：sync 后必须**重载 draft model 权重 + 重建 RoPE cos_sin cache**，否则 draft 跑飞（见 §8.4）。
+> [[weight sync mechanism]] 推新 $\theta$ 给 target 后，draft 与 target 不匹配可能降低接受率。权重和 cache 的生命周期应按引擎与部署版本核验；精确接受-拒绝算法在正确使用 target 概率时保留 target 分布（见 §8.4）。 [vLLM 生命周期讨论](https://github.com/vllm-project/vllm/issues/48296)
 
 
 ## 8. 延伸细节
@@ -503,7 +503,7 @@ EAGLE-3.1（vLLM blog 2026-05-26）是 EAGLE 团队 + vLLM + TorchSpec 三方协
 speculative decoding 在 **RL post-training** 里的应用是 2026 年新热点：RL rollout 阶段生成量巨大（PPO/GRPO 每 step 采成千上万条 response），加速 rollout 直接降 RL 训练墙钟时间。关键进展：
 
 1. **verl + EAGLE/EAGLE-3 rollout 加速**（verl PR #5925）：在 vLLM rollout 里挂 EAGLE-3 draft model，实测 **rollout 提速 ~15%**（qwen3-8b + RedHatAI/Qwen3-8B-speculator.eagle3）。
-   - **关键工程坑**：① actor weight sync 后必须**重载 draft model 权重**；② 重载后**重建 RoPE cos_sin cache**，否则 draft 跑飞；③ 加 rollout 侧 spec decode 指标（acceptance rate、mean acceptance length）便于训练时监控。
+   - **关键工程坑**：① 检查 actor 更新后 draft 的加载、常驻和同步策略；② 检查对应版本的 RoPE cache 生命周期；③ 监控 acceptance rate 与 mean acceptance length。
    - **已知问题**：policy drift 后 draft acceptance 会掉（step 100-120 可能 reward collapse），draft 需随训练更新而非静态。
 
 2. **verl-SpeCo**（verl 主仓 2026-06 pre-release）：**co-training framework for speculative decoding across RL training and inference**——在 RL 训练过程中**协同训练 draft model**，让 draft 在 policy 演化时保持对齐、训练后直接复用于加速 serving。核心解决"静态 draft 在 policy drift 后 acceptance 掉"的痛点。仓库 verl-project/verl-SpeCo。**完整展开见 [[verl-SpeCo]]**（三 hook Collect/Train/Publish、hidden states 两来源、各 drafter loss、publish 版本检查、benchmark）。
@@ -518,9 +518,9 @@ speculative decoding 在 **RL post-training** 里的应用是 2026 年新热点�
 
 speculative decoding 在 RL 场景引入新的"训推不一致"风险：
 
-- **draft model 与 target 版本对齐**：[[weight sync mechanism]] 推新 $\theta$ 给 target 后，draft head 若还指向旧 $\theta$ 的 feature 轨迹，acceptance 崩 + 输出偏差。verl 的解法是 sync 时**同步重载 draft 权重 + 重建 RoPE cache**（PR #5925 的两个关键 fix）。verl-SpeCo 更进一步——训练时就让 draft 跟 $\theta$ 一起更新。
+- **draft model 与 target 版本对齐**：[[weight sync mechanism]] 推新 $\theta$ 给 target 后，draft 与 target 的版本或特征分布变化可能降低接受率。是否同步 draft 权重、重建缓存由具体架构、checkpoint 和引擎生命周期决定。verl-SpeCo 在训练期间协同更新 drafter。
 - **rollout 的概率口径**：精确投机采样保留 target 分布。写入轨迹的 logprob 应描述实际行为策略，同时核对采样规则和 target 权重版本。draft 与 target 的差异通常先体现在接受率上。见 [[rollout train reference logprob一致性#8.3 和投机解码的关系|概率记录与投机解码]]。 [投机解码原论文](https://arxiv.org/abs/2211.17192)
-- **无损性边界**：经典 spec decode 数学上无损，但 **draft head 训练后冻结、target 在 RL 中演化**会破坏这个保证的工程意义——draft 提的候选经 target 验证仍无损，但 acceptance 掉 = 退化为接近 vanilla 速度，verl-SpeCo 的协同训练正是为维持高 acceptance。
+- **效率与策略演化**。固定 drafter 可以用来对照没有在线更新成本时的收益。在线训练希望改善接受率，是否划算还要看采集、训练、发布及 rollout 等待。见 [[投机解码演进与源码导学]]。
 
 ### 8.6 前沿：NanoSpec 等系统-算法协同
 

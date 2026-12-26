@@ -159,7 +159,7 @@ for step in range(3):
 
 ### 8.2 混合精度下的 loss scaling
 
-fp16 梯度可能小到下溢成 0。loss scaling：前向前把 loss 乘大数 $S$，反向后梯度再除 $S$，保住小梯度。bf16 动态范围大，通常无需 scaling。见 [[loss scaling]]。
+fp16 小梯度可能在反向中下溢。前向得到 loss 后、反向之前乘正数 $S$，完成累积后再将梯度除以 $S$，然后裁剪和更新。bf16 通常无需缩放。见 [[loss scaling]]。
 
 ### 8.3 梯度裁剪的位置
 

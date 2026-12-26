@@ -17,11 +17,11 @@
 
 - [[数值类型与精度]] — 数值类型应单独展开成笔记（新建笔记，由 Tensor 批注触发）
 - [[数值类型与精度]] — 混合精度训练是什么？
-- [[数值类型与精度]] — 现在最主流的用法是什么？（bf16 AMP + fp32 master；V100 用 fp16+loss scaling；推理 int8/fp8）
+- [[数值类型与精度]] — 混合精度怎么选？结合硬件、算子和数值范围比较 bf16、fp16 和推理量化。
 - [[块缩放浮点格式]] — 扩展 MXFP8/HiF4/NVFP4 等新一代块缩放浮点 BFP 格式（**新建型+联网**：独立笔记完整展开 BFP 三段式结构 / OCP MX 族 / MXFP8 / 4-bit 三巨头深度 / HiF4 三级层级公式与三阶段转换算法 / NVFP4 为何需 PTS 的推导 / 64 长度点积计算流 / 硬件面积功耗对比 / 7 误区；行内简版见 [[数值类型与精度]] §8；arXiv:2602.11287/2506.08027/2310.10537 核实）
-- [[mixed precision training]] — 混合精度训练完整展开（bf16 AMP 主流路线、autocast 算子分派、fp32 master 权重、显存账 4P）
-- [[mixed precision training]] — 哪里要用高精度？（master 权重/优化器状态/梯度累加/loss/数值敏感算子=累加归约小步长统计量保 fp32）
-- [[loss scaling]] — fp16 训练防梯度下溢的损失缩放机制（bf16 不需要、dynamic scaling、skip step）
+- [[mixed precision training]] — autocast 如何分派算子？原生 AMP 和显式 master 权重的显存分别怎么算？
+- [[mixed precision training]] — 哪里要用高精度？优先检查小步长更新、矩估计、归约和敏感统计量。
+- [[loss scaling]] — 如何缓解 fp16 反向下溢？何时还原梯度、裁剪和跳步？bf16 通常无需缩放。
 
 ### [[autograd机制]]
 
@@ -46,7 +46,7 @@
 
 ### [[梯度裁剪]]
 
-- [[梯度裁剪]] — DAPO 的 Clip-Higher 是不是与梯度裁剪有关？（**行内型**：不直接相关——Clip-Higher 属 PPO clipped objective 族，裁 importance ratio ρ=π_θ/π_old（损失层），是后者的解耦改进（ε_low=0.20/ε_high=0.28 治熵坍塌）；梯度裁剪裁梯度范数/值（优化器层，step 前防爆）；三 clip 家族对照表；PPO 训练两者叠加用但层次不同；3 误区含"Higher=上界抬高非裁更严""是缓解非消除"）
+- [[梯度裁剪]] — DAPO 的 Clip-Higher 和梯度裁剪有什么关系？前者调整策略目标的比值阈值，后者限制反向后的梯度。
 
 ## 一、ML/深度学习基础 / 训练工程基础
 
@@ -155,11 +155,11 @@
 ## 三、PyTorch / 深度学习框架工程 / PyTorch核心
 
 ### [[state_dict与load_state_dict]]
-- [[state_dict与load_state_dict]] — state_dict 是"存权重本身"吗？safetensors 存的是它吗？（是，但含 Buffer；加载验证看返回值 + 逐键 `torch.equal`；safetensors 即 state_dict 的安全格式）
+- [[state_dict与load_state_dict]] — 权重、持久 buffer 和 safetensors 是什么关系？如何核对加载结果？
 - [[state_dict与load_state_dict]] — Buffer 是什么？（`register_buffer` 注册的不学但要搬的张量；BN running / RoPE inv_freq；对比 Parameter）
 - [[state_dict与load_state_dict]] — LR 调度是什么？（按 step/epoch 改 lr 的策略；warmup+cosine 标配；续训要存 `scheduler.state_dict()`）
 - [[state_dict与load_state_dict]] — 怎么从键识别 dense / MoE？命名规则？（看 `experts.{i}.` 和 `gate`；Dense 一组 FFN，MoE E 组+路由器；附自动识别脚本）
-- [[state_dict与load_state_dict]] — `strict=False` 是什么意思？（只灌同名键，多余/缺失静默跳过；微调改结构用；务必看 missing/unexpected_keys）
+- [[state_dict与load_state_dict]] — `strict=False` 允许缺键和多键，同名参数形状不符时怎么办？
 - [[state_dict与load_state_dict]] — §3.3 两种保存粒度没看懂（粒度 A 只存 state_dict 推荐/解耦代码；粒度 B 存整个 model pickle 不推荐/绑死类路径）
 - [[state_dict与load_state_dict]] — mlp 指的是什么意思？（MLP=Multi-Layer Perceptron 多层感知机；Transformer 语境下指每个 block 的 FFN 子模块；Llama SwiGLU 三矩阵 gate/up/down；MoE 把它换成多专家+路由器）
 
@@ -244,18 +244,18 @@
 
 ### [[optimizer state memory]]
 
-- [[optimizer state memory]] — 有 2 个 state 为什么是 4×？（4× = 2 个 state × fp32(4B) vs fp16(2B) = 因子 A 2× × 因子 B 2× = 4×；字节账 $2N×4=8N$ 权重 $2N$ 比值 8/2=4；反例表——全 fp32 训练变 2×、SGD+momentum 1 state 变 2×、8-bit Adam state 1B 变 1×、bf16 权重仍 2B 故仍 4×；state 保 fp32 因 $v$ 平方下溢+$m$ 累加误差，权重可降精度 state 不能，正是混合精度设计核心）
+- [[optimizer state memory]] — 有两个状态为什么是权重的四倍？（两个 FP32 状态共 8 字节/参数，FP16 或 BF16 权重为 2 字节/参数。master 权重、分片、量化和元数据需另计）
 
 ## 十一、显存与内存系统 / 优化技术
 
 ### [[ZeRO (DeepSpeed)]]
 
-- [[ZeRO (DeepSpeed)]] — 消除标准 DP 中每卡冗余存全量的浪费，为什么会有冗余？（**行内型**：根因是 DP 把"计算并行"和"存储并行"绑一起——每卡要独立完成自己 batch 的前向+反向+optimizer step，必须本地持有完整权重/梯度/state（activation 除外，它本就各卡不同才算真正并行）；7B Adam 单卡 88GB 里只有 4.3GB activation 是"各卡不同"，其余 84GB（权重14+梯度14+state56）N卡各存一份字节级完全一致拷贝，N=8 即 672GB 纯重复；冗余是 DP 算法约束不是 bug；ZeRO 洞察=计算仍并行不改计算图、把参数相关三块分片 1/N、用完聚合释放，冗余 N×→1×；三误区：冗余≠传输重复、activation 不冗余、ZeRO-3 不是零所有冗余只是零参数相关冗余）
-- [[ZeRO (DeepSpeed)]] — "通信换速度"？每卡存一部分用时传输？这算什么创新？（**行内型**：①纠正"通信换速度"是反的——ZeRO-1/2 通信量严格不变（$\frac{2(N-1)}{N}V=2V$，reduce-scatter 同 allreduce 量）是免费午餐，ZeRO-3 才增 ~2× 通信换显存（throughput 反降 5~30%），口诀"1 分 state 不传参、2 加分 grad 不传参、3 才分参数要 all-gather"；②"分片+传输"动作本身不新（HPC sharding/PS 2011/TP 都有），ZeRO 真正创新两点——(a) 指出 DP 全行业忽视 20 年的 N× 存储冗余（7B Adam 单卡 88GB 里 84GB 各卡字节级相同拷贝，小模型时代不痛、GPT-2/3 量级才致命），(b) 用通信量不变性 $\Theta(V)$ 定理证明拆冗余可无损、并给出 ZeRO-1/2/3 三阶段递进配方；③为何 2019 才出——小模型不痛+TP 先入为主+NCCL 2.0+ 才把 all-gather/reduce-scatter 优化到同速+Adam fp32 state 让 state 占 60% 才值得切；④一句话=工具老（分片+聚合）洞察新（哪冗余、拆了通信会不会爆），创新在洞察与数学证明不在动作）
+- [[ZeRO (DeepSpeed)]] — 为什么标准 DP 每卡有冗余？（参数与优化器状态常为副本，局部梯度规约后才一致。ZeRO 按阶段分片状态，具体显存依 dtype 和并行组核算）
+- [[ZeRO (DeepSpeed)]] — 分片传输与通信开销如何理解？（ZeRO-1/2 的梯度规约和参数同步均有通信。ring 下单次 reduce-scatter 与 all-gather 各约为 all-reduce 的一半，实际字节数、开销依 dtype、算法与实现而定）
 
 ### [[gradient checkpointing]]
 
-- [[gradient checkpointing]] — 可以这么理解吗：10 层本来每层都要存，现在只存第 1/5/10 层，用这三层重算前向把中间补齐？（方向对，补两细节——① 检查点=段边界把 10 层切 [1-4][5-9][10] 三段，段长决定重算量是显存/算力 trade-off，第 1 层输入本就免费存；② 重算按需局部临时补用完即弃不是补齐后全留否则退回全存；10 层 1/5/10 检查点压缩约 37×、FLOP 开销约 30% 与全 ckpt 33% 量级一致）
+- [[gradient checkpointing]] — 10 层保存第 1、5、10 层输入，如何重算？（按段保存边界、反向时局部重算，峰值需计入当前段临时激活）
 
 ---
 
@@ -275,7 +275,13 @@
 ### [[variance reduction]] / [[baseline]]
 
 - [[variance reduction]] — "方差"意味着什么？（**行内型**：方差=梯度估计量 $\hat g$ 的随机波动 $\text{Var}[\hat g]=\text{Var}[X]/N$，非 reward/参数方差；方差大→学习率必须小→训不动；PG 蒙特卡洛天然大方差，variance reduction 全套技巧都在压 $\text{Var}[\hat g]$；含方差来源拆解/偏差-方差 trade-off/GAE 插值。同一问题另现于 [[baseline]] §4.2）
-- [[baseline]] — §4.2 这里的"方差"指什么？（**行内型**：指梯度样本 $\nabla\log\pi\,(G_t-b)$ 的方差；baseline 通过压二阶矩 $\mathbb{E}[X^2]$ 降它、期望项不变故无偏；$b=V^\pi$ 时扣掉状态底色方差降最多，下降量 $\approx\text{Var}[V^\pi]$）
+- [[baseline]] — 梯度样本的方差怎样受基线影响？状态价值在什么条件下是最优基线？
+
+## 四、强化学习基础 / Actor-Critic
+
+### [[advantage estimation]]
+
+- [[advantage estimation]] — §3 核心估计法对比表里的 MC / TD(0) / n-step / GAE 都是什么的缩写？什么意思？（**行内型**：MC=Monte Carlo 蒙特卡洛跑完轨迹用实际 return；TD(0)=Temporal Difference 0 步自举走一步看一步靠 critic 补尾；n-step=前 n 步真 reward+第 n 步后 critic 收尾的插值；GAE(λ)=Generalized Advantage Estimation 对所有 n-step 做 λ 指数加权平均、λ=0 退化 TD(0) λ=1 退化 MC，Schulman et al. 2015，PPO/A3C 标配；另注 $\hat A$ hat=估计量、$\delta_t$=TD 误差、$G_t$=累积 return、$V_\phi$=critic 网络）
 
 ---
 
@@ -283,7 +289,7 @@
 
 ### [[DAPO]]（新建笔记）
 
-- [[DAPO]] — 增加相关章节 DAPO 在 Timely rollout 上提供 prompt-group 级 dynamic sampling、pre-filter、post-filter、replay 和 refill 语义。是什么意思（**新建型+联网**：DAPO=arXiv:2503.14476 字节 Seed，GRPO+4 trick 治 long-CoT RL 的熵坍塌/梯度消失/长度漂移/奖励噪声；批注那串术语是对 Dynamic Sampling 在 rollout 系统实现语义的工程拆解——timely rollout=采样过滤当场在 rollout 阶段做、prompt-group 级=过滤粒度按"一 prompt+G 条响应"整组判 reward std=0 整组扔、dynamic sampling=采不够动态多采、pre-filter=进训练 batch 前剔除 trivial 组、post-filter=累积阶段对齐切片、replay=不够 continue 重采一轮、refill=补满到 train_batch_size；一句话=rollout 端"当场判、整组过滤、不够重采、补满为止"；4 trick 完整推导/verl 配置/代码循环/误区/与 GRPO/PPO/DPO 对比表；来源 arXiv:2503.14476/verl docs 2025-06/dapo-sia.github.io/swift docs/腾讯云 2026-07-14 核实）
+- [[DAPO]] — Timely rollout 上的 prompt-group 级 dynamic sampling、pre-filter、post-filter、replay 和 refill 各指什么？哪些是论文要求，哪些取决于实现？
 
 ---
 
@@ -344,7 +350,7 @@
 
 ### [[continuous batching]]
 
-- [[continuous batching]] — 分块预填是怎么做到节约时间的（**行内型**：核心澄清——chunked prefill 几乎不减 FLOPs，省的是等待/闲置/重算。五条收益：①长 prefill 不再独占 GPU 阻塞 decode（消除饿死与 TPOT 尖峰）②TTFT 降（首 chunk 算完即进 decode）③KV 增量分配免 preemption 重算（零存整取 vs 一次性大额申请）④prefill 算力与 decode 带宽交替吃满 SM/带宽更均衡⑤每 iteration 重新评估显存预算做动态反馈控。数学直觉对比 B·T_P 的 decode 产能冻结 vs 接近0损失。类比超长货车拆小车混行。误区=不减FLOPs/不是总提速/chunk太小反慢/与prefix caching正交非同物）
+- [[continuous batching]] — 分块预填如何影响等待时间？（完整 prompt 的 prefill 后才能生成首 token，TTFT、ITL 和吞吐取决于调度与负载）
 
 ### [[prefix caching]]
 
@@ -369,7 +375,7 @@
 
 ### [[speculative decoding]]
 
-- [[speculative decoding]] — 联网搜索该领域新进展 verl-speco/eagle/medusa 等（**行内型+联网**：2024-2026 演进主线=独立 draft→轻量 head→预测 feature→动态树+训练时对齐。方法家族表(vanilla 2-2.8× / Medusa K 并行头 1.8-2.5× 正被取代 / EAGLE-1 预测 hidden state 2.5-3× / EAGLE-2 动态树 3-3.5× / EAGLE-3 改回 token+多层 hidden 聚合+training-time test 3.5-4×(13B 5.6×) 2026 生产默认 / EAGLE-3.1 vLLM+TorchSpec 协作 2026-05 / NanoSpec 动态词表裁剪 40× 再省 51.6%)；另有 n-gram 零成本首试/self-speculation 跳层/streaming 重叠/MTP(DeepSeek V3/Llama4 原生)/Suffix+LSTM。2026 生产选型=新部署直接 EAGLE-3(预训练 head 拿来即用/vLLM 一行 --speculative-config/几乎零额外 VRAM/接受率最高),决策树 n-gram→EAGLE→draft model→Medusa。框架表(vLLM EAGLE-3/3.1 主推/SGLang/TensorRT-LLM Dynamic Tree+SA/HF/llama.cpp)。**RL rollout 新热点**(用户特别问)：verl PR#5925 EAGLE-3 加速 rollout ~15% 关键坑=weight sync 后重载 draft+重建 RoPE cache；**verl-SpeCo**(verl-speco,2026-06 pre-release)=co-training framework 训练时协同更新 draft 保持 policy 演化对齐；Decoupled Speculation(arXiv:2511.16193) draft/verify 异步流水线 verl issue#5559；MTP 训推一体 PR#6432；Speculator 训练框架 PR#4947。与训推一致性交汇=draft 须随 θ 对齐否则 acceptance 崩+logp 污染 TIM；无损性边界=经典无损但 draft 冻结+target 演化破坏保证。来源 EAGLE-3 arXiv:2503.01840/vLLM blog 2026-05/verl-SpeCo GitHub/verl PR#5925#5559#4947/NanoSpec arXiv:2605.26444/localaimaster/inference.net/vizuara 2026-07-12 核实）
+- [[speculative decoding]] — 联网搜索该领域新进展 verl-speco/eagle/medusa 等（**行内型+联网**：2024-2026 演进主线=独立 draft→轻量 head→预测 feature→动态树+训练时对齐。方法家族表(vanilla 2-2.8× / Medusa K 并行头 1.8-2.5× 正被取代 / EAGLE-1 预测 hidden state 2.5-3× / EAGLE-2 动态树 3-3.5× / EAGLE-3 改回 token+多层 hidden 聚合+training-time test 3.5-4×(13B 5.6×) 2026 生产默认 / EAGLE-3.1 vLLM+TorchSpec 协作 2026-05 / NanoSpec 动态词表裁剪 40× 再省 51.6%)；另有 n-gram 零成本首试/self-speculation 跳层/streaming 重叠/MTP(DeepSeek V3/Llama4 原生)/Suffix+LSTM。2026 生产选型=新部署直接 EAGLE-3(预训练 head 拿来即用/vLLM 一行 --speculative-config/几乎零额外 VRAM/接受率最高),决策树 n-gram→EAGLE→draft model→Medusa。框架表(vLLM EAGLE-3/3.1 主推/SGLang/TensorRT-LLM Dynamic Tree+SA/HF/llama.cpp)。**RL rollout 新热点**(用户特别问)：verl PR#5925 EAGLE-3 加速 rollout ~15% 关键坑=weight sync 后重载 draft+重建 RoPE cache；**verl-SpeCo**(verl-speco,2026-06 pre-release)=co-training framework 训练时协同更新 draft 保持 policy 演化对齐；Decoupled Speculation(arXiv:2511.16193) draft/verify 异步流水线 verl issue#5559；MTP 训推一体 PR#6432；Speculator 训练框架 PR#4947。与训推一致性交汇=draft 须随 θ 对齐否则 acceptance 崩+logp 污染 TIM；无损性边界已复核：若仍按实际提议分布和当前 target 做精确验证及校正，固定 draft 遇到 target 演化主要影响接受效率。见 [[投机解码演进与源码导学]]。来源 EAGLE-3 arXiv:2503.01840/vLLM blog 2026-05/verl-SpeCo GitHub/verl PR#5925#5559#4947/NanoSpec arXiv:2605.26444/localaimaster/inference.net/vizuara 2026-07-12 核实）
 - [[speculative decoding]] — 细说 EAGLE-3：什么是 target / 什么是轻量 draft head / 什么是 hidden state / 为什么一次能验证多分支（**行内型+联网**：四问四答。①target=被加速的大模型本身(Llama-3.1-8B/70B),最终裁判+给 draft 喂 hidden state,输出分布严格=p 保证无损;vanilla 的 target 配独立小模型,EAGLE 的 target 配自家上的轻量 head 一体。②轻量 draft head=target 上挂的 1 层 Llama decoder+FC 投影+小 LM head,num_hidden_layers=1,checkpoint ~1.2GB(vs 8B target ~16GB,1/13),复用 target hidden state 作输入,词表缩小到 32k,预训练 head 拿来即用;轻量因只1层/参数几十之一/复用target/小词表。③hidden state=transformer 每层 forward 后每位置产出的连续向量(hidden_size 维),是内部表示;EAGLE-1 只用顶层 feature(只承载下token信息),EAGLE-3 抓 target 早/中/晚3层(如{2,N//2,N-3})hidden concat 3k 维→FC→k 维 g 融合低中高语义+training-time test 训练时模拟多步自回归喂 draft 输出 a 当下一步输入抗误差累积;连续平滑好预测=EAGLE 接受率 70-80% vs vanilla 50% 的根因。④一次验多分支=tree attention mask:整棵候选树 token 拼成一条序列一次 forward,mask[u,v]=0 当且仅当 v 是 u 的祖先(含自身)否则 -inf,每 token 只看自己祖先链不跨分支泄漏,等价于各自正确上下文,transformer 一次矩阵乘并行算出所有分支位置 logits 再接受-拒绝挑最长前缀;含可跑的 8 节点树 mask 构造代码。tree decoding 取舍:低并发最快但高 QPS 时验证 64 候选只为多接受1-2 token 不划算,vLLM 默认 greedy/TRT-LLM 用 dynamic tree 权衡。来源 arXiv:2503.01840§3.1/vLLM speculators eagle3 docs/HF thoughtworks GLM-4.7 config/Red Hat 2025-07/EAGLE-Pangu arXiv:2603.08088§2.4/TRT-LLM PR#12062 2026-07-12 核实）
 - [[投机解码原论文精读]] — 什么是投机？原本的投机原论文是什么（**新建型+联网**：投机=speculative decoding 的中文译名(推测解码/投机解码/speculative sampling)。奠基是两篇 2022-2023 独立同时工作——Google Leviathan/Kalman/Matias ICML 2023《Fast Inference from Transformers via Speculative Decoding》arXiv:2211.17192 与 DeepMind Chen 等《Accelerating LLM Decoding with Speculative Sampling》arXiv:2302.01318。核心思想=小 draft 串行猜 γ token + 大 target 一次 forward 并行验证 + 接受-拒绝采样(min(1,p/q) 接受、(p-q)+ 重采样)保证输出分布严格=p 无损加速 2-3×。类比 CPU 投机执行/分支预测、把投机执行从确定性推广到随机设置。无损证明 π(x)=min(q,p)+(p-q)+=p、接受率 α=1-TV(p,q)、加速 τ=(1-α^(γ+1))/(1-α)。实验 T5-XXL 2-3× 无输出变化。奠基意义=定义范式催生 EAGLE/Medusa/Lookahead、无损证明是 RL 安全用 spec 的数学根([[verl-SpeCo]] 据此说训 drafter 不 bias RL)。与本库 [[speculative decoding]] 概念笔记分工=本笔记论文精读视角、概念笔记 EAGLE-3 主线全貌）
 
@@ -387,7 +393,7 @@
 
 ### [[placement group]]
 
-- [[placement group]] — 如何避免 pg 造成碎片 比如两个 actor 各占 4 卡结果各自占了一个完整的 8 卡 node（**行内型**：根因是 SPREAD/默认分散 + 两个独立 actor 各 first-fit，调度器看不到它俩关系；碎片率公式 $\eta=\sum\text{已用}/\sum\text{节点}$，你那 50% 空着；解法=一个 PG 含 2 个 4-GPU bundle + STRICT_PACK 强制同节点装箱 4+4=8 填满；verl 实证 `RayWorkerGroup` 默认 `bin_pack=True`→`STRICT_PACK` 把同 pool worker 装箱；五条工程经验表；4 条误区含"PG 也可能造碎片""调度器不会自动凑满"）
+- [[placement group]] — 两个 4 卡 actor 分占两个 8 卡节点，怎么排查？检查 PG 和逐节点余量。需要同机时把两个 bundle 放进同一个 STRICT_PACK 组并分别绑定。同一资源池可以有多个 PG。
 
 ### [[Ray与分布式调度]]
 

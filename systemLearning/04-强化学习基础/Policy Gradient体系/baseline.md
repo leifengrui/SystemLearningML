@@ -6,9 +6,7 @@
 ## 1. 一句话定义
 
 **baseline（基线）** 是策略梯度里**与动作 $a$ 无关、只依赖状态 $s_t$（或常量）的项 $b(s_t)$**，从 return $G_t$ 中减去后作为权重：$\nabla_\theta J=\mathbb{E}[\sum_t\nabla\log\pi_\theta(a_t\mid s_t)(G_t-b(s_t))]$。它**不改变梯度的期望**（无偏），但若取 $b\approx V^\pi(s_t)$ 能**大幅降低梯度方差**——从 [[REINFORCE]] 演进到 [[Actor-Critic]]/[[advantage function]] 的关键一步。
-
-本质：把"这步动作好不好"改成"这步动作**比平均水平**好不好"。$G_t$ 是绝对值（正负、量级都随状态变），$G_t-b(s_t)$ 是相对值，把"状态本身就好/坏"的固定部分扣掉，只留"动作选择带来的差异"——梯度信号更纯净、方差更小，但期望不变。
-
+**baseline（基线）** 是策略梯度中从回报 $G_t$ 减去的参考值。给定状态时，若基线与当前动作独立，并在策略损失中停止对基线求导，就能保留 on-policy score 估计的期望。选得合适可以降方差，见 [[REINFORCE]]、[[Actor-Critic]]。
 ## 2. 为什么需要它
 
 [[REINFORCE]] 用 $G_t$ 作权重，问题：
@@ -17,7 +15,7 @@
 - 学习率被迫极小 → 收敛慢；
 - "状态本身就好"的固定奖励淹没了"动作选择"的信号。
 
-baseline 的洞察：$G_t$ 里有一部分**与动作 $a_t$ 无关**（状态 $s_t$ 决定的"底色"），扣掉它不影响动作对回报的边际效应，但去掉了这部分噪声。最优 baseline 就是 $V^\pi(s_t)$，扣完剩 $G_t-V^\pi\approx A^\pi$（[[advantage function]]）。
+常用 $V^\pi(s_t)$ 估计同一状态的平均回报，$G_t-V^\pi(s_t)$ 是 [[advantage function]] 的采样估计。最小化回报残差与最小化梯度方差有不同的权重。
 
 ## 3. 核心概念
 
@@ -29,7 +27,7 @@ $b$ 必须**不依赖 $a_t$**（可依赖 $s_t$、$\theta$、可是常量）。�
 
 ### 3.2 最优 baseline
 
-最小化梯度方差 $\text{Var}=\mathbb{E}[(G_t-b)^2\|\nabla\log\pi\|^2]$ 对 $b$ 求导，严格最优 $b^*=\mathbb{E}[G_t\|\nabla\log\pi\|^2\mid s_t]/\mathbb{E}[\|\nabla\log\pi\|^2\mid s_t]$。若 $\|\nabla\log\pi\|$ 与 $G$ 无关，简化为 $b^*=V^\pi(s_t)=\mathbb{E}[G_t\mid s_t]$。实践中 $V^\pi$ 已够好。
+固定状态，记 $u=\nabla_\theta\log\pi_\theta(a_t|s_t)$。梯度期望与基线无关，最小化各分量方差之和等价于最小化二阶矩 $\mathbb E[(G_t-b)^2\|u\|^2\mid s_t]$。令对 $b$ 的导数为零，得 $b^*=\mathbb E[G_t\|u\|^2\mid s_t]/\mathbb E[\|u\|^2\mid s_t]$（分母为正）。若回报与 score 范数平方条件不相关，则 $b^*=V^\pi(s_t)$。
 
 ### 3.3 参数化 baseline（value network）
 
@@ -64,14 +62,10 @@ $$\begin{aligned}
 
 ### 4.2 方差下降（降的是什么）
 
-"方差"特指**梯度样本** $X=\nabla\log\pi\,(G_t-b)$ 的方差，不是 reward 或 $\theta$ 的方差。最终 $\hat g=\frac1N\sum X_i$ 的方差 $\text{Var}[\hat g]=\text{Var}[X]/N$。
-
-$$\text{Var}[X]=\underbrace{\mathbb{E}[X^2]}_{\text{二阶矩}}-\underbrace{\mathbb{E}[X]^2}_{\text{真实梯度平方}}$$
-
-- **期望项** $\mathbb{E}[X]^2$：§4.1 已证 baseline 不改期望，**减 baseline 前后不变**；
-- **二阶矩** $\mathbb{E}[X^2]$：减 $b$ 后 $(G_t-b)^2$ 变小（尤其 $b=V^\pi$ 时 $G_t-V$ 是均值 0 的残差）→ 二阶矩降 → 方差降。
-
-$b=V^\pi$ 时扣掉"状态底色"，方差下降量 $\approx\text{Var}[V^\pi(s)]$。**方差降的是二阶矩，期望不变故无偏**。
+> [!note] 解答：这里的方差指什么？
+> 看单个参数的梯度样本 $X=u_j(G_t-b)$。若 $N$ 个样本独立同分布，均值的方差为 $\mathrm{Var}(X)/N$。共享同组基线时要额外计入协方差。
+>
+> $\mathrm{Var}(X)=\mathbb E[X^2]-\mathbb E[X]^2$。基线不改变期望，因此只需比较二阶矩。例如固定状态下，若 $G_t=1$ 恒定，取 $b=1$ 可使梯度样本恒为零，而取 $b=3$ 会让原来的方差变成四倍。
 
 ### 4.3 与 advantage 的关系
 
@@ -80,6 +74,8 @@ $$A^{\pi_\theta}(s_t,a_t)=Q^{\pi_\theta}(s_t,a_t)-V^{\pi_\theta}(s_t)$$
 用 $G_t$ 作 $Q^\pi$ 的 MC 估计，则 $G_t-V^\pi(s_t)\approx A^\pi$。**减 baseline = 用 advantage**。
 
 ## 5. 代码示例
+
+以下为伪代码，假设完整回合已采集，值网络和 logprob 每步各返回一个标量。
 
 ```python
 # Actor-Critic 骨架：critic 即 baseline
@@ -93,8 +89,6 @@ logps = torch.stack([t[3] for t in trans])
 
 # advantage = G - V（baseline 减掉，detach 防 critic 梯度混进 actor）
 adv = (returns - values.detach())
-# advantage 归一化（工程标配）
-adv = (adv - adv.mean())/(adv.std()+1e-8)
 actor_loss  = -(logps * adv).mean()
 critic_loss = ((values - returns)**2).mean()
 loss = actor_loss + 0.5*critic_loss

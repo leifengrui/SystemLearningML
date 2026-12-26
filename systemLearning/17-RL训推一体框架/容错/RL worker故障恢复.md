@@ -10,11 +10,14 @@
 
 ## 1. 一句话定义
 
-**RL worker 故障恢复** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 中应对"多角色（actor/rollout/ref/critic/reward model）、跨多机、长时间运行的 RL 训练**任一 worker 故障**后如何恢复训练"的体系——RL 训练比单纯监督学习**更易故障且更难恢复**：因为它除了要存 model checkpoint，还要恢复 **rollout 状态（采到哪了）、replay buffer（已采的 trajectory）、optimizer state、critic/value state、scheduler 队列（哪些样本待训）、staleness 计数（异步训练的版本号）、sandbox/env 状态（多轮 Agent rollout）** 这一整套**有状态的训练上下文**，任一项丢都可能导致恢复后训练**不一致**（重复训已训样本、漏训、staleness 错乱、gradient 统计偏差）。恢复手段分四层——① **checkpoint**：定期把 model+optimizer+scheduler+RL 专属状态（rollout 进度/buffer/critic）落盘，故障后从 ckpt resume；② **replay buffer**：把采过的 trajectory 存进 buffer，故障后从 buffer 重放重训，**不需重采**（尤其异步训练 buffer 是数据复用与容错的核心，trajectory 贵不能白采）；③ **断点续训**：从 ckpt resume 时恢复 **RNG seed** 保证可复现、恢复 scheduler 队列与 staleness 计数保证进度一致；④ **弹性**：节点故障剔除重排，`torchrun --rdzv` / Ray 自动重启 actor，`elastic training` 动态伸缩 worker 数。staleness 与容错有权衡——**异步训练容忍旧数据某种程度上也是容错**（某 worker 慢/挂，其旧数据仍可用）。verl/OpenRLHF 的 ckpt 机制在 model ckpt 基础上扩展了 RL 状态。本条与 [[distributed checkpoint]] 分工——后者是底层 DTensor/FSDP 的**权重保存**机制，本条讲 **RL 层面的恢复语义**（要恢复哪些 RL 特有状态、buffer 如何重放、staleness 如何续）。
+RL 训练恢复要让模型、优化器与数据处理进度在故障后重新形成一致状态。需要持久化哪些组件，取决于训练是否异步、是否复用轨迹、环境能否回放及框架的恢复契约。恢复语义分三类：**精确续接**（状态齐备且执行确定）、**允许重采或重复处理**（在途数据丢弃重发、旧数据近似续训）、**外部状态无法恢复**（多轮 env、tool call 副作用），见 §3 开头分类表。
 
-> [!note] 三句话定位
-> - **为什么**：RL 比 SFT 难恢复——SFT 只存 model+optimizer 就能续，RL 还要续 rollout 进度（不然重采贵）、buffer（不然丢数据）、staleness（不然异步版本错乱）。trajectory 采样占墙钟 50-80%，故障重采极浪费。
+> [!warning] 恢复边界
+> 下文关于必须持久化 replay buffer、恢复 seed 即保证复现和框架自动恢复全部 RL 状态的绝对说法需要逐实现核验。RNG 状态、数据顺序、并发与外部环境都可能影响复现；丢弃并重采在途数据也可以是设计选择。
 
+### 故障恢复验证
+
+在可控测试中先固定配置和 checkpoint，再在生成中、数据入队后、优化器更新前后分别注入故障。记录恢复点和每个 trajectory 的 ID、策略版本、消费状态，比较重启前后的模型、优化器、scheduler、RNG、数据位置和已消费样本集合。对多轮环境核对其状态是否能重建或需要重采。分别报告精确续接、允许重采或重复处理的范围，以及不能恢复的外部状态。涉及框架格式与分片限制见 [[Megatron distributed checkpoint]]。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -34,7 +37,7 @@ RLHF/GRPO 训练的故障面比监督学习（SFT）大得多：
 
 ### 2.2 RL 恢复比 SFT 难：要恢复的不止权重
 
-SFT 故障恢复简单：从 ckpt 读 model + optimizer + scheduler state，续训下一 batch。因为 SFT 数据是**静态数据集**（预存好），故障不影响数据——重读 batch 即可。
+SFT 故障恢复简单：从 ckpt 读 model + optimizer + scheduler state，续训下一 batch。数据是**静态数据集**，重读即可（不存 dataloader 状态时会有 batch 重复/跳过，但数据静态、代价低）。
 
 RL 的数据是**在线采的**（rollout 实时采 trajectory），故障时要恢复**一整套有状态上下文**：
 
@@ -46,11 +49,11 @@ RL 的数据是**在线采的**（rollout 实时采 trajectory），故障时要
 - **staleness 计数**（异步）：每条 trajectory 的 θ 版本号 $k$——丢了 IS ratio 算错；
 - **sandbox/env 状态**（多轮）：trajectory 的 env 状态——丢了 observation 回放断（[[sandbox与轨迹回放]]）。
 
-任一项丢都可能导致恢复后训练**不一致**：重复训已训 trajectory（浪费 + gradient 偏）、漏训（数据亏）、staleness 错（ratio 失真）、gradient 统计偏差（optimizer 重启）。故 RL ckpt 要存**远多于** SFT 的状态。
+这些组件**不必都精确恢复**——按恢复契约分三类处理（见 §3 开头分类表）：可序列化的存 ckpt 精确续接；在途 rollout 重采；多轮 env / tool 副作用属外部状态，只能重采该条或降级。故 RL ckpt 通常比 SFT 多存状态，但多存哪些、哪些接受近似，由契约决定（见 §3.1 表）。
 
-### 2.3 trajectory 太贵，不能故障重采
+### 2.3 trajectory 贵：是否重采取决于恢复契约
 
-LLM-RL 的 rollout 占墙钟 50-80%（[[synchronous与asynchronous rollout]] §2.1），一条 trajectory 采几百~几千 token forward、多轮还要调 env 等待。若故障丢弃已采 trajectory 重采，浪费巨大。故 **replay buffer 的持久化**是 RL 容错的核心——已采 trajectory 存盘，故障后从 buffer 重放重训，不重采。这在异步训练下尤关键（buffer 是异步数据复用的根，详见 [[asynchronous training]]）。
+LLM-RL 的 rollout 占墙钟 50-80%（[[synchronous与asynchronous rollout]] §2.1），一条 trajectory 采几百~几千 token forward、多轮还要调 env 等待。是否持久化已采数据取决于恢复契约：完全 on-policy 的同步框架（如 verl 同步模式，无跨 step buffer）故障后从最近 ckpt 重启、重采 ckpt 之后的 rollout，代价是重做 ≤ save_freq 个 step；异步 / 多 epoch 复用框架持久化已采数据（verl async 模式的 TransferQueue、AReaL 式 buffer），已完成的 trajectory 原样重放、在途 prompt 重发（见 §3.3）。异步训练下数据复用本就存在，持久化收益更大（buffer 是异步数据复用的根，详见 [[asynchronous training]]）。
 
 ### 2.4 异步训练的容错张力
 
@@ -59,27 +62,35 @@ LLM-RL 的 rollout 占墙钟 50-80%（[[synchronous与asynchronous rollout]] §2
 
 ## 3. 核心概念详解
 
+恢复不是单一行为，按可恢复程度分三类，各框架/配置落在不同组合：
+
+| 恢复类别 | 适用条件 | 典型表现 |
+|---|---|---|
+| **精确续接** | 组件状态可序列化且执行确定：model/optimizer/scheduler、RNG、数据进度（dataloader/queue 位置） | 数据顺序与更新序列可复现；单进程 + 确定性 kernel 近似 bitwise，分布式/引擎并发下为语义级一致 |
+| **允许重采或重复处理** | 在途 rollout 未完成，或旧数据允许近似续训（ratio clip / IS 修正兜底） | 未完成 generation 丢弃重发；buffer 旧数据重训；样本重复/丢弃由消费状态（去重）控制 |
+| **外部状态无法恢复** | 状态在 ckpt 之外：多轮对话上下文、sandbox env、tool call 副作用 | 该 trajectory 重采，或 graceful 降级（崩步返 ERROR observation 续，见 §8.2） |
+
 ### 3.1 RL checkpoint：要存什么
 
-RL ckpt 比 SFT 多存一整套 RL 状态。完整 RL ckpt 清单：
+RL ckpt 比 SFT 多存一整套 RL 状态。组件清单与恢复语义（verl 0.10.0.dev 源码为参照，其他实现见 §8.1）：
 
-| 状态 | SFT 存? | RL 存? | 用途 |
+| 状态 | SFT 存? | RL 存? | 恢复语义 |
 |---|---|---|---|
-| **actor 权重** $\theta$ | ✓ | ✓ | 策略网络 |
-| **optimizer state**（$m,v$） | ✓ | ✓ | Adam 动量 |
-| **lr scheduler state** | ✓ | ✓ | 学习率调度 |
-| **step / global iteration** | ✓ | ✓ | 进度 |
-| **rng seed / state** | 建议 | ✓ 必须 | 可复现（数据采样、dropout、采样顺序） |
-| **ref 权重** $\theta_{ref}$ | ✗ | ✓ | 冻结参考，KL 约束 |
-| **critic 权重** + optimizer（PPO） | ✗ | ✓ | value 网络 |
+| **actor 权重** $\theta$ | ✓ | ✓ | 精确续接（策略网络） |
+| **optimizer state**（$m,v$） | ✓ | ✓ | 精确续接（Adam 动量，丢了收敛性受损） |
+| **lr scheduler state** | ✓ | ✓ | 精确续接 |
+| **step / global iteration** | ✓ | ✓ | 精确续接 |
+| **rng state** | 建议 | 视实现 | verl FSDP/Megatron ckpt 均存（extra_state/rng_state），但只覆盖训练侧，rollout 引擎采样不受其约束（见 §3.4） |
+| **ref 权重** $\theta_{ref}$ | ✗ | 可不存 | 冻结权重，可从初始 ckpt 重载（verl 只存 actor/critic） |
+| **critic 权重** + optimizer（PPO） | ✗ | ✓ | 精确续接（value 网络） |
 | **reward model 权重**（若在线训 RM） | ✗ | 视情况 | RM 更新 |
-| **replay buffer**（采的 trajectory） | ✗ | ✓ | 故障后重放，免重采 |
-| **rollout 进度**（采到哪个 prompt） | ✗ | ✓ | 续采 |
-| **scheduler 队列**（待采/待训/已训） | ✗ | ✓ | 调度续 |
-| **staleness 计数**（异步版本号） | ✗ | ✓（异步） | IS ratio 续 |
-| **sandbox/env 状态**（多轮） | ✗ | ✓（多轮） | env 状态续 + observation 回放 |
+| **replay buffer / 已采轨迹** | ✗ | 视框架 | on-policy 同步重采；异步/复用式持久化（verl async 存 TransferQueue） |
+| **数据进度**（dataloader 位置） | ✗ | ✓ | 精确续接；verl 存 `data.pt`，epoch 边界特殊处理（重开 epoch） |
+| **调度/在途请求**（queue 位置、未完成 generation） | ✗ | queue 视框架 | queue 可存续跑；未完成 generation 不可恢复，重发重采 |
+| **staleness / 版本标记**（异步） | ✗ | 随轨迹存 | ratio 续算（verl 以 global_steps 标记轨迹版本） |
+| **sandbox/env 状态**（多轮） | ✗ | 常不可恢复 | 外部状态：重采该条或降级（见 §8.2） |
 
-**原则**：RL ckpt = SFT ckpt + RL 特有状态（ref/critic/buffer/scheduler/staleness/env）。漏存任一项，恢复后训练不一致。
+**原则**：RL ckpt = SFT ckpt（model/optimizer/scheduler/RNG/数据进度）+ RL 特有状态（critic/轨迹与调度/版本标记）。ref 可重载、env 常不可恢复——未持久化的组件落入"允许重采"或"外部状态"类，代价是重做该部分，而非必然训练不一致。
 
 ### 3.2 SFT ckpt vs RL ckpt 对比
 
@@ -87,18 +98,18 @@ RL ckpt 比 SFT 多存一整套 RL 状态。完整 RL ckpt 清单：
 |---|---|---|
 | **model** | actor $\theta$ | actor $\theta$ + ref $\theta_{ref}$ + critic $V_\phi$ + (RM) |
 | **optimizer** | 1 套（actor） | 2-3 套（actor + critic + RM 若训） |
-| **数据** | 静态数据集（不存，重读） | replay buffer（trajectory，在线采的，要存） |
-| **进度** | batch offset | rollout 进度 + scheduler 队列 + staleness |
+| **数据** | 静态数据集（重读） | 视契约：on-policy 重采；异步/复用式存轨迹（verl async TransferQueue） |
+| **进度** | batch offset | 数据进度（dataloader）+ queue + 版本标记 |
 | **外部状态** | 无 | sandbox/env（多轮）、verifier 状态 |
-| **恢复后** | 续读下一 batch | 续 rollout + 续训 + 续 buffer + 续 staleness |
-| **大小** | model+optimizer（如 140GB for 70B） | model×3-5 + buffer + 队列（更大） |
-| **故障代价** | 重读数据（便宜） | 重采 trajectory（极贵）→ buffer 持久化是关键 |
+| **恢复后** | 续读下一 batch | 按契约：数据进度精确续接、在途 rollout 重采、env 状态降级/重采 |
+| **大小** | model+optimizer（如 140GB for 70B） | model×2-4 + 轨迹/队列（视契约，更大） |
+| **故障代价** | 重读数据（便宜） | 重做未 ckpt 的 rollout+train（贵）；持久化已采数据可省已完成部分 |
 
 ### 3.3 replay buffer：数据复用与容错
 
 replay buffer 存**已采的 trajectory**（含 prompt、response/多轮 steps、reward、`old_log_prob`、θ 版本号）。在 RL 容错中三重作用：
 
-1. **故障后重放重训**：故障恢复后，buffer 里的 trajectory **不需重采**，直接送 trainer 重训——省 rollout 开销（最核心的容错价值）；
+1. **故障后重放重训**（仅适用于持久化 buffer 的实现）：已完成 trajectory 不重采、直接送 trainer 重训——省 rollout 开销。verl async 模式的 TransferQueue 即此契约：已完成轨迹原样恢复、pending/running prompt 重发并清掉旧的部分轨迹（`verl/trainer/ppo/v1/trainer_base.py` `_reissue_inflight_prompts`），恢复预热按已恢复的 prompt 组去重补齐（`_add_async_warmup_batches`）；
 2. **多 epoch 复用**（PPO 风格）：同一批 trajectory 训多个 epoch（[[GRPO]] 是轻度 off-policy，靠 ratio clip 容忍）——buffer 让"采一次训多轮"成为可能，提数据利用率；
 3. **异步数据池**（异步训练）：rollout 持续采入 buffer、trainer 持续从 buffer 取训——buffer 是异步解耦的中间件，故障时 buffer 持久化让两端独立恢复。
 
@@ -116,27 +127,27 @@ buffer_entry = {
 }
 ```
 
-故障后恢复：从 ckpt 读 buffer → trainer 对 buffer 内 trajectory 用新 $\theta$ 重算 `new_log_prob` + ratio + advantage → 续训。
+故障后恢复：从 ckpt 读 buffer → trainer 对 buffer 内 trajectory 用新 $\theta$ 重算 `new_log_prob` + ratio + advantage → 续训。重放需要**消费状态**（哪些 entry 已训过）做去重，否则故障点附近的样本被重复训或漏训——verl 以 prompt uid + `global_steps` 标记实现去重与版本对齐。
 
 ### 3.4 断点续训：resume + RNG + 队列 + staleness
 
-从 ckpt resume 不是简单读权重续训，要恢复**完整可复现场景**：
+从 ckpt resume 不是简单读权重续训，要按恢复契约逐项处理：
 
-1. **model/optimizer/scheduler**：读 ckpt 恢复 $\theta$、Adam $m,v$、lr；
-2. **RNG seed/state**：恢复采样时的随机数生成器状态，保证续训的数据采样顺序、dropout、采样温度序列**与不挂时一致**（否则 gradient 不可复现、调试难）；
-3. **rollout 进度**：恢复"采到哪个 prompt、哪条 trajectory 采到哪步"，续采从断点；
-4. **scheduler 队列**：恢复"待采/待训/已训"队列，避免重复采/训或漏；
-5. **staleness 计数**（异步）：恢复每条 trajectory 的 θ 版本号，ratio 续算；
-6. **sandbox/env 状态**（多轮）：恢复 trajectory 的 env 状态或 observation 记录（[[sandbox与轨迹回放]]），多轮 rollout 续采需 env 状态。
+1. **model/optimizer/scheduler**：读 ckpt 恢复 $\theta$、Adam $m,v$、lr——可精确恢复；
+2. **RNG state**：恢复训练侧随机数状态。单进程 + 确定性 kernel 下续训近似 bitwise 复现；rollout 由独立引擎（vLLM/SGLang）并发完成时，RNG 不约束引擎的采样序列与 batching 顺序，续训只是语义级一致（数据分布近似）。verl FSDP/Megatron ckpt 均含 rng（`fsdp_checkpoint_manager.py` extra_state / `megatron_checkpoint_manager.py` `get_rng_state`）；
+3. **数据进度**：恢复 dataloader/queue 位置，续采从断点；丢了则样本重复/跳过，靠消费状态去重兜底；
+4. **在途 rollout 请求**：未完成的 generation 无法恢复，丢弃重发（verl async resume 重发 pending/running prompt、清除旧部分轨迹）；
+5. **staleness 计数**（异步）：随轨迹存的版本号恢复，ratio 续算；
+6. **sandbox/env 状态**（多轮）：属外部状态，常不可恢复——该条重采或 graceful 降级（[[sandbox与轨迹回放]]）。
 
-任一项不恢复，续训可能：重复训（gradient 重复）、漏训（数据亏）、staleness 错（ratio 失真）、env 断（observation 回放失败）。
+未恢复的组件按类别处理：数据进度丢 → 样本重复/跳过（去重控制）；在途请求丢 → 重采；env 状态丢 → 重采该条或降级。只有全部组件精确恢复且执行确定，才是精确续接；否则是允许近似的续训。
 
 ### 3.5 弹性：节点故障剔除重启
 
 节点故障（GPU 挂、OOM、网络断）时，弹性训练动态伸缩：
 
 - **torchrun `--rdzv`（rendezvous）**：PyTorch 原生弹性，节点故障后剩余节点重新 rendezvous、重排 world_size、续训。详见 [[elastic training]]。
-- **Ray actor 重启**：Ray（[[Ray与分布式调度]]）的 actor 故障可自动重启（`max_restarts`），verl/OpenRLHF 的 single-controller 用 Ray 管 worker，worker 挂 Ray 重启该 actor、重新加载 ckpt 续。
+- **Ray actor 重启**：Ray（[[Ray与分布式调度]]）actor 可配 `max_restarts` 自动重启，但默认 0（不重启）；verl 0.10.0.dev 未设置 max_restarts（源码全库无引用），worker 故障走**作业级重启** + `resume_mode`（auto/resume_path）从最近 ckpt 恢复。OpenRLHF 是否启用待核实。
 - **剔除故障节点**：故障节点从集群剔除，剩余节点重排 DP/TP rank 续训（world_size 缩）；
 - **新增节点**：训练中加节点（world_size 涨）需重 shard 数据/模型，更复杂，常不支持动态加，只支持动态缩。
 
@@ -188,7 +199,7 @@ $$
 \text{reuse} = \frac{E \cdot N}{N} = E \quad (\text{每条训 } E \text{ 次})
 $$
 
-即每采 1 条 trajectory 训 $E$ 次，rollout 开销摊薄 $E$ 倍。故障后从 buffer 重放，若 buffer 有 $C$ 条已采 trajectory，可重训 $\lfloor C/N \rfloor$ 个 step **不需重采**——省 $\lfloor C/N \rfloor \cdot T_{\text{rollout}}$ 墙钟。
+即每采 1 条 trajectory 训 $E$ 次，rollout 开销摊薄 $E$ 倍。故障后从 buffer 重放，若 buffer 有 $C$ 条已采 trajectory，可重训 $\lfloor C/N \rfloor$ 个 step **不需重采**——省 $\lfloor C/N \rfloor \cdot T_{\text{rollout}}$ 墙钟。前提是 buffer 持久化、且这些旧数据允许训新 $\theta$（ratio/clip 修正兜底）；on-policy 同步框架无此路径，只能从 ckpt 重做。
 
 **buffer 容量 vs 故障恢复价值**：
 
@@ -232,6 +243,8 @@ $$
 
 
 ## 5. 代码示例（可选）
+
+以下为单进程示意（CPU 可跑、未在 GPU 验证），只覆盖训练侧 RNG；rollout 引擎并发与多角色场景的 RNG 边界见 §3.4。
 
 ### 5.1 RL checkpoint save/load（含 RL 特有状态）
 
@@ -299,7 +312,7 @@ def replay_and_retrain(buffer, actor, actor_opt, steps_to_redo):
             loss.backward(); actor_opt.step()
 ```
 
-### 5.3 Ray actor 故障重启（verl/OpenRLHF 式）
+### 5.3 Ray actor 故障重启（示意；verl 未启用 max_restarts）
 
 ```python
 import ray
@@ -318,9 +331,9 @@ class RolloutWorker:
         # 从 self.state["rollout_progress"] 续采
         return do_rollout(prompts, self.state)
 
-# driver: worker 挂了 Ray 自动重启 + 从 ckpt 恢复, 不需手动处理
+# driver: worker 挂且 max_restarts>0 时 Ray 重启 actor, 重跑 __init__ 从 ckpt 恢复静态状态
 worker = RolloutWorker.remote("/ckpt/step_1000")
-trajs = ray.get(worker.rollout.remote(prompts))   # 若中途挂, Ray 重启 worker 续
+trajs = ray.get(worker.rollout.remote(prompts))   # 中途挂则该请求失败: 在途 generation 丢失, 由上层重发; verl 未启用 max_restarts, 走作业级 resume (见 §3.5)
 ```
 
 
@@ -339,10 +352,10 @@ trajs = ray.get(worker.rollout.remote(prompts))   # 若中途挂, Ray 重启 wor
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：RL ckpt 只存 model+optimizer 就够
-> 错。RL 还要存 ref/critic（若 PPO）、replay buffer、rollout 进度、scheduler 队列、staleness 计数、RNG、sandbox 状态（多轮）。只存 model+optimizer 恢复后：ref 丢了 KL 重来、buffer 丢了重采（极贵）、staleness 丢了 ratio 算错、RNG 丢了不可复现。RL ckpt = SFT ckpt + 一堆 RL 特有状态。见 §3.1。
+> 不完全对——要存什么取决于恢复契约（见 §3 开头分类表）。只存 model+optimizer 时，恢复落入"允许重采/近似续训"类：critic 丢了 value 估计重来、在途 rollout 重采、数据进度丢了样本重复/跳过、RNG 丢了降为语义级续训；ref 是冻结权重，可从初始 ckpt 重载（verl 不单独存 ref）。若目标是精确续接，才需要 RNG + 数据进度 + 轨迹调度全存。见 §3.1。
 
-> [!warning] 误区 2：故障后丢弃已采 trajectory 重采
-> 浪费。trajectory 采占墙钟 50-80%，重采极贵。应存 replay buffer，故障后从 buffer 重放重训，不重采。buffer 持久化是 RL 容错的核心价值。见 §3.3、§4.2。
+> [!warning] 误区 2：故障后丢弃已采 trajectory 重采一律是浪费
+> 分情况。on-policy 同步框架（verl 同步模式）本就每步重采、无跨 step buffer，故障后从 ckpt 重做是设计内行为而非错误。异步/多 epoch 复用框架里轨迹复用价值高（rollout 占墙钟 50-80%），持久化（verl async TransferQueue / AReaL 式 buffer）才能免重采已完成部分。见 §3.3、§4.2。
 
 > [!warning] 误区 3：异步训练 staleness 计数不用存
 > 错。异步每条 trajectory 有 θ 版本号 $k$，ratio $\rho=\pi_{\theta_{new}}/\pi_{\theta_{old-k}}$ 依赖 $k$。故障恢复若 $k$ 丢，trainer 用错版本号算 ratio → IS 失真 → gradient 有偏（[[rollout train reference logprob一致性]] 在异步+故障的叠加）。staleness 是异步 RL ckpt 的特有必存项。见 §4.3。
@@ -351,21 +364,21 @@ trajs = ray.get(worker.rollout.remote(prompts))   # 若中途挂, Ray 重启 wor
 > 两难。ckpt 频繁（$S$ 小）降重做开销但 ckpt 本身占开销（每 $S$ step 存一次）；稀疏（$S$ 大）ckpt 开销小但故障重做多。典型 $S$=10-100 step，异步可在 trainer 闲时异步存降开销。见 §4.1。
 
 > [!tip] 实践：ckpt 用分布式异步存，不阻塞 rollout
-> ckpt 保存 $D/B$ 若同步阻塞 rollout，浪费 rollout 算力。应异步存（trainer 存时 rollout 继续采）、或用 [[distributed checkpoint]] 的异步保存。verl/OpenRLHF 的 ckpt 多异步存。见 §4.1。
+> ckpt 保存 $D/B$ 若同步阻塞 rollout，浪费 rollout 算力。应异步存（trainer 存时 rollout 继续采）、或用 [[distributed checkpoint]] 的异步保存。verl 可配 `actor.checkpoint.async_save`（异步时 `latest_checkpointed_iteration.txt` 延迟写入，ckpt 未落完不可视为 durable，见 `checkpoint_callback.py`）。见 §4.1。
 
-> [!note] 补充：RNG 恢复保证可复现
-> RNG state 存 ckpt 是为保证故障恢复后**续训与不挂时一致**——数据采样顺序、dropout 模式、采样温度序列一致，gradient 可复现。这对调试（对比挂/不挂的 gradient）与严格复现重要。SFT 也建议存，RL 因数据在线采更必须。见 §3.4。
+> [!note] 补充：RNG 恢复的复现边界
+> RNG state 恢复只约束**训练侧**随机性（数据顺序、dropout、优化器内随机性）。单进程 + 确定性执行下续训近似 bitwise 一致；rollout 引擎（vLLM/SGLang）并发采样与异步消息顺序不随 RNG 恢复而确定，此时续训是**语义级**（数据分布近似）而非 bitwise。调试挂/不挂对比时先确认执行是否确定。见 §3.4。
 
 
 ## 8. 延伸细节
 
 ### 8.1 verl/OpenRLHF 的 ckpt 机制
 
-verl、OpenRLHF 的 ckpt 在 model ckpt 基础上扩展 RL 状态（以最新官方文档/代码为准，部分待核实）：
+verl 部分依据本地源码核对（0.10.0.dev，commit 1ec15fed，2026-11-10）；OpenRLHF/AReaL 为公开设计描述，待核实：
 
-- **verl**：基于 FSDP 的 model ckpt（[[distributed checkpoint]]），扩展存 ref/critic、replay buffer、rollout 进度。Ray 驱动的 single-controller，worker 故障由 Ray `max_restarts` 自动重启 + 从 ckpt 恢复。多轮 rollout 的 sandbox/env 状态随 trajectory 存 buffer；
-- **OpenRLHF**：Ray + DeepSpeed/FSDP，ckpt 存多角色权重 + buffer。`--save_freq` 控制 ckpt 频率。异步/partial 模式下 staleness 计数随 buffer entry 存；
-- **AReaL/AsyncFlow**：fully async，buffer 是异步解耦核心，ckpt 异步存（不阻塞 rollout），容错靠 buffer 持久化 + Ray actor 重启。
+- **verl**（`verl/trainer/ppo/v1/trainer_base.py` `_save_checkpoint`/`_load_checkpoint`）：ckpt 存 actor/critic（model+optimizer+extra：scheduler/RNG，见 `utils/checkpoint/fsdp_checkpoint_manager.py`、`megatron_checkpoint_manager.py`）、dataloader 状态（`data.pt`，epoch 边界跳过恢复重开 epoch）；async 模式额外存 TransferQueue——已完成轨迹原样恢复、pending/running prompt 重发并清除旧部分轨迹（`_reissue_inflight_prompts`）。**ref 不存**（冻结可重载）；同步模式无跨 step buffer；未设置 Ray `max_restarts`，恢复走作业级重启 + `resume_mode`（auto/resume_path）；
+- **OpenRLHF**：Ray + DeepSpeed/FSDP，ckpt 存多角色权重（待核实：是否含 buffer 与 staleness）。`--save_freq` 控制 ckpt 频率；
+- **AReaL/AsyncFlow**：fully async 设计，buffer 为异步解耦核心、ckpt 异步存、Ray actor 重启（论文/设计描述，公开实现待核实）。
 
 具体 API（`save_checkpoint`、`load_checkpoint`、buffer 类名、配置项）随版本变动，建议查最新官方文档。
 
@@ -381,7 +394,7 @@ verl、OpenRLHF 的 ckpt 在 model ckpt 基础上扩展 RL 状态（以最新官
 
 ### 8.3 异步训练的容错优势
 
-异步的容错优势（不阻塞全局、buffer 持久化兜底、容忍旧数据即容忍慢/挂 worker）已在 §2.4、§3.6 展开。额外代价：多版本数据混使异步调试更难。weeks 级大规模长训练选异步的容错动机强。详见 [[asynchronous training]]、[[synchronous与asynchronous rollout]]。
+不阻塞全局、已采数据兜底、容忍旧数据即容忍慢/挂 worker——见 §2.4、§3.6。代价是 staleness 需 IS 修正、多版本数据混使调试更难。详见 [[asynchronous training]]、[[synchronous与asynchronous rollout]]。
 
 ### 8.4 ckpt 的存储后端
 
@@ -402,16 +415,16 @@ ckpt 存到哪影响恢复速度与可靠性：
 
 - **heartbeat**：worker 周期发心跳，driver 超时未收判挂；
 - **NCCL 超时**：集合通信超时（`NCCL_TIMEOUT`）判某 rank 挂；
-- **Ray actor health**：Ray 监控 actor 状态，挂了自动重启（`max_restarts`）；
+- **Ray actor health**：Ray 监控 actor 状态，`max_restarts`>0 时自动重启（默认 0，verl 未启用）；
 - **process exit**：worker 进程退出，driver 收 SIGCHLD。
 
-自动恢复：检测故障 → 剔除故障节点 → 重排 world_size → 从最近 ckpt resume → 续训。verl/OpenRLHF 的 single-controller + Ray 让这流程相对自动化（Ray 管 actor 生命周期）。详见 [[Ray与分布式调度]]、[[elastic training]]。
+自动恢复：检测故障 → 剔除故障节点 → 重排 world_size → 从最近 ckpt resume → 续训。single-controller + Ray 架构下 Ray 管 actor 生命周期（检测/退出上报自动化），但"重排 + resume"仍需训练侧逻辑完成（verl 为作业级重启 + `resume_mode`）。详见 [[Ray与分布式调度]]、[[elastic training]]。
 
 ### 8.6 与监督学习容错的统一视角
 
 RL 容错 = SFT 容错（model/optimizer/scheduler/RNG ckpt，底层是 [[distributed checkpoint]]、[[elastic training]]）+ RL 特有状态恢复（ref/critic/buffer/scheduler 队列/staleness/env，见 §3.1）。是 SFT 容错的多角色、有状态数据、异步版本号扩展。
 
-RL ckpt 内容与恢复语义综合自 verl/OpenRLHF/AReaL 的容错设计（多角色 ckpt、buffer 持久化、Ray actor 重启）与 [[RL角色拓扑]] §3（多角色架构）、[[synchronous与asynchronous rollout]] §3（异步 + staleness）。replay buffer 重放与 IS ratio 的关系基于 [[importance sampling与off-policy correction]] 的 off-policy 数据复用。staleness 续算的 ratio 一致性基于 [[rollout train reference logprob一致性]] §4 的 IS 体系。弹性重排与 torchrun --rdzv / Ray 基于 [[elastic training]]、[[Ray与分布式调度]]。多轮 env 状态恢复基于 [[sandbox与轨迹回放]] §8.5。ckpt 存储后端与分布式保存基于 [[distributed checkpoint]]。具体框架 API 随版本变动，已标注待核实项建议查最新官方文档。截至 2026-07。
+RL ckpt 内容与恢复语义中，verl 部分依据本地源码核对（0.10.0.dev，commit 1ec15fed，2026-11-10：`trainer/ppo/v1/trainer_base.py`、`utils/checkpoint/fsdp_checkpoint_manager.py`、`megatron_checkpoint_manager.py`）；OpenRLHF/AReaL 部分为公开设计描述，待核实。恢复三类划分与各组件恢复能力见 §3 开头分类表与 §3.1。replay buffer 重放与 IS ratio 的关系基于 [[importance sampling与off-policy correction]] 的 off-policy 数据复用。staleness 续算的 ratio 一致性基于 [[rollout train reference logprob一致性]] §4 的 IS 体系。弹性重排与 torchrun --rdzv / Ray 基于 [[elastic training]]、[[Ray与分布式调度]]。多轮 env 状态恢复基于 [[sandbox与轨迹回放]] §8.5。ckpt 存储后端与分布式保存基于 [[distributed checkpoint]]。具体框架 API 随版本变动，已标注待核实项建议查最新官方文档。截至 2026-11。
 
 ---
 相关: [[整体目录#88. 容错|容错]] | [[多轮Agent rollout与tool calling]] | [[sandbox与轨迹回放]] | [[RL角色拓扑]] | [[colocated与disaggregated部署]] | [[synchronous与asynchronous rollout]] | [[asynchronous training]] | [[distributed checkpoint]] | [[elastic training]] | [[Ray与分布式调度]] | [[rollout worker]] | [[RL权重同步]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]

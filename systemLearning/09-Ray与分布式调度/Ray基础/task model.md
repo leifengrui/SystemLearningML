@@ -12,7 +12,7 @@
 
 > [!note] 三句话定位
 > - **是什么**：无状态远程函数，调一次起一个 task，算完即走，天然并行。
-> - **为什么**：分布式并行计算需把函数分发多 worker；task 无状态 → 可任意并行、可重试、无副作用。
+> - **为什么**：task 可按资源并行调度；失败重试与副作用需要分别处理。
 > - **典型用途**：数据并行的批量前向、超参搜索、map-reduce、[[rollout worker]] 的并行采样。
 
 
@@ -32,14 +32,14 @@
 
 [[actor model]] 有状态、方法串行，适合常驻组件，但**并行纯计算**时：
 
-- actor 串行执行 → 无法并行（单 actor 一次一个 task）。
+- 默认同步 actor 一次执行一个方法；异步和线程 actor 可以配置并发。
 - actor 有状态 → 并行多副本需协调状态，多余。
 
-task model 的"无状态、算完即走"让并行天然：$N$ 个 `f.remote(x_i)` 立即分到 $N$ worker 并行，无需状态协调。
+独立的 `f.remote(x_i)` task 可并行调度，实际并发受资源、数据依赖和调度状态限制。
 
 > [!tip] task vs actor 的分工
 > - **task**：无状态纯计算，天然并行，算完即走。适合"分而治之"的并行计算。
-> - **actor**：有状态常驻，方法串行。适合"保持状态"的服务/组件。
+> - **actor**：有状态常驻，同步 actor 默认串行，异步或线程 actor 可并发。
 > 一个 Ray 程序常混用：actor 做有状态服务，task 做并行计算。
 
 
@@ -61,7 +61,7 @@ outs = ray.get(refs)              # 阻塞等全部完成
 
 ### 3.2 无状态与可重试
 
-task 无状态（不保留跨调用状态）→ Ray 可**自动重试**失败的 task（worker 崩溃时重新调度到其他 worker）。这是 task 相对 actor 的容错优势——actor 崩溃状态丢失，task 崩溃可重跑（因输入决定输出）。
+Ray task 不提供 actor 那样的持久状态保证。worker 崩溃时 Ray 可按 `max_retries` 重试；应用代码异常默认不重试，可通过 `retry_exceptions` 配置。task 可以访问外部状态或产生副作用。 [Ray task 容错文档](https://docs.ray.io/en/latest/ray-core/fault_tolerance/tasks.html)
 
 > [!warning] 可重试要求无副作用
 > task 重试假设"相同输入得相同输出"。若 task 有副作用（写文件、改全局变量、发网络请求），重试会重复副作用。需用 `max_retries=0` 禁用或保证幂等。
@@ -70,7 +70,7 @@ task 无状态（不保留跨调用状态）→ Ray 可**自动重试**失败的
 
 - `f.remote(x)` 返回 **ObjectRef**（future），立即返回不阻塞。
 - `ray.get(ref)` 阻塞取结果。
-- `ray.wait([ref1, ref2], num_returns=1)` 非阻塞查哪些完成，支持"先到先处理"的流式。
+- `ray.wait([ref1, ref2], num_returns=1)` 默认等待至少一个结果就绪；设置 `timeout=0` 可立即轮询。
 
 ### 3.4 嵌套 task（nested task）
 
@@ -196,16 +196,16 @@ print('map-reduce sum:', ts.get(ts.remote(driver, 5)))  # 0+1+4+9+16=30
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：以为 task 能保持状态
-> 不能。task 无状态，每次调用是新执行，不保留跨调用状态。要状态必须用 [[actor model]]。把状态塞 task 的全局变量也无效（不同 worker 的全局变量独立）。
+> task 没有稳定跨调用状态保证。worker 可能复用，使同一进程的全局变量偶然保留；调度到其他 worker 或重试时则不能依赖它。需要受管理的持久状态可用 [[actor model]]。
 
 > [!warning] 误区 2：忘记 ray.get 阻塞
 > `f.remote(x)` 立即返回 ObjectRef，不阻塞。要结果必须 `ray.get(ref)`，它会阻塞到 task 完成。提交后不 get 而直接用 ref 会报错（ref 不是结果值）。
 
 > [!warning] 误区 3：task 有副作用时启用重试
-> Ray 默认 `max_retries=3` 自动重试失败 task。若 task 有副作用（写文件、发请求），重试会重复副作用。需 `@ray.remote(max_retries=0)` 或保证幂等。
+> Ray 默认对 worker 意外退出等系统故障最多重试 3 次，应用异常默认不重试。若 task 有副作用（写文件、发请求），重试可能重复副作用。需 `@ray.remote(max_retries=0)` 或保证幂等。
 
 > [!warning] 误区 4：混淆 task 并行与 actor 并行
-> $N$ 个 `f.remote()` 是 $N$ 个 task 天然并行（分到多 worker）；单 actor 的 $N$ 次方法调用是串行。要 actor 并行需 $K$ 副本（[[placement group]]），不是单 actor 多调用。
+> 独立的 `f.remote()` task 可以按资源并行调度。普通同步 actor 默认串行执行方法，异步或线程 actor 可以配置并发，多 actor 副本也可以并行。
 
 > [!warning] 误区 5：忽略 object store 传输开销
 > task 结果存 object store，消费方取时可能跨 worker 传输。大对象（GB 级张量）传输贵，应让生产-消费 task colocate 或传小引用。

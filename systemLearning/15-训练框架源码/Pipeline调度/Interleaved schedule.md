@@ -2,222 +2,100 @@
 
 > **所属章节**: [[整体目录#60. Pipeline 调度|Pipeline调度]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
-> **别名**: Interleaved schedule / 1F1B-interleaved / virtual pipeline stage / interleaved 1F1B / 虚拟流水线 / chunk schedule
-> **难度**: 高（需懂 [[1F1B调度]] + [[Pipeline Parallel]] + [[Megatron Core目录与执行链路]]）
-
+> **别名**: Interleaved 1F1B / virtual pipeline stage / 虚拟流水线
+> **难度**: 高，依赖 [[1F1B调度]] 和 [[Pipeline Parallel]]
 
 ## 1. 一句话定义
 
-**Interleaved schedule（1F1B-interleaved，虚拟流水线）** 是 [[Megatron-LM]] 对 [[1F1B调度]] 的**减气泡演进**——把模型分 $L$ 层切成 $P \times V$ 个 **virtual stage**（chunk），每 device 持 $V$ 个**不连续**的 virtual stage（如 device $i$ 持 chunk $i, i+P, i+2P, \dots$，而非 1F1B 的连续 $L/P$ 层）；调度时 device 在自己的 $V$ 个 virtual stage 间**轮转** forward/backward，让相邻 device 的 micro-batch 流动更密集，气泡从 [[1F1B调度]] 的 $\frac{P-1}{M+P-1}$ 降到 $\approx \frac{P-1}{M+P-1} \cdot \frac{1}{V}$（**减 $V$ 倍**）。代价：跨 virtual stage 的 `send/recv` 通信增 $V$ 倍（device 内 $V$ 个 chunk 间需通信）+ 调度逻辑复杂（轮转 + 多 stage 跟踪）。是 Megatron PP 大 $P$（多 stage）减气泡的标准，$V=1$ 退化为 1F1B。适合 $P$ 大、气泡显著的场景（如 $P=8/16$ stage）。
-
-> [!note] 三句话定位
-> - **是什么**：模型切 $P \times V$ virtual stage，每 device 持 $V$ 个不连续 chunk，轮转 forward/backward，气泡减 $V$ 倍。
-> - **为什么**：1F1B 气泡 $\frac{P-1}{M+P-1}$ 在 $P$ 大时显著；interleaved 用虚拟流水线让流动更密集，减 $V$ 倍气泡。
-> - **与 [[1F1B调度]] 关系**：$V=1$ 退化为 1F1B。interleaved 是 1F1B 的演进（减气泡 + 增通信复杂度）。
-
+**Interleaved 1F1B** 将模型按层切成更多 chunk，每个物理流水线 rank 负责多个不相邻的 chunk，并交错执行它们的 micro-batch 前向与反向，以减少流水线空闲时间。
 
 ## 2. 为什么需要它（动机与背景）
 
-### 2.1 1F1B 的气泡在 P 大时显著
-
-[[1F1B调度]] 气泡 $\frac{P-1}{M+P-1}$。$P$ 大（多 stage，如 8/16）时气泡显著（$P=8, M=64$，气泡 $\approx 10\%$；$P=16$ 更大）。大模型常需多 stage（单 device 装不下），气泡成瓶颈。
-
-### 2.2 虚拟流水线减气泡
-
-interleaved：每 device 持 $V$ 个不连续 virtual stage，轮转调度让 device 间 micro-batch 流动更密集（一个 device 算完 chunk $i$ 立刻算 chunk $i+P$，不等下流）。气泡减 $V$ 倍（$\frac{P-1}{M+P-1}/V$）。是 Megatron 减气泡的关键。
-
-### 2.3 代价：通信增 V 倍
-
-device 内 $V$ 个 virtual stage 不连续，需跨 chunk 通信（forward chunk $i$ → chunk $i+1$ 在不同 device）。通信增 $V$ 倍（vs 1F1B 的 device 内连续不需跨 device 通信）。是减气泡的 trade-off。
-
-### 2.4 调度复杂度
-
-轮转 $V$ 个 virtual stage，需跟踪每 micro-batch 在哪个 virtual stage、何时 forward/backward。调度逻辑复杂（Megatron `schedules.py` 的 interleaved 实现）。$V$ 大调度更难。
-
-### 2.5 适合 P 大
-
-$P$ 小（如 4）时气泡小，interleaved 的通信增量不值。$P$ 大（如 8/16）时气泡大，interleaved 减气泡赚。是大模型多 stage 的标准。
-
+普通 1F1B 中，每个 rank 只负责一段连续层。流水线填充和排空期间，部分 rank 等待上游或下游。Interleaving 把同一 rank 的层分为多个 chunk，使调度粒度变细。代价是更多跨 rank 的激活和梯度传输。
 
 ## 3. 核心概念详解
 
 ### 3.1 virtual stage 的切分
 
-```
-设 P=4 device, V=2 virtual stage per device, model 16 layer.
-共 P*V=8 virtual stage (每 2 layer).
+设 16 层、4 个流水线 rank、每个 rank 2 个 chunk，按层顺序分配如下。
 
-切分:
-  device 0: virtual stage 0 (layer 0-1) + virtual stage 4 (layer 8-9)
-  device 1: virtual stage 1 (layer 2-3) + virtual stage 5 (layer 10-11)
-  device 2: virtual stage 2 (layer 4-5) + virtual stage 6 (layer 12-13)
-  device 3: virtual stage 3 (layer 6-7) + virtual stage 7 (layer 14-15)
+| 物理 rank | 第一个 chunk | 第二个 chunk |
+|---|---|---|
+| 0 | 层 0–1 | 层 8–9 |
+| 1 | 层 2–3 | 层 10–11 |
+| 2 | 层 4–5 | 层 12–13 |
+| 3 | 层 6–7 | 层 14–15 |
 
-vs 1F1B (V=1):
-  device 0: layer 0-3
-  device 1: layer 4-7
-  device 2: layer 8-11
-  device 3: layer 12-15
-```
-
-每 device 持 $V$ 个不连续 chunk（间隔 $P$ 个 virtual stage）。device 内 forward 顺序：先 chunk 0，再 chunk 4（不连续，需跨 device 通信）。
-
-### 3.2 轮转调度
-
-```
-device 0 的 forward 顺序 (1 micro-batch):
-  chunk 0 (vs0) -> [send to device 1] -> chunk 4 (vs4) -> [send to device 1] -> done
-
-vs 1F1B (V=1):
-  chunk (layer 0-3) 全在 device 0, 无跨 device 通信 (连续)
-```
-
-interleaved 每 chunk 后需 send 到下一 virtual stage（不同 device）。$V$ 个 chunk $V$ 次 send。vs 1F1B 的 1 次（device 内连续）。
+每个 chunk 内的层连续。rank 0 的第一个 chunk 完成后，数据依次经过 rank 1、2、3，再从 rank 3 传回 rank 0 的第二个 chunk。反向按相反方向传递梯度。调度器在不同 micro-batch 的前向和反向之间交错安排计算。
 
 ### 3.3 气泡减 V 倍
 
-```
-1F1B 气泡: (P-1)/(M+P-1)
-interleaved 气泡: (P-1)/(M+P-1) / V  (近似, 因 V chunk 轮转让流动密集)
-
-例: P=4, M=8, V=2
-  1F1B: 3/11 ≈ 27%
-  interleaved: 3/11 / 2 ≈ 13.5% (减半)
-```
-
-减 $V$ 倍气泡。$V$ 越大减越多（但通信增 $V$ 倍）。
+在各 chunk 时间均匀、通信可忽略的理想模型中，每个 chunk 的计算时间约为普通 stage 的 $1/V$。填充与排空的**气泡时间**因此约为普通调度的 $1/V$。实际收益受负载不均、通信和调度约束影响。
 
 ### 3.4 通信增 V 倍
 
-1F1B 每 micro-batch 每 device 1 次 send/recv（跨 stage，device 内连续不通信）。interleaved 每 micro-batch 每 device $V$ 次 send/recv（$V$ 个 chunk 各跨 device）。通信增 $V$ 倍。
+chunk 的划分沿**层维度**，不会自动把边界激活的 hidden size $H$ 除以 $V$。在边界张量形状相同时，每次跨 rank 仍传约 $B\cdot S\cdot H$ 个元素。更多 chunk 边界带来更多传输，总通信量在论文的理想分析中约增加到 $V$ 倍。真实流量还取决于边界位置、TP/SP 分片、dtype 和实现。
 
 ### 3.5 调度的三阶段
 
-interleaved 也有 warmup/steady/cooldown，但每 stage 处理 $V$ 个 virtual stage 的轮转。warmup 数 $\approx (P-1) \cdot V$（更多，因 $V$ chunk）。steady 1F1B 交错（每 chunk 各 1F1B）。cooldown 排空。
+实现仍包含 warmup、steady 和 cooldown。调度器同时跟踪 micro-batch 与 chunk，warmup 数需按实际实现和 micro-batch 数计算。发送与接收是否能和计算重叠，取决于通信依赖和配置。
 
 ### 3.6 激活显存
 
-interleaved 每 device 存 $V$ 个 virtual stage 的激活，每 virtual stage 存 $\approx P$ 份 micro-batch（warmup）。总激活 $\approx V \cdot P$ 份（vs 1F1B 的 $P$ 份）。增 $V$ 倍。是减气泡的显存代价。配 [[gradient checkpointing]] 减。
-
-### 3.7 V 的选择
-
-$V$ 大：气泡减多，但通信增、显存增、调度复杂。$V$ 小（如 2-4）：折中。$V=1$ 退化为 1F1B。典型 $V=2-8$（据 $P$ 与通信带宽）。
-
-### 3.8 实现的 schedules.py
-
-```python
-# megatron/core/pipeline_parallel/schedules.py
-def forward_backward_pipelining_with_interleaving(...):
-    num_virtual_stages = V  # virtual stage 数 per device
-    for vs in range(num_virtual_stages):  # 轮转 V 个 virtual stage
-        forward_step(vs)  # chunk vs forward
-        # send to next device (跨 device)
-    # warmup -> steady 1F1B (V 轮转) -> cooldown
-```
-
-### 3.9 与 1F1B 的关系
-
-$V=1$：interleaved = 1F1B（每 device 1 连续 chunk，无跨 device 通信）。$V>1$：interleaved 减气泡 + 增通信/显存。interleaved 是 1F1B 的超集（$V$ 参数化）。
-
-### 3.10 与 3D 并行的配合
-
-interleaved（PP）+ TP + DP 组成 3D 并行。PP 用 interleaved 减气泡，TP 切 weight，DP 切 batch。是 LLM 大模型训练的标准（如 $P=8$ interleaved $V=2$ + $T=8$ TP + $D=N/(8\cdot 8)$ DP）。
-
+chunk 数量、各 chunk 的激活大小、未完成反向的 micro-batch 数及重计算配置共同决定峰值。不能只根据 $V$ 推断显存增加倍数。原论文报告的调度在其实验中与普通 1F1B 的显存占用相近。
 
 ## 4. 数学原理 / 公式
 
 ### 4.1 气泡比例
 
-$$\text{bubble}_{\text{interleaved}} \approx \frac{1}{V} \cdot \frac{P-1}{M+P-1}$$
+令 $P$ 为物理流水线 stage 数，$M$ 为 micro-batch 数，$V$ 为每 rank chunk 数。将普通 stage 的一次前向加反向时间记为 $t$。均匀划分且忽略通信时，每个 chunk 耗时 $t/V$，有效计算时间为 $Mt$，空闲时间约为 $(P-1)t/V$，故空闲占总时间的比例约为
 
-vs 1F1B 的 $\frac{P-1}{M+P-1}$。减 $V$ 倍（近似，实际有边界效应）。
+$$
+b_{\text{interleaved}}
+=\frac{(P-1)t/V}{Mt+(P-1)t/V}
+=\frac{P-1}{MV+P-1}.
+$$
+
+普通 1F1B 的比例为 $(P-1)/(M+P-1)$。例如 $P=4,M=8,V=2$，两者分别约为 $3/11=27.3\%$ 和 $3/19=15.8\%$。气泡**时间**减半后，总时间的气泡**比例**不能简单再除以 2。 [Megatron 论文](https://arxiv.org/abs/2104.04473) · [NVIDIA 调度说明](https://developer.nvidia.com/blog/scaling-language-model-training-to-a-trillion-parameters-using-megatron/)
 
 ### 4.2 通信量
 
-1F1B：每 micro-batch 每 device 1 次 send/recv，$\propto B \cdot S \cdot d_{\text{chunk}}$。interleaved：$V$ 次，$\propto V \cdot B \cdot S \cdot d_{\text{chunk}}$。增 $V$ 倍。但每次 chunk 更小（$d_{\text{chunk}} = d/V$），总通信 $\propto V \cdot B \cdot S \cdot (d/V) = B \cdot S \cdot d$（与 1F1B 同！因 chunk 切小）。实际通信量相近，但次数多（latency 增）。
-
-### 4.3 激活显存
-
-1F1B：$P$ 份激活/device。interleaved：$V \cdot P$ 份/device（$V$ 个 virtual stage 各 $P$ 份）。增 $V$ 倍。
-
-### 4.4 V 的 trade-off
-
-减气泡收益 $\propto 1/V$。通信次数 $\propto V$（latency $\alpha$ 项增）。显存 $\propto V$。最优 $V$ 据带宽/延迟/显存平衡。高带宽（NVLink）可大 $V$，低带宽（IB）小 $V$。见 [[alpha-beta性能模型]]。
-
+单向边界张量约为 $B S H$ 个元素，字节数还需乘 dtype 字节数。若开启序列或张量分片，应使用真实边界张量形状；训练中还要计入反向梯度。对具体部署应结合 profiler 测实际 P2P 字节数、耗时及重叠比例。
 
 ## 5. 代码示例（可选）
 
-### 5.1 Megatron interleaved 调度
+下面的 CPU 示例只计算理想气泡比例。
 
 ```python
-from megatron.core.pipeline_parallel import schedules
-# 开 interleaving: num_model_chunks = V (virtual stage 数 per device)
-loss = schedules.forward_backward_pipelining_with_interleaving(
-    model, batch, forward_step, backward_step,
-    pipeline_parallel_size=8, num_model_chunks=2,  # V=2
-    micro_batch_size=...)
-# 内部: 每 device 2 virtual stage 轮转, 气泡减 2 倍
+def bubble_fraction(pipeline_stages, micro_batches, chunks_per_rank=1):
+    idle = (pipeline_stages - 1) / chunks_per_rank
+    return idle / (micro_batches + idle)
+
+
+plain = bubble_fraction(4, 8)
+interleaved = bubble_fraction(4, 8, 2)
+assert abs(plain - 3 / 11) < 1e-12
+assert abs(interleaved - 3 / 19) < 1e-12
+print(f"普通 1F1B: {plain:.1%}, interleaved: {interleaved:.1%}")
 ```
-
-### 5.2 virtual stage 切分
-
-```python
-# model 16 layer, P=4, V=2
-# 总 virtual stage = P*V = 8 (每 2 layer 一 chunk)
-# device 0: chunk 0 (layer 0-1) + chunk 4 (layer 8-9)
-# device 1: chunk 1 (layer 2-3) + chunk 5 (layer 10-11)
-# ...
-# forward: chunk 0 -> send -> chunk 1 (device 1) -> ... -> chunk 7 -> send -> device 0 chunk 4 -> ...
-```
-
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[1F1B调度]]（基础）、[[Pipeline Parallel]]、[[Megatron Core目录与执行链路]]、[[overlap strategy]]、[[activation memory]]、[[alpha-beta性能模型]]。
-- **下游（应用）**: [[Megatron-LM]] 的 PP 高级实现、[[3D parallelism]]（与 TP/DP 组合）、大模型多 stage 训练、[[gradient checkpointing]]（互补省显存）。
-- **对比 / 易混**:
-  - **interleaved vs [[1F1B调度]]**：$V=1$ 退化为 1F1B。interleaved 减气泡 $V$ 倍，增通信次数 $V$ 倍 + 显存 $V$ 倍。是 trade-off。
-  - **interleaved 的 virtual stage vs 1F1B 的 stage**：1F1B 每 device 1 连续 stage（layer 段）；interleaved 每 device $V$ 个不连续 virtual stage（chunk）。virtual stage 是更细切分。
-  - **interleaved vs [[Sequence Parallel]]**：interleaved 切层维（PP，减气泡）；SP 切 sequence 维（TP 的显存优化）。正交，可共存。
-
+- [[1F1B调度]] 提供基本的前反向交错与激活缓存模型。
+- [[3D parallelism]] 将 PP 与 TP、DP 组合，[[Sequence Parallel]] 会影响边界张量形状。
+- [[overlap strategy]] 和 [[alpha-beta性能模型]] 用于分析额外 P2P 通信。
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区 1：interleaved 增通信量
-> 通信**次数**增 $V$ 倍，但每次 chunk 更小（$d/V$），**总通信量**相近（$\propto B \cdot S \cdot d$）。增的是 latency（次数多 $\alpha$ 项）。误以为总通信增 $V$ 倍会错判。高带宽网络下 latency 可藏。
-
-> [!warning] 误区 2：V 越大越好
-> $V$ 大减气泡，但增 latency（次数）+ 显存 + 调度复杂。最优 $V$ 据带宽/延迟/显存平衡。$V$ 太大会 latency 主导。典型 $V=2-8$。
-
-> [!warning] 误区 3：interleaved 省 activation
-> 错。interleaved 增 activation（$V \cdot P$ 份 vs 1F1B 的 $P$）。减气泡的显存代价。需配 [[gradient checkpointing]] 减。
-
-> [!warning] 误区 4：V=0 是 1F1B
-> $V=1$ 是 1F1B（每 device 1 chunk）。$V=0$ 无意义。interleaved 的 $V \geq 1$。
-
-> [!warning] 误区 5：virtual stage 是连续层
-> virtual stage 是 chunk（不连续，间隔 $P$）。device 0 的 chunk 0 + chunk 4（非连续层）。误以为连续会错配 model 切分。
-
-> [!warning] 误区 6：interleaved 与 TP 冲突
-> 正交。interleaved（PP）+ TP + DP 可组合。3D 并行 + interleaved。误以为冲突会漏配。
-
-> [!warning] 误区 7：interleaved 气泡精确除 V
-> $\frac{P-1}{M+P-1}/V$ 是近似。实际有边界效应（warmup/cooldown 的 virtual stage 轮转不完全等价）。大 $M$ 时近似好，小 $M$ 时偏差。
-
+- **气泡比例直接除以 $V$**。理想模型中除以 $V$ 的是气泡时间，比例分母也随之改变。
+- **层数减半，hidden size 也减半**。层切分通常不改变每层输出的 hidden size，跨 rank 字节数可能增加。
+- **显存一定增加 $V$ 倍**。需要区分每个 chunk 的激活大小和同时存活的数量，并考虑重计算。
+- **$V=1$ 时没有跨 rank 通信**。此时退化为普通 1F1B，邻接的物理 stage 之间仍需传输。
 
 ## 8. 延伸细节
 
-### 8.1 interleaved 的 ZB-H1 等演进
-
-ZB-H1（Zero Bubble）等后续调度进一步减气泡（用异步 backward + grad 通信隐藏）。是 interleaved 之后的演进。详见 [[Pipeline Parallel]] 的调度演进。
-
-### 8.2 与 [[overlap strategy]]
-
-interleaved 的 send/recv async 与轮转计算 overlap。是 PP overlap 的复杂版（$V$ 轮转需精细 overlap 调度）。
-
-### 8.3 内容来源
-
-interleaved schedule 整理自 Megatron-LM 论文 v3（"Interleaved Pipeline"）、`megatron/core/pipeline_parallel/schedules.py` 源码。气泡/通信分析与 $V$ 的 trade-off 见论文。与 1F1B 的关系见 [[1F1B调度]]。
+比较配置时，固定模型、global batch、micro-batch 和并行组，分别测量 step 耗时、空闲区间、P2P 字节数、峰值显存和重计算开销。实现入口见 [Megatron Core 调度源码](https://github.com/NVIDIA/Megatron-LM/blob/main/megatron/core/pipeline_parallel/schedules.py)，具体参数以使用的版本为准。
 
 ---
-相关: [[整体目录#60. Pipeline 调度|Pipeline调度]] | [[1F1B调度]] | [[Pipeline Parallel]] | [[Megatron Core目录与执行链路]] | [[overlap strategy]] | [[activation memory]] | [[3D parallelism]] | [[gradient checkpointing]] | [[Megatron-LM]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]]
+
+相关: [[整体目录#60. Pipeline 调度|Pipeline调度]] | [[1F1B调度]] | [[Pipeline Parallel]] | [[Megatron Core目录与执行链路]] | [[overlap strategy]] | [[activation memory]] | [[3D parallelism]] | [[gradient checkpointing]] | [[Megatron-LM]] | [[alpha-beta性能模型]]

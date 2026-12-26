@@ -19,6 +19,12 @@
 本质是"**在偏差、方差、算力、延迟之间找平衡**"：MC 无偏高方差需等回合；TD 有偏低方差但 critic 不准则方向错；GAE 用 $\lambda$ 在二者间连续调节，工业主流。LLM-RL 尤其依赖：reward 只在序列末尾、return 单点方差爆，必须靠 GAE 倒推 + critic 减底色才能压到可训。估错 advantage → 梯度方向错 → policy 跑飞（[[KL explosion]]/[[policy collapse]]）。
 
 ## 3. 核心估计法对比
+> [!note] 解答：这些都是什么的缩写？什么意思
+> **MC** = **Monte Carlo（蒙特卡洛）**：不用 critic，直接拿**整条轨迹跑完后的实际累积 return** $G_t$ 做估计。"跑完一局再看总分"，无偏但噪声大。[[REINFORCE]] 就是 MC。
+> **TD(0)** = **Temporal Difference, 0-step（时序差分，0 步自举）**：只往前看**一步**真实 reward，剩下的用 critic $V_\phi(s')$ 估计补上，即 $\delta_t=r+\gamma V_\phi(s')-V_\phi(s)$。"走一步就修正一次"，低方差、可在线，但依赖 critic 准。
+> **n-step**：前 $n$ 步用真实 reward，第 $n$ 步之后用 $V_\phi$ 收尾。$n=1$ 退化为 TD(0)，$n\to\infty$（回合长）退化为 MC，是两者的插值。
+> **GAE(λ)** = **Generalized Advantage Estimation（广义优势估计，Schulman et al. 2015）**：对所有 n-step advantage 做 $\lambda$ 指数加权平均，$\lambda=0$ 等价 TD(0)、$\lambda=1$ 等价 MC，用一个旋钮在偏差/方差间连续调节，PPO/A3C 标配。详见 [[GAE]]。
+> 另注：表中 $\hat A$ 是"advantage 的**估计量**"（hat 表示 estimate）；$\delta_t$ 是 TD 误差；$G_t$ 是从 $t$ 起的实际累积 return；$V_\phi$ 是参数为 $\phi$ 的 critic 网络。
 
 | 方法 | 公式 | 偏差 | 方差 | 用途 |
 |---|---|---|---|---|

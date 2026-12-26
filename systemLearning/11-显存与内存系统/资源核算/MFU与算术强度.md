@@ -34,7 +34,7 @@ $$
 
 ### 2.3 MFU 的上限由算术强度决定
 
-为什么 MFU 不能 100%？因为算力的"喂料"——数据从显存搬进计算单元——受**内存带宽**限制。如果一个任务每读 1 字节只做很少 FLOP（算术强度低），数据喂不过来，算力闲置，MFU 低。这是 [[Roofline模型]] 的核心：算术强度决定任务是 compute-bound 还是 memory-bound，从而决定 MFU 上限。
+MFU 受计算、内存带宽、通信与调度等因素影响。如果一个任务每读 1 字节只做很少 FLOP（算术强度低），数据喂不过来，算力闲置，MFU 低。这是 [[Roofline模型]] 的核心：算术强度决定任务是 compute-bound 还是 memory-bound，从而决定 MFU 上限。
 
 
 ## 3. 核心概念详解
@@ -79,7 +79,7 @@ $$
 $$
 
 - 与 MFU 区别：HFU 含**重算**（gradient checkpointing 反向时重做前向，多算一遍 FLOP）等"非有用但实际执行"的 FLOP；MFU 只计有用部分。
-- 关系：用 gradient checkpointing 时 HFU > MFU（多算的 33% 重算 FLOP 进 HFU 不进 MFU）。不用 ckpt 时 HFU ≈ MFU。
+- 关系：用 gradient checkpointing 时 HFU > MFU（重算 FLOP 计入 HFU，不计入 MFU，额外比例取决于 checkpoint 范围）。不用 ckpt 时 HFU ≈ MFU。
 - 报框架效率时注意区分：HFU 高可能是重算多（不一定好），MFU 才是"有用算力利用率"。
 
 ### 3.5 训练时间估算
@@ -206,7 +206,7 @@ print(f'A100 ridge point = {ridge:.0f} FLOP/byte; I=200 -> compute_bound={cb}')
 - **上游（依赖）**: [[FLOPs计算]]（$C=6ND$ 是分子）、[[参数量计算]]（$N$）、[[GPU执行模型|GPU硬件结构]]（峰值/带宽/SMEM 的来源）、[[Roofline模型]]（MFU 上限的推导工具）。
 - **下游（应用）**: 训练时间/成本估算（本笔记核心）、训练框架效率对比（Megatron-LM vs DeepSpeed vs 自研）、[[SM utilization]]（GPU 微观利用率，MFU 是宏观对应）、[[overlap strategy]]（提 MFU 的手段）、[[compute bottleneck]]/[[memory bottleneck]]（MFU 低时的诊断目标）。
 - **对比 / 易混**:
-  - **MFU vs [[SM utilization]]**：MFU 是"模型有用 FLOP / 峰值"（宏观，模型视角）；SM utilization 是"SM 在活跃的时间占比"（微观，GPU 视角）。SM 高不一定 MFU 高（SM 活跃但算的是低效 kernel），MFU 高一定 SM 高。
+  - **MFU vs [[SM utilization]]**：MFU 是"模型有用 FLOP / 峰值"（宏观，模型视角）；SM utilization 是"SM 在活跃的时间占比"（微观，GPU 视角）。SM 高不一定 MFU 高（SM 活跃但算的是低效 kernel），两者统计口径不同，应结合 profiler 理解。
   - **MFU vs HFU**：MFU 只计有用 FLOP（$6ND$），HFU 计 GPU 实际执行的全部 FLOP（含 gradient checkpointing 重算）。用 ckpt 时 HFU > MFU。
   - **MFU vs 硬件利用率**：MFU 是 FLOP 维度，硬件利用率还可含带宽利用率、SM 占用率等多维。MFU 是训练场景最常报的一个数。
 
@@ -220,16 +220,16 @@ print(f'A100 ridge point = {ridge:.0f} FLOP/byte; I=200 -> compute_bound={cb}')
 > MFU 高可能是靠堆大 batch（提算术强度），但大 batch 可能影响收敛（需调 lr/warmup）或放不下显存。也可是减少 gradient checkpointing（提 HFU 但显存爆）。MFU 是效率指标，不是唯一目标，要与收敛性、显存权衡。
 
 > [!warning] 误区 3：混淆 MFU 与 HFU
-> 用 gradient checkpointing 时，GPU 实际多算一遍前向（重算），HFU 含这 33% 额外 FLOP，HFU > MFU。报框架效率时若用 HFU 充 MFU，会高估有用算力。**训练时间公式用 MFU（有用 FLOP），不是 HFU**。
+> 用 gradient checkpointing 时，GPU 在反向时重算部分前向，HFU 包含相应额外 FLOP，HFU > MFU。报框架效率时若用 HFU 充 MFU，会高估有用算力。**训练时间公式用 MFU（有用 FLOP），不是 HFU**。
 
 > [!warning] 误区 4：以为 MFU 能到 100%
-> 不可能。即使 compute-bound，也有 kernel launch、归一化/激活等小算子（memory-bound）、通信（非 FLOP）、同步等开销。大模型训练 MFU 上限约 55-60%（H100 优秀值），A100 约 50%。报 70%+ 通常口径不对（可能用 HFU 或 fp8 稀疏峰值）。
+> kernel launch、内存访问、通信和同步会消耗时间。MFU 依赖模型 FLOP 估算、硬件峰值口径和实际工作负载，不存在适用于所有模型与硬件的固定上限。
 
 > [!warning] 误区 5：忽略算术强度的 batch 依赖
 > 同模型同 GPU，batch 小时算术强度低（矩阵小，每参数读的 byte 多），MFU 低；batch 大时算术强度高，MFU 高。故"训练 MFU = 0.45"必须注明 batch 配置，否则不可比。小 batch 训练 MFU 天然低，不是框架烂。
 
 > [!warning] 误区 6：把通信开销算进 MFU
-> MFU 的分子是"有用训练 FLOP"（$6ND$），**不含** allreduce 通信（通信不是 FLOP）。但通信占墙钟时间，会拉低"墙钟 MFU"（用墙钟算的 MFU）。区分：理想 MFU（无通信）vs 墙钟 MFU（含通信停顿）。多卡训练墙钟 MFU < 单卡 MFU，差值是通信代价。
+> MFU 的分子是"有用训练 FLOP"（$6ND$），**不含** allreduce 通信（通信不是 FLOP）。但通信占墙钟时间，会拉低"墙钟 MFU"（用墙钟算的 MFU）。区分：理想 MFU（无通信）vs 墙钟 MFU（含通信停顿）。多卡与单卡可能采用不同的 batch、并行策略和 kernel，MFU 的差值还包含这些因素。
 
 
 ## 8. 延伸细节
@@ -247,14 +247,14 @@ print(f'A100 ridge point = {ridge:.0f} FLOP/byte; I=200 -> compute_bound={cb}')
 
 SM utilization 是 GPU 微观指标（SM 活跃时间占比），MFU 是模型宏观指标（有用 FLOP/峰值）。关系：
 
-- MFU 高 → SM utilization 必高（算力在跑）。
+- 高 MFU 通常意味着较多计算活动，但指标采样窗口和统计口径可能不同。
 - SM utilization 高 → MFU 不一定高（可能跑低效 kernel，或重算等非有用 FLOP）。
 - 诊断顺序：先看 MFU（宏观够不够），低再看 SM utilization（微观忙不忙），SM 高但 MFU 低 → 在跑低效/非有用 FLOP，找 kernel 瓶颈。
 
 ### 8.3 单卡 vs 多卡 MFU
 
 - 单卡 MFU：无通信，纯计算效率，大模型单卡 GEMM 能到 50-60%。
-- 多卡 MFU（墙钟）：含 allreduce 通信停顿，低于单卡。差值 = 通信代价。
+- 多卡 MFU（墙钟）包含通信与同步耗时，比较单卡时还需对齐 batch、并行方式和工作负载。
 - 提多卡 MFU 靠 [[overlap strategy]] 和减少通信量（[[ZeRO (DeepSpeed)]]-3 的 all-gather 反而增通信，拉低墙钟 MFU，是显存/通信的 trade-off）。
 
 ### 8.4 推理的 MFU
@@ -263,7 +263,7 @@ SM utilization 是 GPU 微观指标（SM 活跃时间占比），MFU 是模型�
 
 ### 8.5 fp8 训练的 MFU
 
-H100/B200 支持 fp8（峰值翻倍，如 H100 fp8 1979 TFLOPs），但 fp8 训练 MFU 通常低于 bf16（数值敏感，需更多保精度操作，且不是所有算子都能 fp8）。故"fp8 峰值 2×"不等于"训练时间减半"，实际收益约 1.3-1.7×（待核实，依赖实现）。
+H100/B200 支持 fp8（峰值翻倍，如 H100 fp8 1979 TFLOPs），但 fp8 训练 MFU 通常低于 bf16（数值敏感，需更多保精度操作，且不是所有算子都能 fp8）。故"fp8 峰值 2×"不等于"训练时间减半"，实际收益取决于模型、硬件、精度策略和实现。
 
 ### 8.6 内容来源
 

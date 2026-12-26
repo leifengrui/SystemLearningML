@@ -16,6 +16,8 @@
 > verl-SpeCo **不是**新的投机解码算法，而是**让现有 drafter（EAGLE-1/2/3、DFlash、DFlash2、DSpark、Domino、P-EAGLE）在 RL 训练中不掉队**的训练-发布框架。它把上游 verl 当作 import-only 依赖，通过 `python -m verl_speco.main` 启动，**不修改已安装的 verl 代码树**；drafter 关掉时跑的就是 plain verl。
 
 
+> MTP、EAGLE-3、DFlash、DSpark 的单轮解码和 SpeCo 的跨训练步适应，可沿 [[投机解码演进与源码导学]] 学习，并对照 2026-11-26 本地源码。
+
 ## 2. 为什么需要它（动机与背景）
 
 ### 2.1 RL rollout 是训练墙钟时间的大头
@@ -139,7 +141,7 @@ $$
 
 **EAGLE-3**——默认用复制来的 target output layer（见 §4.1）算 target 完整下一 token 分布（限制到 drafter 的小词表），对它做交叉熵。
 
-**DSpark**——**直接为 acceptance 训练**的典型：混合 CE（权重 0.1）+ L1（权重 0.9），L1 项是 drafter 与 target 分布的距离、按同样的 $w_k$ 加权。由 §4.2，acceptance 概率 $= 1 - \tfrac{1}{2}\|q-p\|_1$，所以**缩小 L1 距离 = 直接提升 acceptance**。（verl-SpeCo 关掉论文的 confidence-head loss，因为它的 vLLM 集成始终 verify 固定数量 token。）
+**DSpark**——**直接为 acceptance 训练**的典型：混合 CE（权重 0.1）+ L1（权重 0.9），L1 项是 drafter 与 target 分布的距离、按同样的 $w_k$ 加权。由 §4.2，acceptance 概率 $= 1 - \tfrac{1}{2}\|q-p\|_1$，所以**缩小 L1 距离 = 直接提升 acceptance**。以 2026-11-26 公开提交 `ea5a17b` 为例，`dspark_confidence_loss_alpha` 默认 `0.0`，backend 提供可启用的训练与权重加载路径。是否采用动态验证还取决于运行时与启动配置。[配置](https://github.com/verl-project/verl-SpeCo/blob/ea5a17b610e56ef7c9c7d46ae2952bc322ccc6eb/verl_speco/config/speco_base.yaml) · [DSpark backend](https://github.com/verl-project/verl-SpeCo/blob/ea5a17b610e56ef7c9c7d46ae2952bc322ccc6eb/verl_speco/backends/dspark_trainer_backend.py)
 
 ### 3.6 Publish：热更新 drafter 到 rollout 引擎
 

@@ -6,7 +6,7 @@
 
 ## 1. 一句话定义
 
-**`state_dict`（状态字典）** 是把一个 [[nn.Module]] 里的**全部可训练参数（Parameter）与已注册 Buffer** 序列化成的 `OrderedDict{名字: 张量}`；**`load_state_dict`** 是它的逆操作——用一份外部状态字典把同名同形状的张量灌回 Module。两者是 PyTorch **模型保存/加载、断点续训、多卡同步、权重迁移**的统一基础设施。
+`model.state_dict()` 递归收集参数（含冻结参数）和持久 buffer。默认返回浅拷贝，张量与模块共享存储。要保留训练中最好的权重，立即序列化或用 `copy.deepcopy(model.state_dict())`。模块也可通过 `get_extra_state()` 提供额外状态。
 
 > [!note] 名字辨析
 > `state_dict` 不是优化器状态，也不是某个层的私有属性，而是**整棵 Module 树**的扁平化键值视图：键用点号路径表示层级（如 `"layers.0.attn.q_proj.weight"`），值是 Tensor。优化器自己也有一个 `optimizer.state_dict()`，见 [[optimizer state管理]]。
@@ -17,9 +17,9 @@
 > 
 > | 问 | 答 |
 > |---|---|
-> | state_dict = 存权重本身吗？ | **是，但还含 Buffer**。它是 `{名字: 张量}` 的字典，值 = 所有 `nn.Parameter`（权重/bias/γ/β）+ 所有 `register_buffer` 的张量（BN running stats、RoPE inv_freq 等）。说"存权重"是大白话，严格说是"存模型全部数值状态"。 |
+> | 存权重本身吗？ | 包括权重和持久 buffer。`persistent=False` 的 buffer 不在其中。 |
 > | 验证模型加载有没有正确？ | 三步：(1) `load_state_dict(strict=True)` 默认校验**键名+形状**，报错即没对上；(2) 看返回值 `res = model.load_state_dict(sd)`，`res.missing_keys`/`res.unexpected_keys` 为空才算全灌进去（见 [[#3.4 load_state_dict 的关键参数]]、[[#7. 常见误区与易错点]] 误区 2）；(3) **你说的"把 state_dict 存下来"正是更严的数值校验**：加载后再 `got = model.state_dict()` 取一份，与原 sd 逐键 `torch.equal(sd[k], got[k])` 或算 `abs diff`——strict 只查键/形状，这步查**数值**有没有在 dtype 转换/拷贝中走样。 |
-> | HF 下载的 `.safetensors` 存的是 state_dict 吗？ | **是**。`.safetensors` 本质就是 `{name: tensor_buffer}` 的序列化视图，与 `model.state_dict()` 一一对应（见 [[#8.3 safetensors]]）。加载时 `model.load_state_dict(safetensors.torch.load_file(path))` 即可。 |
+> | HF 的 `.safetensors` 存的是 state_dict 吗？ | 存命名张量。分片、共享权重和键名映射可能需要模型加载器处理，见 [[#8.3 safetensors]]。 |
 > 
 > **一句话**：state_dict ≈ 模型的"权重+非学习状态"打包；safetensors 是它在 HF 生态的标准存储格式；`load_state_dict` 的返回值 + 存下来逐键比对是验证加载是否正确的两道关。
 ## 2. 为什么需要它（动机与背景）
@@ -188,7 +188,7 @@ model = Transformer(
 
 > [!note] 解答：`strict=False` 是什么意思？
 > 
-> `load_state_dict(sd, strict=False)` = **只灌同名的键，多余/缺失的键不报错，静默跳过并返回** `missing_keys`/`unexpected_keys`；`strict=True`（默认）要求键完全一致，多/少都报错（行为对比见 [[#3.4 load_state_dict 的关键参数]] 参数表）。
+> `strict=False` 允许缺键和多键，并在返回值里列出。普通 Linear 层同名权重形状不符仍会报错。换分类头时先明确排除旧头，再核对缺少的是否只有预期键。
 >
 > **什么时候用 `strict=False`**：
 > - **微调 / 改结构**：预训练模型没有你新增的分类头 `lm_head`（或 vice versa），只灌能对上的部分；
@@ -204,25 +204,12 @@ model = Transformer(
 ### 3.3 `torch.save(model.state_dict(), path)` 与两种保存粒度
 
 > [!note] 解答：§3.3 两种保存粒度细说
-> 
-> PyTorch 存模型有两种"粒度"，区别在**存的是权重字典还是整个对象**（代码见下方）：
-> 
-> **粒度 A：只存 state_dict（推荐）**——存**纯权重字典**（`{名字: 张量}`），与代码解耦；加载时**必须先有类定义**（`MyModel`），先 `new` 再 `load`。代码重构/改名/换 PyTorch 版本都不影响权重加载，只要层结构（键名+形状）对得上（或 `strict=False`）。
-> 
-> **粒度 B：存整个 model 对象（不推荐）**——pickle 序列化**整个 Python 对象**，里面记着"我是哪个类的实例 + 权重"，加载时直接还原对象，**但要求那个类定义的 Python 路径当时还在**；一旦重构（改类名、移文件、改 `__init__` 签名），`torch.load` 就崩——`AttributeError` / `ModuleNotFoundError`。
-> 
-> **为什么官方推荐 A**：权重与代码解耦，迁移性好。生产/续训/跨团队一律用 A。见 [[#7. 常见误区与易错点]] 误区 4。
-```python
-# 粒度 A：只存权重（小、跨代码结构兼容性好）
-torch.save(model.state_dict(), "weights.pt")
-model2 = MyModel(); model2.load_state_dict(torch.load("weights.pt"))
+> 保存 `model.state_dict()` 后，加载方先构造兼容的模型，再加载状态。保存整个 `model` 还依赖原 Python 类路径和可反序列化的对象，代码迁移时更脆弱。
+>
+> PyTorch 2.6 起，未传 `pickle_module` 时 `torch.load` 默认使用 `weights_only=True`。旧的完整模块文件可能加载失败。仅对来源可信且确需恢复的旧对象考虑 `weights_only=False`，反序列化可能执行任意代码。受限加载也不构成完整安全隔离。
 
-# 粒度 B：存整个 Module 对象（pickle 整个类实例，依赖代码路径）
-torch.save(model, "model.pt")          # 不推荐：加载时类定义必须可导入
-```
+[序列化兼容性](https://docs.pytorch.org/docs/2.8/notes/serialization.html) · [Module 加载参数](https://docs.pytorch.org/docs/2.8/generated/torch.nn.Module.html#torch.nn.Module.load_state_dict)
 
-> [!warning] 保存整个 model vs 保存 state_dict
-> `torch.save(model)` 用 pickle 序列化整个对象，加载时依赖**当时那个类定义的 Python 路径**；代码重构/改名后加载会崩。**官方推荐只存 `state_dict`**，加载时先 `model = MyModel()` 实例化再 `load_state_dict`，解耦权重与代码。
 
 ### 3.4 `load_state_dict` 的关键参数
 
@@ -233,16 +220,16 @@ model.load_state_dict(sd, strict=True, assign=False)
 | 参数 | 作用 |
 |---|---|
 | `strict=True`（默认） | 要求 **键完全一致**（多/少/形状不符都报错）。续训/同结构加载用。 |
-| `strict=False` | 只灌同名的，多余/缺失的键不报错，返回 `missing_keys`/`unexpected_keys`。微调/改结构时用。 |
-| `assign=True`（PyTorch≥2.0） | 直接把传入张量**赋值**给 Parameter，不做 in-place 拷贝。用于跨设备/避免拷贝，但会改变 Parameter 对象身份。 |
-| `copy=False` | 内部是否拷贝。默认 True 防止改 sd 影响模型。 |
+| `strict=False` | 容许缺键和多键。同名但形状不符仍需处理。 |
+| `assign=False` | 默认复制到现有张量，保留模型端属性。 |
+| `assign=True` | 保留传入张量的属性，参数的 `requires_grad` 仍取模块设置。通常应在加载后创建优化器，以免持有旧参数引用。 |
 
 > [!tip] 续训务必校验返回值
 > `load_state_dict(strict=False)` 默默忽略不匹配的键，是微调时常见陷阱：你以为加载成功，其实大部分键没灌进去。打印 `missing_keys`/`unexpected_keys` 核对一遍再开训。
 
 ### 3.5 断点续训的完整四件套
 
-续训不止恢复模型权重，还要恢复优化器状态、调度器、step：
+以下为普通训练的保存示意。若需复现下一步，还要按实际使用情况保存数据游标、其他 RNG、AMP scaler 和在途累积状态。
 
 ```python
 ckpt = {
@@ -255,7 +242,7 @@ ckpt = {
 torch.save(ckpt, "ckpt.pt")
 ```
 
-恢复顺序：先 `model.load_state_dict` → 再 `optimizer.load_state_dict`（依赖参数已就位）→ `scheduler.load_state_dict` → step → rng。
+先恢复模型，再构建绑定这些参数的优化器和调度器。调度器应在加载优化器状态之前完成初始化。恢复两者状态后核对实际学习率和 step，继续取样前恢复 RNG。
 
 ### 3.6 跨设备 / 跨 dtype 加载
 
@@ -264,13 +251,11 @@ torch.save(ckpt, "ckpt.pt")
 
 ## 4. 数学原理 / 公式
 
-对每个键 $k$，若名字匹配且 $\text{shape}(sd[k])=\text{shape}(m_k)$，则 $m_k \leftarrow sd[k]$（in-place 拷贝或 assign）；否则按 `strict` 决定报错或跳过：
-
-$$
-\forall k\in\text{keys}(m):\quad m_k \leftarrow sd[k]\ \ \text{iff}\ \ k\in sd\ \text{and}\ \text{shape}(m_k)=\text{shape}(sd[k])
-$$
+设目标键集合为 $M$，输入键集合为 $S$。缺键为 $M-S$，多键为 $S-M$。对交集中的普通稠密参数，仍需检查形状。加载后用固定输入比较输出，捕捉键名相同但语义改变的情况。
 
 ## 5. 代码示例
+
+PyTorch 2.8，CPU。示例会写文件，请在临时目录中运行。
 
 ```python
 import torch, torch.nn as nn
@@ -286,12 +271,11 @@ class MLP(nn.Module):
 
 m = MLP(8)
 sd = m.state_dict()
-print(list(sd.keys()))   # ['fc.weight', 'fc.bias', 'const']   没有 tmp_mask
+print(list(sd.keys()))   # ['const', 'fc.weight', 'fc.bias']
 
 # 1) 保存/加载（粒度 A）
 torch.save(sd, "mlm.pt")
 m2 = MLP(8)
-missing, unexpected = [], []
 res = m2.load_state_dict(torch.load("mlm.pt"), strict=True)
 print(res)   # <All keys matched successfully>
 
@@ -300,7 +284,7 @@ class MLP2(nn.Module):
     def __init__(self, d):
         super().__init__()
         self.fc = nn.Linear(d, d)
-        self.new_layer = nn.Linear(d, d)   # 新增 -> 加载时 unexpected=无，missing=new_layer.*
+        self.new_layer = nn.Linear(d, d)   # 新层缺权重，原 const 为多余键
     def forward(self, x): return self.fc(x)
 
 m3 = MLP2(8)
@@ -308,11 +292,11 @@ res = m3.load_state_dict(torch.load("mlm.pt"), strict=False)
 print("missing:", res.missing_keys, "unexpected:", res.unexpected_keys)
 # missing: ['new_layer.weight','new_layer.bias']  unexpected: ['const']
 
-# 3) 断点续训四件套
+# 3) 最小保存示例，尚未做参数更新，AdamW 的矩状态为空
 opt = torch.optim.AdamW(m.parameters(), lr=1e-3)
-ckpt = {"model": m.state_dict(), "optimizer": opt.state_dict(), "step": 1000}
+ckpt = {"model": m.state_dict(), "optimizer": opt.state_dict(), "step": 0}
 torch.save(ckpt, "ckpt.pt")
-# 恢复
+ckpt = torch.load("ckpt.pt", map_location="cpu", weights_only=True)
 m.load_state_dict(ckpt["model"])
 opt.load_state_dict(ckpt["optimizer"])   # 必须在 model 加载之后
 
@@ -324,7 +308,7 @@ m.to("cpu").load_state_dict(sd)
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[nn.Module]]（state_dict 是 Module 的方法）、[[Tensor]]（值都是 Tensor）、[[数值类型与精度]]（加载涉及 dtype）。
-- **下游（应用）**: [[optimizer state管理]]（续训要同时存它）、[[Distributed Data Parallel|DDP]]/[[Fully Sharded Data Parallel|FSDP]]（启动时同步 state_dict；FSDP 的分片参数要先 unshard 再 save）、[[weight sync mechanism]]（多卡权重广播本质是传 state_dict）、推理部署（导出权重给 vLLM 等推理引擎）。
+- 分布式保存需区分 [[Distributed Data Parallel|DDP]] 和 [[Fully Sharded Data Parallel|FSDP]] 的状态布局。[[weight sync mechanism]] 还要处理参数名和分片映射。
 - **对比 / 易混**:
   - `model.state_dict()` vs `optimizer.state_dict()`：前者是权重+Buffer，后者是动量/Adam 矩+step；**两个都要存才算完整续训**。
   - `torch.save(model)` vs `torch.save(model.state_dict())`：见 3.3，后者解耦代码。
@@ -338,7 +322,7 @@ m.to("cpu").load_state_dict(sd)
 > 3. **改了模型结构没改 checkpoint** → `strict=True` 报 size/key mismatch；`strict=False` 又可能漏灌关键层。
 > 4. **保存整个 model（`torch.save(model)`）** → 代码重构后加载失败；只存 state_dict。
 > 5. **加载 GPU checkpoint 不用 `map_location`** → 无 GPU 机器直接崩，或被加载到原卡上 OOM。
-> 6. **FSDP 下直接 `model.state_dict()`** → 得到的是分片后的 shape，灌回非分片模型会报形状不符；要用 `FSDP.state_dict_type` 配置 `FULL_STATE_DICT` 先 unshard。
+> 6. **未确认 FSDP 状态布局**。先区分完整权重和分片，再选择恢复方式。
 > 7. **以为 Buffer 自动跟随** → 没 `register_buffer` 的 `self.x = tensor` 不进 state_dict，加载后丢失，多卡不一致。
 > 8. **`assign=True` 后改了原 sd** → 反向影响模型；`assign` 是别名而非拷贝，慎用。
 
@@ -346,15 +330,15 @@ m.to("cpu").load_state_dict(sd)
 
 ### 8.1 FSDP 的 state_dict 三种类型
 
-`FullySharded Data Parallel` 提供 `ShardedStateDictType / LocalStateDictType / FullStateDictType`：分片保存省显存、全量保存便于跨框架迁移。LLM 训练常用 Sharded（每个 rank 存自己那片），推理部署前再 gather 成 Full。
+FSDP1 的 `StateDictType` 包括 `FULL_STATE_DICT`、`SHARDED_STATE_DICT` 和 `LOCAL_STATE_DICT`。FSDP2 使用 DTensor 分片，可通过分布式 checkpoint 接口处理。
 
 ### 8.2 `meta` 设备与 `load_state_dict` 的 lazy 初始化
 
-`torch.device("meta")` 上的张量**不分配真实显存**，只记 shape/dtype/stride。可以先 `model = MyModel(...).to_empty(device="meta")` 建出巨大模型骨架（0 显存），再 `load_state_dict` 灌真实权重——这是 HuggingFace `low_cpu_mem_usage` 加载百亿参数模型的原理，避免先在 CPU 分配一份完整权重再搬 GPU 的双倍峰值。
+用 `with torch.device('meta'):` 包住模型构造，跳过初始数据分配。再用真实张量执行 `model.load_state_dict(sd, assign=True)`。普通复制到 meta 张量无法填入数据，还要单独初始化未保存的临时 buffer。
 
 ### 8.3 safetensors
 
-HuggingFace 推的 `.safetensors` 格式相比 `.pt`（pickle）更安全（无任意代码执行风险）、零拷贝、加载快；本质仍是 `{name: tensor_buffer}` 的 state_dict 视图，可互转。生产部署优先 safetensors。
+safetensors 保存命名张量与可选元数据，不保存 Python 模型对象。能否直接加载取决于分片、键名和共享参数处理。
 
 ### 8.4 与 ONNX / TorchScript 导出的关系
 

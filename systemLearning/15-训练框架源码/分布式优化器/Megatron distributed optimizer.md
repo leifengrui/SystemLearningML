@@ -2,273 +2,165 @@
 
 > **所属章节**: [[整体目录#61. 分布式优化器|分布式优化器]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
-> **别名**: Megatron distributed optimizer / D-optimizer / 分布式优化器 / Megatron ZeRO / flat grad buffer / gradient accumulation bucket / 分布式优化器状态分片
-> **难度**: 高（需懂 [[ZeRO (DeepSpeed)]] + [[Fully Sharded Data Parallel|FSDP]] + [[all-reduce]]/[[reduce-scatter]] + [[optimizer state memory]]）
+> **版本**: 内存表为 Megatron Core 0.17.1；代码索引为 core_v0.15.0。
 
+[官方内存表](https://docs.nvidia.com/megatron-core/developer-guide/0.17.1/user-guide/features/dist_optimizer.html) · [优化器源码](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.15.0/megatron/core/optimizer/distrib_optimizer.py)
 
 ## 1. 一句话定义
 
-**Megatron distributed optimizer（D-optimizer）** 是 [[Megatron-LM]] 的**ZeRO-1/2 原生实现**——把**优化器状态**（Adam 的 fp32 $m, v$ + fp32 master weight）沿 **DP group** 切成 $D$ 份（每 rank 持 $1/D$，对应 [[ZeRO (DeepSpeed)]] 的 stage-1），并把**梯度**也切分（每 rank 只 reduce-scatter 自己负责的那 $1/D$ 片 grad，对应 ZeRO-2），用**flat grad buffer（梯度累积桶）**：前向/反向攒 grad 到 fp32 桶，桶满触发 `reduce-scatter`（async，每 rank 只收自己片），与下一层 backward overlap；optimizer step 时每 rank 只更新自己那 $1/D$ 的 master weight + optimizer state，再 `all-gather` 把更新后的 fp16/bf16 param 广播给所有 rank（主参数分片、副本参数完整供前向）。它把 Megatron 原本 DDP 风格（grad all-reduce + 每 rank 完整 optimizer state）的 optimizer state 显存从 $\propto N$ 降到 $\propto N/D$、grad 显存从 $\propto N$ 降到 $\propto N/D$，是 Megatron 显存优化的核心组件，与 [[FSDP2]]/[[ZeRO (DeepSpeed)]] 理念同但实现是 Megatron 手写 flat 化风格。
-
-> [!note] 三句话定位
-> - **是什么**：ZeRO-1/2 原生实现——optimizer state + grad 沿 DP 切 $D$ 份，flat grad bucket 攒 + reduce-scatter async + step 后 all-gather 回 param。
-> - **为什么**：DDP 每 rank 完整 optimizer state（$\propto N$）显存爆；D-optimizer 切 $D$ 份（$\propto N/D$）+ grad reduce-scatter overlap 省 + 藏。
-> - **与 [[ZeRO (DeepSpeed)]]/[[FSDP2]] 关系**：理念同（切 optimizer state/grad/param），DeepSpeed 是独立框架，FSDP2 是 PyTorch 原生 DTensor，D-optimizer 是 Megatron flat 化手写。三者等价概念。
-
+在数据并行组内划分参数的优化器更新责任。梯度规约后各 rank 更新其状态分片，随后同步更新后的模型参数。
 
 ## 2. 为什么需要它（动机与背景）
 
+Adam 主参数与矩状态占显存，沿 DP 分配更新责任可减少重复状态。
+
 ### 2.1 optimizer state 显存爆
 
-LLM 的 optimizer state（Adam 的 fp32 $m, v$ + master weight）$\approx 3 \times$ model size（fp32 的 3 份）。70B 模型 optimizer state $\approx 840$ GB（fp32）。单 rank 完整存爆。是显存大头（仅次于 activation）。
+令 N 为本 TP/PP rank 的局部参数量。FP32 主参数、一阶矩和二阶矩合计约 12N 字节。
 
 ### 2.2 DDP 每 rank 完整 optimizer state
 
-[[Distributed Data Parallel|DDP]] 每 rank 算完整 grad（all-reduce 合），每 rank 完整 optimizer state（更新完整 model）。optimizer state $\propto N$ 每 rank。大模型不行。
+普通 DDP 通过梯度 all-reduce 更新各副本，常规 optimizer 在每个副本上持有其状态。
 
 ### 2.3 ZeRO 的切分思路
 
-[[ZeRO (DeepSpeed)]] 的 stage-1（切 optimizer state）、stage-2（切 grad）、stage-3（切 param）。每 rank 只持 $1/D$，显存 $\propto N/D$。Megatron 原生实现 ZeRO-1/2（不切 param，param 仍完整供前向，即 stage-1/2 hybrid）。
+DistOpt 与 ZeRO 有类似分片思路，参数驻留与 buffer 分配应依照对应实现核对。
 
 ### 2.4 grad reduce-scatter 省 + overlap
 
-ZeRO-2 的 grad 切分用 `reduce-scatter`（每 rank 只收自己片）替代 `all-reduce`（每 rank 收完整）。通信量同（reduce-scatter $\approx$ all-reduce 的一半，但 all-reduce = all-gather + reduce-scatter），但显存省（grad 只持 $1/D$ 片）。且 reduce-scatter async 与 backward overlap（[[gradient bucket与通信重叠]]）。
+完成的 bucket 可提交 reduce-scatter。启用 overlap 时通信可能与后续 backward 重叠，读取前须等待完成。
 
 ### 2.5 flat 化的 Megatron 风格
 
-Megatron 把所有 param/grad/optimizer state **flat 化**（拼成一维 buffer），便于按 offset 切分与 reduce-scatter。是 Megatron 的手写风格（vs [[FSDP2]] 的 DTensor 声明式）。两者等价。
+参数与 main gradient 使用连续 buffer，并维护参数到各 bucket offset 的映射。
 
 ### 2.6 与 TP/PP 的组合
 
-D-optimizer 沿 **DP group** 切（TP/PP 不切 optimizer state，因 TP/PP 已切 param 本身）。与 TP/PP 正交。是 3D 并行 + ZeRO 的显存栈。
-
+TP、PP 先划分模型，DistOpt 在对应 DP 组内划分更新责任；专家参数组按实际配置确认。
 
 ## 3. 核心概念详解
 
+区分模型参数副本、完整梯度 buffer、已规约的有效梯度和优化器状态分片。
+
 ### 3.1 三层显存切分
 
-| ZeRO stage | 切什么 | 每 rank 显存 | 通信 |
-|---|---|---|---|
-| stage-0 (DDP) | 无 | $N$（param+grad+opt） | all-reduce grad |
-| stage-1 | optimizer state | $\text{param} + \text{grad} + \text{opt}/D$ | all-reduce grad |
-| stage-2 | + grad | $\text{param} + \text{grad}/D + \text{opt}/D$ | reduce-scatter grad |
-| stage-3 (FSDP) | + param | $\text{param}/D + \text{grad}/D + \text{opt}/D$ | all-gather param + reduce-scatter grad |
-
-D-optimizer 是 stage-1/2 hybrid（切 opt + grad，不切 param）。FSDP 是 stage-3。D-optimizer 不切 param（param 仍完整供前向，省 all-gather 通信）。
+| 对象 | BF16 参数、FP32 梯度的示例 |
+|---|---|
+| 参数 | 本模型并行 rank 的完整参数副本 |
+| main gradient buffer | 规约前完整分配；规约后仅所属分片有效 |
+| 主参数、Adam 矩 | 沿 DP 切分，precision-aware 或 offload 配置另计 |
 
 ### 3.2 flat grad buffer
 
-```python
-# megatron/core/optimizer/grad_buffer.py
-class GradBuffer:
-    # fp32 flat buffer, 攒 grad
-    def __init__(self, data_parallel_size):
-        self.data = torch.zeros(flat_grad_size // D, ...)  # 每 rank 持 1/D
-    def add_grad(self, param):
-        # 把 param.grad 写入 flat buffer 的对应 offset
-    def all_reduce_or_reduce_scatter(self):
-        reduce_scatter(self.data, dp_group)  # async, 每 rank 只收自己片
-```
-
-flat grad buffer 把所有 param 的 grad 拼成一维，按 offset 切 $D$ 份，每 rank 持 $1/D$。攒满触发 reduce-scatter。
+例如 DP=4，buffer 有 16 个 FP32 元素时，每 rank 规约后有 4 个完整结果，buffer 本身仍是 16 个元素。
 
 ### 3.3 reduce-scatter 的 async overlap
 
-```
-反向:
-  layer L backward -> grad 写入 grad buffer (offset)
-  layer L-1 backward (计算) || grad buffer reduce-scatter (async, 通信)
-  -> overlap (通信藏到 L-1 backward 后)
-  layer L-2 backward -> ...
-```
-
-grad buffer 满触发 `reduce-scatter`（async），与下一层 backward overlap。是 [[gradient bucket与通信重叠]] 的核心。详见该笔记。
+bucket 准备就绪后可异步提交规约。时序、overlap 和等待点由配置与版本决定。
 
 ### 3.4 optimizer step（分片更新）
 
-```python
-# 每 rank 只更新自己 1/D 的 master weight + optimizer state
-def step(self):
-    # self.master_param_flat: 1/D 片 (本 rank 负责)
-    # self.optimizer_state (m, v): 1/D 片
-    grad_local = self.grad_buffer_local  # 1/D 片 (reduce-scatter 后)
-    # Adam 更新 (只本 rank 片)
-    self.master_param_flat += -lr * m / (sqrt(v) + eps)  # 只 1/D
-    # all-gather 把更新后的 fp16/bf16 param 广播给所有 rank
-    param_flat = all_gather(self.master_param_flat.half())  # 完整 param
-    # 写回各 param.data (供前向)
-    for param, offset in zip(params, offsets):
-        param.data = param_flat[offset]
-```
-
-每 rank 只算自己 $1/D$ 的 optimizer step，再 all-gather 把更新后的 param 广播。是 ZeRO-1 的 step。
+每个 rank 使用负责的规约结果更新自己的 FP32 主参数和优化器状态，再把结果写入对应模型参数分片。
 
 ### 3.5 master weight 与 param 副本
 
-```
-master_param_flat (fp32): 切 D 片, 每 rank 1/D (optimizer 用)
-param (fp16/bf16): 完整 (前向用, 是 master 的副本)
-step: master 更新 (1/D) -> cast fp16 -> all-gather -> 写回 param
-```
-
-master weight 是 fp32（精度），param 是 fp16/bf16（显存/算力）。master 切 D 片，param 完整。是混合精度 + ZeRO-1。
+引用的官方示例以 FP32 主参数更新，将结果转换为 BF16 后写回参数 buffer。
 
 ### 3.6 与 DDP 的对比
 
-| 维度 | DDP | D-optimizer (ZeRO-1/2) |
-|---|---|---|
-| optimizer state | 每 rank 完整 | 切 $D$ 片，每 rank $1/D$ |
-| grad | all-reduce（每 rank 完整） | reduce-scatter（每 rank $1/D$） |
-| param | 完整 | 完整（不切，stage-1/2） |
-| 通信 | all-reduce grad | reduce-scatter grad + step 后 all-gather param |
-| optimizer state 显存 | $\propto N$ | $\propto N/D$ |
-| grad 显存 | $\propto N$ | $\propto N/D$ |
-
-D-optimizer 省 optimizer state + grad 显存，增 step 后 all-gather param 通信（vs DDP 无）。
+DDP 对梯度 all-reduce；DistOpt 对梯度 reduce-scatter、分片更新后 all-gather 参数。通信字节需按各自 dtype 计算。
 
 ### 3.7 与 FSDP 的对比
 
-| 维度 | D-optimizer (ZeRO-1/2) | FSDP (ZeRO-3) |
-|---|---|---|
-| param | 完整（前向用） | 切 $D$ 片，前向 all-gather 合 |
-| grad | reduce-scatter $1/D$ | reduce-scatter $1/D$ |
-| optimizer state | 切 $1/D$ | 切 $1/D$ |
-| param 显存 | $\propto N$ | $\propto N/D$ |
-| 通信 | reduce-scatter grad + step all-gather | 前向 all-gather param + 反向 reduce-scatter grad |
-
-D-optimizer 不切 param（省前向 all-gather 通信），FSDP 切 param（省 param 显存）。D-optimizer 通信少，FSDP 显存省。大模型（param 也大）用 FSDP，中模型用 D-optimizer。
+DistOpt 计算期间保有本地模型并行参数副本。FSDP 可按模块配置参数分片，峰值还受 all-gather、预取和释放时机影响。
 
 ### 3.8 与 TP/PP 的正交
 
-D-optimizer 沿 **DP group** 切。TP/PP 切 param 本身（不是 optimizer state）。TP/PP 的 optimizer state 沿 DP 切（D-optimizer）。是 3D 并行 + ZeRO 的组合（TP+PP+DP+ZeRO-1/2）。详见 [[EP TP DP CP组合规则]]。
+先按 TP/PP 得到 N，再按相应 DP 组分配 optimizer 责任，详见 [[EP TP DP CP组合规则]]。
 
 ### 3.9 grad accumulation（微批）
 
-micro-batching 的 grad 累积：多 micro-batch 的 grad 累加到 flat grad buffer（不 step）。攒够 $M$ 个 micro-batch（一个 data-parallel batch）才 step。是 [[batch与mini-batch|micro-batching]] 与 D-optimizer 的配合。grad buffer 支持累加（`+=`）。
+梯度累积支持多个 micro-batch 后更新。同步时机依最后一次 backward 标记及配置，见 [[梯度累积与有效batch]]。
 
 ### 3.10 实现的 distrib_optimizer.py
 
-```python
-# megatron/core/optimizer/distrib_optimizer.py
-class DistributedOptimizer(MixedPrecisionOptimizer):
-    def __init__(self, ...):
-        self.master_param_flat = ...  # 切 D 片
-        self.grad_buffer = GradBuffer(...)  # flat, reduce-scatter
-    def step(self):
-        self.grad_buffer.reduce_scatter()  # async, overlap
-        # 本 rank 1/D step
-        self.master_param_flat += update  # Adam on 1/D
-        param = all_gather(self.master_param_flat.half())  # 广播
-```
-
+参见 [优化器源码](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.15.0/megatron/core/optimizer/distrib_optimizer.py) 和 [buffer 源码](https://github.com/NVIDIA/Megatron-LM/blob/core_v0.15.0/megatron/core/distributed/param_and_grad_buffer.py)。
 
 ## 4. 数学原理 / 公式
 
+以下内存账不包括 activation、通信临时空间、padding、碎片及其他 runtime 开销。
+
 ### 4.1 optimizer state 显存
 
-设 model size $N$（param 数），DP size $D$。Adam optimizer state = fp32 $m, v$ + master weight = $3N$（fp32，12 bytes/param）。D-optimizer 切 $D$：每 rank $3N/D$。省 $D$ 倍。见 [[optimizer state memory]]。
+BF16 参数、FP32 main gradient、FP32 主参数与 Adam 两矩的官方 0.17.1 理论值为每参数 $6+12/D$ 字节；非分布式 optimizer 为 18 字节。
 
 ### 4.2 grad 显存
 
-grad = $N$（fp32，4 bytes/param，或 fp16/bf16）。DDP 每 rank 完整 $N$。D-optimizer（ZeRO-2）切 $D$：每 rank $N/D$。省 $D$ 倍。
+FP32 完整 main gradient buffer 为 $4N$ 字节；reduce-scatter 后本 rank 约 $N/D$ 元素有效，并不意味 buffer 自动缩小。
 
 ### 4.3 param 显存
 
-param = $N$（fp16/bf16，2 bytes/param）。D-optimizer 不切：每 rank $N$（完整供前向）。FSDP 切 $D$：$N/D$。D-optimizer 不省 param。
+BF16 参数副本约 $2N$ 字节。和 gradient buffer 合计 $6N$ 字节；主参数及两矩分片合计约 $12N/D$ 字节。
 
 ### 4.4 通信量
 
-DDP：grad all-reduce $\approx 2N$（ring）。D-optimizer：grad reduce-scatter $\approx N$（每 rank 收 $N/D$）+ step 后 all-gather param $\approx N$（广播）。总 $\approx 2N$（与 DDP 同）。但 D-optimizer 的 reduce-scatter 与 backward overlap（藏），all-gather 与 step overlap。wall-clock 可能更优。
+ring 理想模型中 reduce-scatter 和 all-gather 各发送约 $(D-1)N/D$ 元素；各自乘通信 dtype 字节数，才能比较总量。
 
 ### 4.5 flat 化的 offset
 
-所有 param 拼成一维 flat buffer（size $N$）。每 rank 的 $1/D$ 片是 flat buffer 的 $[r \cdot N/D, (r+1) \cdot N/D)$。reduce-scatter 后每 rank 持自己片。master weight flat 同 offset。是 Megatron flat 化风格。
+buffer 按 bucket 和 DP 组 padding 后划分责任区间，参数可能跨边界。真实映射见源码 range map。
 
 ### 4.6 算力
 
-optimizer step 只算 $1/D$（每 rank）。算力切分 $1/D$。all-gather 不算（仅通信）。
-
+optimizer 每 rank 更新分片可减少本地更新计算，但端到端性能还取决于通信与负载。
 
 ## 5. 代码示例（可选）
 
+下面计算官方 BF16/FP32 假设下的理论模型状态字节。
+
 ### 5.1 Megatron D-optimizer 用法
 
-```python
-from megatron.core.optimizer import DistributedOptimizer, Adam
-base_opt = Adam(lr=1e-4)  # 基础 Adam
-opt = DistributedOptimizer(base_opt, model, ...)
-# 自动: flat grad buffer + reduce-scatter + 1/D step + all-gather
-for batch in dataloader:
-    loss = forward_backward(model, batch)  # grad 攒到 flat buffer
-    opt.step()  # reduce-scatter (async overlap) + 1/D step + all-gather
-    opt.zero_grad()  # 清 flat buffer
-```
+真实训练入口需要 model、optimizer 配置及已初始化的分布式环境，以对应版本接口为准。
 
 ### 5.2 flat grad buffer 概念
 
-```python
-# 所有 param.grad 拼成一维 flat buffer
-grad_flat = torch.zeros(N // D)  # 每 rank 1/D
-for param in model.parameters():
-    offset = param_to_offset[param]
-    grad_flat[offset:offset+param.numel()//D] = param.grad.flat[...]  # 本 rank 片
-# reduce-scatter async
-reduce_scatter(grad_flat, dp_group, async_op=True)  # 与下一层 backward overlap
-```
+一百万参数、DP=4 时，理论值为 $10^6(6+12/4)=9\times10^6$ 字节，十进制约 9 MB。
 
+```python
+parameter_count = 1_000_000
+dp_size = 4
+model_state_bytes = parameter_count * (6 + 12 / dp_size)
+assert model_state_bytes == 9_000_000
+print(model_state_bytes)  # 仅模型状态，单位 byte
+```
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[ZeRO (DeepSpeed)]]（理念来源）、[[Fully Sharded Data Parallel|FSDP]]（对比）、[[Distributed Data Parallel|DDP]]（基础）、[[all-reduce]]/[[reduce-scatter]]/[[AllGather]]（通信原语）、[[optimizer state memory]]、[[Megatron Core目录与执行链路]]、[[mixed precision training|混合精度训练]]（master weight）。
-- **下游（应用）**: [[gradient bucket与通信重叠]]（overlap 实现）、[[Megatron-LM]] 的优化器、[[3D parallelism]]（与 TP/PP 组合）、[[Megatron distributed checkpoint]]（存分片 opt state）、[[训练显存估计]]。
-- **对比 / 易混**:
-  - **D-optimizer vs [[ZeRO (DeepSpeed)]]**：理念同（ZeRO-1/2），DeepSpeed 是独立框架（`DeepSpeedEngine`），D-optimizer 是 Megatron 手写 flat 化。等价。
-  - **D-optimizer vs [[FSDP2]]**：D-optimizer 切 opt+grad（stage-1/2，param 完整），FSDP2 切 opt+grad+param（stage-3，param 切）。FSDP2 更省显存（param），D-optimizer 通信少（不 all-gather param 前向）。大模型用 FSDP2，中模型用 D-optimizer。
-  - **D-optimizer vs DDP**：DDP 不切（全完整），D-optimizer 切 opt+grad。D-optimizer 省 $D$ 倍 opt/grad 显存，增 step all-gather 通信。
-  - **flat grad buffer vs [[gradient bucket与通信重叠]]**：flat grad buffer 是攒 grad 的机制，[[gradient bucket与通信重叠]] 是其 async overlap 的策略。前者是结构，后者是时序。
-
+关联 [[Distributed Data Parallel]]、[[ZeRO (DeepSpeed)]]、[[gradient bucket与通信重叠]]、[[Megatron distributed checkpoint]] 和 [[训练显存估计]]。
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区 1：D-optimizer 切 param
-> D-optimizer 是 ZeRO-1/2（切 opt + grad），**不切 param**（param 完整供前向）。FSDP 是 ZeRO-3（切 param）。误以为切 param 会与 FSDP 混。
-
-> [!warning] 误区 2：D-optimizer 通信比 DDP 多
-> 通信量相近（reduce-scatter + all-gather $\approx$ all-reduce 的两部分）。但 reduce-scatter 与 backward overlap（藏），wall-clock 可能更优。误以为多通信会错判。
-
-> [!warning] 误区 3：flat 化破坏 per-param
-> flat 化是内部表示（按 offset 切分），per-param 的 name/shape 仍保留（param.data 按 offset 写回）。flat 是 buffer 组织，不破坏 per-param 边界。与 FSDP1 的 flat param（破坏边界）不同。
-
-> [!warning] 误区 4：master weight 不切
-> master weight（fp32）切 $D$ 片（与 optimizer state 一起，是 ZeRO-1 的 opt 的一部分）。每 rank $1/D$。param（fp16/bf16）不切（完整副本）。误以为 master 完整会显存爆。
-
-> [!warning] 误区 5：reduce-scatter 同步阻塞
-> reduce-scatter 用 async（`async_op=True`），与下一层 backward overlap。不阻塞。误以为同步会漏 overlap。
-
-> [!warning] 误区 6：D-optimizer 与 TP 冲突
-> 正交。D-optimizer 沿 DP 切，TP 沿 tp mesh 切 param。3D 并行（TP+PP+DP+ZeRO）可组合。误以为冲突会漏配。
-
-> [!warning] 误区 7：step 后 all-gather 不算通信
-> step 后 all-gather 把更新 param 广播，通信 $\propto N$。是 D-optimizer 的额外通信（vs DDP 无）。但与 step overlap（step 算 $1/D$，all-gather 通信藏）。误以为不算会低估通信。
-
+- 有效的 $N/D$ 梯度片段不等于已分配的 buffer 大小。
+- 不同通信 dtype 导致字节数不同。
+- overlap 是配置和依赖共同决定的行为。
 
 ## 8. 延伸细节
 
+实际排查应核对版本、DP 组、dtype 和 memory snapshot，再与理论账比较。
+
 ### 8.1 与 [[gradient bucket与通信重叠]] 的协同
 
-D-optimizer 的 flat grad buffer 是 [[gradient bucket与通信重叠]] 的载体。bucket 满 → reduce-scatter async → 与 backward overlap。两者是结构与时序的关系。详见 [[gradient bucket与通信重叠]]。
+bucket ready 与异步通信详见 [[gradient bucket与通信重叠]]。
 
 ### 8.2 CPU offload 的扩展
 
-D-optimizer 可 CPU offload optimizer state（master weight + $m, v$ 放 CPU，用时 PCIe 传）。是 ZeRO-Offload 思路。见 [[offloading (CPU-NVMe)]]。
+按实现可配置 optimizer CPU offload，GPU、主机内存和传输分别计量，见 [[offloading (CPU-NVMe)]]。
 
 ### 8.3 与 [[FSDP2]] 的趋同
 
-Megatron 的 D-optimizer（手写 flat）与 [[FSDP2]]（DTensor 声明式）理念同。Megatron Core 在向 DTensor/DeviceMesh 重构。未来 D-optimizer 可能用 DTensor 实现。详见 [[DeepSpeed ZeRO vs FSDP vs Megatron]]。
+[[FSDP2]] 的参数分片和聚合粒度与 DistOpt 不同，应结合运行配置测量。
 
 ### 8.4 内容来源
 
-Megatron distributed optimizer 整理自 Megatron-LM 论文 v4（"ZeRO"）、`megatron/core/optimizer/distrib_optimizer.py` + `grad_buffer.py` 源码。与 ZeRO/FSDP 的对比见各自笔记与 [[DeepSpeed ZeRO vs FSDP vs Megatron]]。
-
----
-相关: [[整体目录#61. 分布式优化器|分布式优化器]] | [[ZeRO (DeepSpeed)]] | [[Fully Sharded Data Parallel]] | [[FSDP2]] | [[Distributed Data Parallel]] | [[gradient bucket与通信重叠]] | [[reduce-scatter]] | [[all-reduce]] | [[AllGather]] | [[optimizer state memory]] | [[mixed precision training|混合精度训练]] | [[Megatron Core目录与执行链路]] | [[3D parallelism]] | [[Megatron distributed checkpoint]] | [[训练显存估计]] | [[offloading (CPU-NVMe)]] | [[DeepSpeed ZeRO vs FSDP vs Megatron]] | [[batch与mini-batch|micro-batching]]
+本篇依据页首固定版本文档与源码做静态核对。
+\n---\n相关: [[Megatron distributed checkpoint]] | [[训练显存估计]]\n

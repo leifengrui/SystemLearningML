@@ -51,7 +51,7 @@ GRPO:  advantage_i = (r_i - mean(r_1..r_G)) / std(r_1..r_G)   ← 组内 MC 估�
 对一个 prompt $q$，用当前 policy $\pi_{\theta_{old}}$（off-policy 的行为策略，rollout 时的权重）采 $G$ 条 response $\{o_1,\dots,o_G\}$（如 $G=8/16/64$）。每条算一个 outcome reward $r_i=R(q,o_i)$（数学题：答对=1 否则=0；也可加格式/过程 reward）。这 $G$ 条组成一个 **group**。GRPO 一次训练 batch 含 $N$ 个 prompt，故总 rollout = $N\times G$ 条 response。
 
 > [!note] 补充：group size 的工程意义
-> $G$ 越大，$\bar r$ 对 $V(q)$ 估计越准、advantage 方差越低、$(1-1/G)$ 偏差更小（§4.3），但 rollout 成本线性涨。DeepSeekMath 用 $G=64$，R1 报告更大。verl/DAPO recipe 常用 $G=16$。$G$ 太小（如 4）advantage 噪声大、偏差 $1-1/G=0.75$ 不小、训练不稳。
+> 独立同分布采样时，奖励均值的方差为 $\sigma^2/G$，单个中心化奖励的方差为 $\sigma^2(1-1/G)$。增加 $G$ 可提高均值估计精度，也增加采样成本。
 
 ### 3.2 组内相对 advantage
 
@@ -168,7 +168,7 @@ $$
 
 **结论**：GRPO 的 group-mean baseline 使梯度估计**偏小一个常数因子 $(1-1/G)$**（$G{=}8$ 时为 $0.875$，$G{=}64$ 时为 $0.984$）。
 
-- $G\to\infty$：因子 $\to1$，**渐近无偏**。实践中 $G\ge8$ 偏差 $<12\%$，且是均匀缩放（不改变梯度方向），学习率可吸收 → 工程上当作"无偏"。
+- 仅考虑固定 $G$、条件独立同分布的 on-policy 采样和未标准化的中心化奖励时，$G=8$ 的相对缩小量为 12.5%。裁剪、筛选、除以组标准差或序列长度后不能直接套用该因子。
 - $G=1$：因子 $=0$，退化（baseline=reward，梯度消失）——故 GRPO 要求 $G\ge2$。
 - 这是 [[RLOO]] 用 **leave-one-out**（不含自身的均值）实现**精确无偏**的动机——见 [[RLOO]] §4.2。
 
@@ -177,26 +177,22 @@ $$
 注意"$\hat A$ 零均值"和"梯度无偏"是两件事。$\hat A_i=(r_i-\bar r)/\sigma_r$：
 
 $$
-\mathbb{E}_{i}[\hat A_i]=\frac{\mathbb{E}[r_i]-\mathbb{E}[\bar r]}{\sigma_r}=\frac{\mu-\mu}{\sigma_r}=0
+\frac1G\sum_i\hat A_i=\frac{\sum_i r_i-G\bar r}{G(\sigma_r+\epsilon)}=0\quad(\epsilon>0)
 $$
 
 即组内 advantage 均值恒为 0（正负抵消）。这是"组内相对"的直观：好的为正、差的为负、平均归零。但它不保证梯度无偏（无偏性取决于 baseline 是否独立于 action，见 §4.3）。
 
-### 4.5 推导四：方差降低——baseline 消的是"组间（prompt 难度）方差"
+### 4.5 baseline 能降低哪部分方差
 
-方差分解（law of total variance），把 prompt $q$ 当条件：
+令 $g$ 为梯度的一个分量，$q$ 为题目。全方差公式给出
 
 $$
-\mathrm{Var}_{q,o}[\hat g]=\underbrace{\mathrm{Var}_q\!\big[\mathbb{E}_o[\hat g\mid q]\big]}_{\text{组间：prompt 难度方差}}+\underbrace{\mathbb{E}_q\!\big[\mathrm{Var}_o[\hat g\mid q]\big]}_{\text{组内：采样方差}}
+\mathrm{Var}(g)=\mathrm{Var}_q(\mathbb E[g\mid q])+\mathbb E_q[\mathrm{Var}(g\mid q)].
 $$
 
-- **无 baseline（裸 REINFORCE）**：$\hat g\propto\nabla\log\pi\cdot r$。不同难度 prompt 的 $r$ 量级差异巨大（简单题几乎全对 $r\approx1$、难题全错 $r\approx0$），组间项 $\mathrm{Var}_q[\cdot]$ 很大 → 总方差大、训练抖。
-- **GRPO（减组内均值 $\bar r$）**：$\bar r$ 是 $V(q)=\mathbb{E}[r|q]$ 的 MC 估计，$\mathbb{E}_o[r-\bar r\mid q]\approx0$，于是 $\mathbb{E}_o[\hat g|q]\approx0$ → **组间项被消掉**，只剩组内采样方差（$\propto1/G$）。这是 GRPO 降方差的本质——**消的是 prompt 难度带来的 between-group 方差**，这正是 LLM-RL 主导方差源。
+对与当前动作独立的 baseline，§4.2 说明给定题目时梯度期望不变，所以第一项不变。合适的 baseline 可以降低第二项。组内优势和为零也不能推出梯度和为零，各回答乘的是不同的 score。含自身的均值还会带来 §4.3 的缩放。
 
-方差降低量近似：设组间 reward 方差 $\sigma_b^2$、组内方差 $\sigma_w^2$。裸 REINFORCE 方差 $\approx\sigma_b^2+\sigma_w^2$；GRPO $\approx\sigma_w^2/G+\sigma_w^2\approx\sigma_w^2$（$\bar r$ 估计噪声 $\sim\sigma_w/\sqrt G$）。**净降 $\approx\sigma_b^2$**（prompt 难度方差，通常远大于组内）。
-
-> [!note] 补充：与最优 baseline 的差距
-> 最优 baseline $b^*=\frac{\mathbb{E}[(\nabla\log\pi)^2 r]}{\mathbb{E}[(\nabla\log\pi)^2]}$（带梯度加权的 reward 均值）。GRPO 用未加权的组内均值 $\bar r$ 近似 $V(q)$，不是最优但简单、无需训练。PPO 的 learned $V_\phi$ 逼近 $b^*$ 更精细 → 方差更低，代价是训 critic。GRPO 用"采样换训练"：多采 $G$ 条把 $V(q)$ 估出来，省 critic。
+若记 score 分量为 $s$，在给定题目时最小化 $\mathbb E[s^2(R-b)^2\mid q]$，对 $b$ 求导并令其为零，得到 $b^*=\mathbb E[s^2R\mid q]/\mathbb E[s^2\mid q]$（分母非零）。简单奖励均值不保证最优。
 
 ### 4.6 与 GAE 的关系
 
@@ -243,15 +239,16 @@ print("\n全错组 (std=0):")
 print("advantage :", grpo_advantage(np.array([0,0,0,0])))   # -> [0,0,0,0] 零梯度
 ```
 
-输出（示意）：
+输出（实际运行验证，numpy，ddof=0）：
 ```
 rewards   : [1. 0. 0. 1. 0. 0. 0. 1.]
-advantage : [ 0.956 -0.691 -0.691  0.956 -0.691 -0.691 -0.691  0.956]
+advantage : [ 1.291 -0.775 -0.775  1.291 -0.775 -0.775 -0.775  1.291]
 全对组 (std=0):
 advantage : [0. 0. 0. 0.]
 全错组 (std=0):
 advantage : [0. 0. 0. 0.]
 ```
+（验算：mean=0.375，std=0.4841；对错两类 advantage 之比 $1.291:0.775=0.625:0.375$，即严格正比于 $r_i-\bar r$。）
 
 > [!warning] 误区：全对/全错组零梯度
 > 全对（acc=1）或全错（acc=0）时 $\sigma_r=0$，$\hat A$ 全 0 → **整组无梯度信号**。训练越往后模型越强、全对组越多，有效样本持续掉。这是 [[DAPO]] Dynamic Sampling（剔除全对/全错组、不够重采）和 [[DrGRPO]]（去 std 归一化）要修的病。
@@ -291,7 +288,7 @@ def grpo_loss(logprob_new,   # (N, G, T) 训练权重下的逐 token logprob
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[REINFORCE]]（GRPO = REINFORCE + group baseline + PPO clip）、[[PPO clipped objective]]（ratio clip 复用）、[[advantage function]] / [[baseline]]（组内均值当 baseline）、[[variance reduction]]（baseline 降组间方差）、[[importance sampling与off-policy correction]]（$\rho=\pi_\theta/\pi_{old}$ 多 epoch 复用）、[[MDP]] / contextual bandit（outcome reward 退化为 bandit）、[[value network]] / [[GAE]]（GRPO 是 $\lambda=1$ 的 MC 版，$V$ 换成组均值）、[[KL penalty与KL control]]、[[rollout train reference logprob一致性]]（$\rho$ 精度依赖训推 logprob 同分布）。
+- **上游（依赖）**: [[REINFORCE]]（GRPO = REINFORCE + group baseline + PPO clip）、[[PPO clipped objective]]（ratio clip 复用）、[[advantage function]] / [[baseline]]（组内均值当 baseline）、[[variance reduction]]（baseline 与条件方差）、[[importance sampling与off-policy correction]]（$\rho=\pi_\theta/\pi_{old}$ 多 epoch 复用）、[[MDP]] / contextual bandit（outcome reward 退化为 bandit）、[[value network]] / [[GAE]]（GRPO 是 $\lambda=1$ 的 MC 版，$V$ 换成组均值）、[[KL penalty与KL control]]、[[rollout train reference logprob一致性]]（$\rho$ 精度依赖训推 logprob 同分布）。
 - **下游（应用）**: [[RLHF (PPO)]]（GRPO 是 PPO 在 LLM 的精简变体，数学场景崛起）、[[DAPO]]（GRPO + 4 trick 治 long-CoT 的熵坍塌/梯度消失/长度漂移/奖励噪声）、[[DrGRPO]]（去 std + 去长度偏差的无偏修正）、[[RLOO]]（leave-one-out 精确无偏版）、DeepSeekMath/V3/R1 的 RL 后训练。
 - **对比 / 易混**:
   - **GRPO vs [[PPO optimization]]**：见 §3.4 表。PPO 训 critic 用 GAE，GRPO 去 critic 用组内均值。省一半显存，代价是 reward 方差大时不如 critic 稳。
@@ -319,7 +316,7 @@ def grpo_loss(logprob_new,   # (N, G, T) 训练权重下的逐 token logprob
 
 ### 8.1 group size $G$ 的影响
 
-要点已在 §3.1 callout 展开（$G$↑：$\bar r$ 估 $V(q)$ 更准、组内方差 $\propto1/G$ 更低、$(1-1/G)$ 偏差更小，但 rollout 量 $\propto G$ 线性涨；$G$↓：噪声大、偏差不小、易抖）。需在 rollout 成本与稳定性间权衡。
+对比不同组大小时，同时记录每题采样数、不同题目数、有效组比例和生成 token 总量。
 
 ### 8.2 DeepSeekMath 的无偏 KL estimator
 

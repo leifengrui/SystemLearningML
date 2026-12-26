@@ -10,11 +10,10 @@
 
 ## 1. 一句话定义
 
-**sequence packing 与动态采样** 是 [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] **采样工程侧的两个吞吐与有效性优化**——① **sequence packing（序列打包）**：把**多条变长 response 拼进一个定长序列**（把传统的 **padding 改成 packing**），用 **block-diagonal attention mask** 隔离各 trajectory（让 trajectory A 的 token 不 attend trajectory B），消除 padding 浪费、提升 token 密度（useful tokens/total → ~100%）、把长短样本混 pack 做负载均衡；它与训练侧 packing（如预训练 packing）的区别是 **RL 还要 per-trajectory 隔离 logp/reward/advantage**（每条打包的 response 保留自己的 outcome reward、GRPO 组内相对 advantage、`old_log_prob`，不能混），否则 IS ratio 和 advantage 算错。② **Dynamic Sampling（动态采样，DAPO 核心技术之一）**：当一批采样结果**全对（accuracy=1）或全错（accuracy=0）**——即 group 内 reward 全相同、$\sigma_r=0$、advantage $(r_i-\bar r)/\sigma_r=0/0$ 无信号、梯度为零——**整组丢弃重采**，**采够"有效样本"（advantage 非零，即 $0<\text{正确数}<G$）才训练**；过滤时机分 **pre-filter（进 batch 前在 rollout 阶段当场过滤）** vs **post-filter（累积成 batch 后再过滤）**，**timely rollout** 特指在 rollout 阶段当场做过滤（不浪费训练算力在无信号样本上）。两者联合解决 LLM-RL 采样的两大浪费——**padding 的算力浪费**与**全对/全错组的梯度信号浪费**。是 [[sampling throughput]] 与 [[GRPO]]/[[DAPO]] 的采样工程展开。
+**Sequence packing** 将变长序列打包，降低 padding 开销，并保留样本边界与位置语义。**DAPO Dynamic Sampling** 过滤组内准确率全 0 或全 1 的 prompt 组，继续采样以填满训练批次。
 
-> [!note] 三句话定位
-> - **为什么**：LLM-RL rollout 变长（200~4096 token），padding 浪费可达 ~50% 算力；全对/全错组 advantage=0 梯度为零，占着 batch 却无信号，稀释有效样本数、增梯度方差。两者把"浪费"换成"有效"。（Dynamic Sampling 是 DAPO 四技术之一、GRPO group-mean baseline 在全对/全错组失效的补丁，见 §3.3、§8.2。）
-
+> [!note] 两篇分工
+> 本篇管**样本组织**（packing：注意力边界、位置编码、mask 实现、轨迹记账），动态采样只保留读懂动机所需的最短版本。**过滤条件、补采（resample）、实现边界（组边界、版本混用、容量释放）** 见 [[DAPO动态采样与AsyncFlow实现对照]]。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -30,19 +29,11 @@ $$
 \text{waste}=1-\frac{\sum_i L_i}{B\cdot L_{max}}=1-\frac{\bar L}{L_{max}}
 $$
 
-若 $\bar L=L_{max}/2$（高度变长），**浪费 50%**——一半算力/带宽耗在 pad token 上（pad token 既占显存又做无用 FLOPs，还参与 attention 被 mask 掉）。详见 §4.1。这是 LLM-RL 比 NLP 预训练更严重的痛点——RL 的 response 变长且不可预测（CoT 长度随难度/策略变化）。
+若 $\bar L=L_{max}/2$，padding 占 token 槽位的 50%。实际算力、显存和带宽节省取决于算子是否跳过 padding、attention 实现及序列分布。
 
 ### 2.2 全对/全错组：advantage=0 梯度信号消失
 
-GRPO（[[GRPO]]）对同一 prompt 采 $G$ 条 response，用**组内 reward 均值当 baseline**、组内相对差当 advantage：
-
-$$
-\hat A_i=\frac{r_i-\bar r}{\sigma_r},\quad \bar r=\frac1G\sum_j r_j,\quad \sigma_r=\sqrt{\frac1G\sum_j(r_j-\bar r)^2}
-$$
-
-**致命情况**：若一个 group 内 $G$ 条 response **全对**（accuracy=1，全得 $r=1$）或**全错**（accuracy=0，全得 $r=0$）——则 $r_1=\ldots=r_G=\bar r$，$\sigma_r=0$，**所有 advantage $=0/0$ 无定义 → 取 0**。零 advantage → 零 policy gradient（$\nabla\propto\hat A$）→ **该组对更新无贡献**，却占着 batch 名额、稀释有效样本数、增大梯度方差。
-
-DAPO 论文（arXiv:2503.14476 §3.2，Figure 3(b)）实测：随训练进行，**accuracy=1 的 prompt 比例持续上升**（模型变强，简单题全做对），导致每 batch 有效 prompt 数下降、梯度方差增大、收敛变慢。
+GRPO（[[GRPO]]）对同一 prompt 采 $G$ 条 response，用组内相对差当 advantage $\hat A_i=(r_i-\bar r)/\sigma_r$。二元 reward 的一组回答全对或全错时 $\sigma_r=0$，该组 advantage 取 0、不贡献策略梯度（推导见 §4.3）。DAPO 论文实测随训练进行 accuracy=1 的 prompt 比例上升，有效 prompt 数下降（arXiv:2503.14476 §3.2，Figure 3(b)）。过滤与补采的完整机制见 [[DAPO动态采样与AsyncFlow实现对照]]。
 
 ### 2.3 两个浪费的本质：算力 vs 信号
 
@@ -51,11 +42,11 @@ DAPO 论文（arXiv:2503.14476 §3.2，Figure 3(b)）实测：随训练进行，
 | padding 浪费 | **算力/带宽**浪费（pad token 做无用 FLOPs） | sequence packing（拼真实 token 消除 pad） |
 | 全对/全错组 | **梯度信号**浪费（advantage=0 无更新） | Dynamic Sampling（丢弃重采，凑有效样本） |
 
-两者正交：packing 治"算力浪费"，动态采样治"信号浪费"。常联合用（partial 凑够就训 + 动态过滤 + packing 提密度）。
+两者正交：packing 治"算力浪费"（本篇），动态采样治"信号浪费"（[[DAPO动态采样与AsyncFlow实现对照]]）。常联合用（partial 凑够就训 + 动态过滤 + packing 提密度）。
 
-### 2.4 为何 RL 比 pretraining 更需要 packing
+### 2.4 为何 RL 中 packing 的收益取决于实际长度分布与实现
 
-预训练的 packing（如 Megatron/LLaMA 训练把短 doc 拼长序列）只是 throughput 优化；**RL packing 多一层 per-trajectory 隔离**——每条打包的 response 有自己的 outcome reward、GRPO advantage、`old_log_prob`（采样时 $\theta_{old}$ 算的 logp）。若 packing 时 trajectory 边界没隔好，trajectory A 的 token attend 到 B，会**算错 logp/ratio/advantage**（IS 修正失真、reward 归属错位）。故 RL packing 的 attention mask 必须 **block-diagonal**（每条只 attend 自己），且 loss/reward 按 trajectory 分段记账。详见 §3.2、§4.4。
+预训练和 RL 都需要明确样本边界。若目标是保持独立样本的条件概率，packing 需要隔离跨样本 attention，并按实现正确设置位置与 loss mask。RL 还需按 trajectory 对齐 reward、advantage、行为 logprob 和策略版本。边界可由 block-diagonal mask 或变长 attention 的序列边界元数据表达。 [Transformers padding-free 文档](https://huggingface.co/docs/transformers/v5.14.0/padding_free)
 
 
 ## 3. 核心概念详解
@@ -70,54 +61,40 @@ padding (传统, 浪费):
 packing (拼进定长):
   seq = [ resp1(200) | resp2(300) | resp3(1500) | ... ]   ← 多条短 response 拼满 4096
   block-diagonal mask: resp1 只 attend resp1, resp2 只 attend resp2, ... (隔离)
-  token 密度 → ~100% (无 pad), 同样算力跑更多有效 token
+  token 密度提高（取决于打包与边界）, 同样算力跑更多有效 token
 ```
 
 - **padding**：每条 response pad 到 $L_{max}$，`[B, L_max]`。短样本浪费 $(L_{max}-L_i)$ pad token。
-- **packing**：把多条变长 response **拼进一个定长序列**（长度 = packing unit，如 4096/8192），用 **block-diagonal attention mask** 让各 trajectory 只 attend 自己（A 的 token 不看 B）。消除 pad，token 密度 → ~100%。
+- **packing**：把多条变长 response **拼进一个定长序列**（长度 = packing unit，如 4096/8192），用 **block-diagonal attention mask** 让各 trajectory 只 attend 自己（A 的 token 不看 B）。可减少 padding，实际密度取决于长度分布与打包策略。
 - 长短样本**混 pack** 做负载均衡——短样本凑满一个 pack，长样本单独或与短样本凑 pack，避免长尾拖死整 batch（与 [[synchronous与asynchronous rollout]] 的 partial 思路一致）。
 
 ### 3.2 RL packing 的 per-trajectory 隔离（与 pretraining packing 的区别）
 
-| 维度 | pretraining packing | RL packing |
+| 维度 | 预训练 packing | RL packing |
 |---|---|---|
-| 拼什么 | 短 doc 拼长序列 | 变长 response 拼定长 |
-| attention mask | block-diagonal（doc 间不 attend） | block-diagonal（trajectory 间不 attend） |
-| **per-trajectory 隔离** | 无（只是 throughput） | **必须有**：每条 trajectory 独立 reward/advantage/old_logp |
-| loss 记账 | 统一 next-token prediction | **分段记账**：每条 trajectory 的 ratio/advantage 分开算 |
-| 边界错误后果 | 轻（doc 间 leakage 影响小） | **重**：logp 算错→ratio 失真→IS 修正错；reward 归属错位→advantage 错 |
+| 内容 | 文档或样本 | prompt 和 response 等轨迹 |
+| attention 边界 | 根据训练目标决定是否隔离文档 | 要复现独立采样条件分布时隔离轨迹 |
+| 记录 | token、位置、loss mask 等 | 额外按轨迹对齐 reward、advantage、行为 logprob 和版本 |
+| 边界错误 | 可能改变上下文和训练目标 | 可能改变 logprob、ratio 或 reward 归属 |
 
 RL packing 必须保证：
 1. **attention 隔离**：block-diagonal mask，trajectory A 的 token 不 attend B（否则 logp 被污染，详见 [[rollout train reference logprob一致性]]）。
 2. **reward/advantage 分段**：每条 trajectory 保留自己的 outcome reward $r_i$、GRPO advantage $\hat A_i$、`old_log_prob`，loss 按 trajectory 分段算 $\frac1{\sum|o_i|}\sum_t\min(\rho_{i,t}\hat A_{i,t},\text{clip}\cdot\hat A_{i,t})$。
 3. **position id 重置**：每条 trajectory 在 pack 内从 position 0 重新编号（RoPE position 不跨 trajectory 累加），否则位置编码错位。
 
-### 3.3 Dynamic Sampling（DAPO）：过滤全对/全错组
+### 3.3 Dynamic Sampling（DAPO）：过滤全对/全错组（最短版）
 
-DAPO（arXiv:2503.14476 §3.2 "The More the Merrier: Dynamic Sampling"）的核心：
+**解法**是 over-sample + 过滤：对每个 prompt 采 $G$ 条后，若该 group **全对或全错**（组内 reward 无差异），**整组丢弃**，**继续采直到凑够"有效 prompt"**（满足 $0<|\{o_i|\text{正确}\}|<G$，advantage 非零）。这保持每 batch 的有效 prompt 数不随训练退化。
 
-**问题**：GRPO 的 group 内若 $G$ 条 response 全对（accuracy=1）或全错（accuracy=0），reward 全相同 → $\sigma_r=0$ → advantage $=0$ → 零梯度。该组占 batch 名额却无信号。随训练进行 accuracy=1 的 prompt 越来越多（模型变强），**有效 prompt 数下降**，梯度方差增大。
+> [!note] 分工
+> 过滤条件的数学根（$\sigma_r=0\Rightarrow$ advantage 无定义）见本篇 §4.3；过滤时机（pre/post-filter）、补采循环、verl 公开实现的组边界 / 补采额度 / 容量释放 / 版本混用边界，全部集中在 [[DAPO动态采样与AsyncFlow实现对照]]。
 
-**解法**：**over-sample + 过滤**——对每个 prompt 采 $G$ 条后，若该 group **全对或全错**（$|\{o_i|\text{正确}\}|=0$ 或 $=G$），**整组丢弃**，**继续采直到凑够"有效 prompt"**（满足 $0<|\{o_i|\text{正确}\}|<G$，即组内既有对的又有错的，advantage 非零）。DAPO 的约束写进目标：
+### 3.4 过滤时机：pre-filter vs post-filter（最短版）
 
-$$
-0<\Big|\{o_i\mid\texttt{is\_equivalent}(a,o_i)\}\Big|<G
-$$
+- **pre-filter**（rollout 阶段当场过滤）：采完一个 group 立刻判 reward、全对/全错当场丢，不浪费训练算力；代价是 rollout 端必须能算 reward（verifier 集成在 rollout 侧）。
+- **post-filter**（成 batch 后过滤）：实现简单，但被丢样本的**采样算力**已浪费。
 
-即**至少一条对且至少一条错**——保证 $\sigma_r>0$、advantage 非零、有梯度信号。
-
-**关键收益**：每 batch 的有效 prompt 数保持一致（不再随训练下降），梯度方差稳定、收敛更快（DAPO 实测同性能更快达到）。
-
-### 3.4 过滤时机：pre-filter vs post-filter vs timely rollout
-
-| 时机 | 做什么 | 优点 | 缺点 |
-|---|---|---|---|
-| **pre-filter（rollout 阶段当场过滤）** | 采完一个 group 立刻判 reward，全对/全错就当场丢弃重采，**不进 batch** | 不浪费训练算力在无信号样本；rollout 端就筛好 | rollout 端需能算 reward（verifier 要在 rollout 侧跑）；增加 rollout 端逻辑 |
-| **post-filter（累积成 batch 后过滤）** | 先采满一整 batch，再过滤全对/全错组，丢弃后 batch 变小 | 实现简单（trainer 侧统一过滤） | 浪费了已采但被丢的无信号样本的**采样算力** |
-| **timely rollout** | 特指在 **rollout 阶段当场**做过滤/判 reward（pre-filter 的强调） | 采样算力不浪费在注定无信号的样本上 | 需 rollout 端集成 verifier |
-
-> [!tip] 实践：pre-filter 是 DAPO 的隐含选择
-> DAPO 论文说"keep sampling until the batch is fully filled with samples whose accuracy is neither 0 nor 1"——即**采的过程中就过滤**（pre-filter），而非采满再筛。且指出"generation time is typically dominated by the generation of long-tail samples if the RL system is synchronized"——同步系统下长尾样本拖慢，动态采样的额外采样开销被长尾主导，故不显著拖慢。这支持 pre-filter 的及时性（timely rollout）：在 rollout 端边采边筛，不让无信号样本浪费后续训练算力。
+两种时机都要生成候选，丢弃比例与补采方式共同决定开销；DAPO 论文未规定过滤所在进程。对照与实现证据见 [[DAPO动态采样与AsyncFlow实现对照]]。
 
 ### 3.5 padding vs packing 算术强度对比
 
@@ -126,11 +103,29 @@ LLM 推理/训练的线性层是 **memory-bound**（权重加载是瓶颈，算�
 - **padding**：处理 $B\cdot L_{max}$ 个 token，但只有 $\sum L_i$ 个有效。权重加载次数不变，但 **pad token 做无用 FLOPs**、占无用带宽。**有效算术强度** $=\sum L_i / (\text{weight bytes})$ 被 pad 稀释。
 - **packing**：把同样显存/算力预算填满**有效 token**（无 pad），**有效算术强度** $\to L_{max}/(\text{weight bytes})$（满载）。同样算力跑更多有效 token。
 
-**有效吞吐提升** $\approx L_{max}/\bar L = 1/(1-\text{waste})$。若 waste=50%，packing 提速 ~2× 有效吞吐。详见 §4.2。
+在假设每个 token 槽位成本相同且完全填满的理想模型中，有效 token 槽位比例可提高至 $1/(1-\text{waste})$ 倍。实际吞吐收益必须测量。详见 §4.2。
 
 ### 3.6 为何 RL 需要 packing（rollout 变长 vs 预训练定长）
 
-预训练的 sequence length 常固定（如 2048/4096），doc 拼接后切等长，padding 少。**RL rollout 变长且不可预测**（§2.1），同一 group 的 $G$ 条 response 长度都可能差 10×，padding 对齐到最长浪费尤其严重，故 RL 比 pretraining 更需要 packing。混长短 pack 均衡负载见 §3.1。
+预训练的 sequence length 常固定（如 2048/4096），doc 拼接后切等长，padding 少。**RL rollout 变长且不可预测**（§2.1），同一 group 的 $G$ 条 response 长度都可能差 10×，padding 对齐到最长浪费尤其严重，故 RL 中 packing 的收益取决于实际长度分布与实现。混长短 pack 均衡负载见 §3.1。
+
+### 3.7 mask 与位置编码的实现路径（verl 源码，commit `1ec15fed`，2026-11）
+
+保留样本边界有两条实现路径，数学上等价于 block-diagonal + 因果 mask：
+
+| 路径 | 做法 | 出处 |
+|---|---|---|
+| **稠密 mask** | 构造 $[L,L]$ 的 block-diagonal mask 显式传入 attention | 本篇 §5.1 示例；适合调试与不支持 varlen 的后端 |
+| **varlen（变长）路径** | 不传 attention mask，把多条序列拼成 `[1, total_nnz]`，配 `cu_seqlens`（每条序列的起止偏移）与重置的 `position_ids`，由 flash-attention varlen kernel 按段计算——段内因果、段间隔离，不物化 $[L,L]$ mask | verl FSDP/Megatron 引擎的 `use_remove_padding` 路径 |
+
+verl（[verl 源码](https://github.com/verl-project/verl/tree/1ec15fed25f3fbdb79b15b8e4213292d9038e2d3)，主库 commit `1ec15fed`）的静态源码观察：
+
+- **batch 组装**：`verl/utils/dataset/dataset_utils.py` 的 `collate_variable_batch` 把变长样本收进 **jagged nested tensor**，1-D 字段（`input_ids`、`position_ids`）的样本边界由 `offsets()`（即 cu_seqlens）保留。
+- **forward**：`verl/workers/engine/fsdp/transformer_impl.py`（`pad_mode == NO_PADDING`）从 `input_ids.offsets()` 取 `packed_cu_seqlens`，传 `attention_mask: None` + `input_ids` + `position_ids` 以启用 varlen attention（源码注释明确写 "only pass input_ids and position_ids to enable flash_attn_varlen"），可选把 `cu_seqlens` 一并传给模型。
+- **position_ids 重置**：rollout 侧每条 request 用 `compute_position_id_with_mask`（`verl/utils/model.py`，`clip(cumsum(attention_mask)-1, min=0)`）生成——按样本各自算，天然从 0 起；packing 路径里 `verl/models/mcore/util.py` 对每段直接写 `torch.arange(seqlen)`，段与段互不累加。尾部补偿 padding（`pad_packed_inputs`，`verl/workers/engine/utils.py`）的 position 也从 0 重新起算，**pad 自成一段**而不是延长最后一条真实序列。
+- **位置编码语义**：verl 在 packed 布局中保留 3-D position_ids（mRoPE，视觉模型）与 1-D 两种形态，均按段重置。
+
+同一事实的另一种表述：**"packing 正确性 = mask 边界 + 位置重置 + 分段记账三件事一起做"**，verl 的 varlen 路径把前两件合并进 cu_seqlens + position_ids 的约定里（推导见 §4.4，代码见 §5）。
 
 
 ## 4. 数学原理 / 公式
@@ -151,7 +146,7 @@ $$
 - $\bar L=L_{max}/2$（高度变长）：waste=0.5（**浪费一半**）。
 - $\bar L=L_{max}/4$（极端变长，长尾主导）：waste=0.75（浪费 3/4）。
 
-LLM-RL 的 CoT 变长常使 $\bar L/L_{max}\in[0.3,0.6]$，即 waste 40~70%，padding 极浪费。
+实际浪费率由工作负载中的长度分布决定。
 
 ### 4.2 推导：packing 的有效吞吐提升
 
@@ -172,7 +167,7 @@ $$
 - waste=0.5：speedup=2×（有效吞吐翻倍）。
 - waste=0.75：speedup=4×。
 
-即 packing 把"浪费在 pad 上的算力/带宽"换成有效 token，提升正比于 $1/(1-\text{waste})$。是 memory-bound 场景的吞吐红利（compute-bound 场景收益小，因算力本就是瓶颈）。
+该比值是等 token 槽位成本、完全填满且执行路径不变时的理想上限示例。实际 attention、padding 跳过、调度、packing 不完全以及核函数实现都会改变性能；应使用同一工作负载实测。
 
 ### 4.3 推导：全对/全错组 advantage=0（Dynamic Sampling 的数学根）
 
@@ -188,9 +183,7 @@ $$
 \hat A_i=\frac{r_i-\bar r}{\sigma_r}=\frac{0}{0}\ \text{（无定义）}\ \Rightarrow\ \hat A_i:=0\ \text{（工程取 0）}
 $$
 
-PPO/GRPO 目标 $\propto\min(\rho_t\hat A_t,\text{clip}\cdot\hat A_t)$，$\hat A_t=0$ → **该组梯度为 0**。即全对/全错组**对更新无贡献**，却占 batch 名额、稀释有效样本数 $\to$ 梯度方差 $\uparrow$、有效信号 $\downarrow$。
-
-**Dynamic Sampling 的约束** $0<|\{o_i|\text{正确}\}|<G$ 保证 $\sigma_r>0$（组内有差异）→ advantage 非零 → 有梯度信号。把"无信号组"换成"有信号组"，保持有效 prompt 数一致（accuracy=1 上升的退化动态及其对症关系见 §2.2、§3.3）。
+PPO/GRPO 的 advantage 加权策略目标中，$\hat A_t=0$ 时该组的对应梯度为 0。批次中的有效样本数因此减少；独立的 KL 和其他损失项仍可能产生梯度。**Dynamic Sampling 的约束** $0<|\{o_i|\text{正确}\}|<G$ 保证 $\sigma_r>0$ → advantage 非零 → 有梯度信号。基于此数学根的过滤与补采工程见 [[DAPO动态采样与AsyncFlow实现对照]]。
 
 ### 4.4 推导：RL packing 的 block-diagonal mask 与 per-trajectory 隔离
 
@@ -217,6 +210,8 @@ L=\frac{1}{\sum_k L_k}\sum_k\sum_{t=1}^{L_k}\min(\rho_{k,t}\hat A_{k,t},\ \text{
 $$
 
 **关键**：若 mask 没 block-diagonal（trajectory A token attend B），则 $\log\pi_{\theta}(o_{A,t})$ 被污染（混入 B 的 KV）→ ratio $\rho_{A,t}$ 失真 → IS 修正错（与 [[rollout train reference logprob一致性]] 的 logp 污染同构）；reward $r_k$ 若归属错位（A 的 reward 算给 B）→ advantage $\hat A_{k,t}$ 错。故 RL packing 的 mask + 分段记账是正确性的前提，不止 throughput 优化。
+
+**分段记账的落地**（verl 主库 commit `1ec15fed` 静态观察）：`old_log_probs`、`advantages`、`response_mask` 等字段与 token 一一对应，以 nested tensor 进 worker，`verl/workers/utils/losses.py` 里 `data.select(...).to_padded_tensor()` 还原成 `[B, L]` 逐 token 记账；归一化由 `verl/trainer/ppo/core_algos.py` 的 `agg_loss` 按 `loss_agg_mode` 聚合（`token-mean` 除以全 batch 有效 token 数 `batch_num_tokens`，另有 `seq-mean-token-sum` 等序列级口径）。也就是说：**样本隔离靠 mask/位置，归属正确靠逐 token 字段对齐，归一口径靠 loss_agg_mode 显式选择**——三者共同保证 packing 后 loss 与逐条独立 forward 等价（在 `token-mean` 口径下）。
 
 
 ## 5. 代码示例（可选）
@@ -246,7 +241,19 @@ mask = build_block_diagonal_mask([2, 3, 1], L_max=8)
 # block 2 (traj3, idx5) 只 attend 自己, idx6-7 (pad) 全屏蔽 -> 隔离 + 无 pad 浪费
 ```
 
-### 5.2 RL packing 的 per-trajectory 分段记账（概念）
+CPU 验证通过（2026-11-23，torch 2.x）：断言了 traj1 因果（`mask[1,0]==0`、`mask[0,1]==-inf`）、跨 traj 屏蔽（`mask[3,0]==-inf`）、pad 行列全屏蔽。
+
+同一边界的 varlen 表达（生产路径，见 §3.7 verl 证据）：
+
+```python
+# cu_seqlens = [0, 2, 5, 6] 编码与上例相同的 3 段边界; flash_attn_varlen_func(cu_seqlens=...)
+# 段内因果 + 段间隔离, 与 block-diagonal mask 数学等价, 无需物化 [L, L] mask
+lengths = [2, 3, 1]
+cu_seqlens = torch.tensor([0] + list(torch.tensor(lengths).cumsum(0)))  # [0,2,5,6] (已验证)
+packed_position_ids = torch.cat([torch.arange(L) for L in lengths])     # [0,1,0,1,2,0] (每段重置, 已验证)
+```
+
+### 5.2 RL packing 的 per-trajectory 分段记账（概念示意，非可运行）
 
 ```python
 def packed_rl_loss(packed_tokens, lengths, rewards, old_logps, theta_new):
@@ -267,23 +274,9 @@ def packed_rl_loss(packed_tokens, lengths, rewards, old_logps, theta_new):
     return loss / n_tok   # token-level 归一 (呼应 DAPO Token-Level Loss)
 ```
 
-### 5.3 Dynamic Sampling 的过滤循环（DAPO §3.2）
+### 5.3 Dynamic Sampling 的过滤循环
 
-```python
-def dynamic_sampling_batch(prompts, g_size, target_n, rollout_fn, verifier):
-    # 过采样: 全对/全错组丢弃重采, 凑够 target_n 个"有效"prompt 才训练
-    valid = []
-    while len(valid) < target_n:
-        q = sample_prompt(prompts)
-        group = [rollout_fn(q) for _ in range(g_size)]        # 采 G 条 response
-        rewards = [verifier(q, o) for o in group]             # rule-based 判 reward
-        n_correct = sum(r > 0 for r in rewards)               # 正确数
-        if 0 < n_correct < g_size:                            # 既非全对也非全错 (DAPO 约束)
-            valid.append((q, group, rewards))                 # 有效 (advantage 非零), 进 batch
-        # 否则 (全对/全错) 丢弃, 继续采 —— timely: 在 rollout 阶段当场过滤
-    return valid[:target_n]
-# -> 每 batch 有效 prompt 数一致, 不随 accuracy=1 上升而退化
-```
+过滤 + 补采的算法循环、误区与 verl 实现证据已集中到 [[DAPO动态采样与AsyncFlow实现对照]]（避免两篇重复维护）。
 
 
 ## 6. 与其他知识点的关系
@@ -293,27 +286,24 @@ def dynamic_sampling_batch(prompts, g_size, target_n, rollout_fn, verifier):
 - **上游（依赖）**: [[trajectory generation]]（采的就是变长 response）、[[sampling throughput]]（packing 提有效吞吐）、[[batching strategy]]（packing 是 batch 组成策略）、[[continuous batching的调度实现]]（rollout 端变长混合调度）、[[chunked prefill]]（变长混合的算力带宽分析）、[[GRPO]]（group sampling + group-mean baseline，全对/全错组失效）、[[verifier与function reward]]（Dynamic Sampling 靠 rule-based verifier 判全对/全错）。
 - **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 采样工程、[[DAPO]]（Dynamic Sampling 是其四技术之一）、[[synchronous与asynchronous rollout]]（partial 常配动态采样 + packing）、[[整体目录#79. GRPO 体系|GRPO体系]]（GRPO 的采样补丁）。
 - **对比 / 易混**:
-  - **RL packing vs 预训练 packing**：预训练 packing 只 throughput 优化（doc 间 leakage 影响小）；RL packing **必须 per-trajectory 隔离**（reward/advantage/logp 不能混，block-diagonal mask + 分段记账）。详见 §3.2。
+  - **RL packing vs 预训练 packing**：两者都要遵守目标要求的注意力边界；RL 还需按 trajectory 记录 reward、advantage、行为 logprob 和版本。详见 §3.2。
   - **Dynamic Sampling vs [[rollout worker]] 端 continuous batching**：前者是**样本有效性**过滤（丢无信号组）；后者是**采样吞吐**调度（请求动态进出）。正交，常联合（边采边筛）。
-  - **pre-filter vs post-filter**：pre-filter（rollout 当场过滤，不浪费训练算力）；post-filter（trainer 侧采满再筛，浪费采样算力）。DAPO 隐含 pre-filter（timely rollout）。详见 §3.4。
   - **Dynamic Sampling vs Overlong Reward Shaping**：前者丢"无信号"组（advantage=0）；后者处理"超长截断"样本的 reward 噪声。两者都是 DAPO 技术，治不同浪费。
-  - **本条 vs [[synchronous与asynchronous rollout]]**：后者讲采训**时序**（同步/异步/partial），本条讲采**样本本身**的工程优化（变长 packing、无信号过滤）。partial（凑够就训）常配 dynamic sampling（凑的是有效样本）+ packing（凑的是高密度 token）。
+  - **本条 vs [[DAPO动态采样与AsyncFlow实现对照]]**：本条管**样本组织**（packing 的 mask、位置、记账），后者管**样本选择**（过滤条件、补采、组边界/版本/容量实现边界）。
+  - **本条 vs [[synchronous与asynchronous rollout]]**：后者讲采训**时序**（同步/异步/partial），本条讲采好后怎么组织 forward。partial（凑够就训）常配 dynamic sampling（凑的是有效样本）+ packing（凑的是高密度 token）。
 
-- **三篇互链**: [[synchronous与asynchronous rollout]]（partial + 动态采样 + packing 联合）、[[verifier与function reward]]（verifier 判 reward 决定动态采样过滤）。
+- **三篇互链**: [[synchronous与asynchronous rollout]]（partial + 动态采样 + packing 联合）、[[verifier与function reward]]（verifier 判 reward 决定动态采样过滤）、[[DAPO动态采样与AsyncFlow实现对照]]（本条的样本选择侧姊妹篇）。
 
 
 ## 7. 常见误区与易错点
 
-（"packing 就是简单拼接""position id 跨 trajectory 累加""post-filter 等价 pre-filter"三个误区已分别在 §2.4/§3.2/§4.4、§3.2 必须保证第 3 条、§3.4 表展开，此处不重复。）
-
-> [!warning] 误区 1：Dynamic Sampling 是过滤"低 reward"样本
-> 不是。是过滤**全对或全错**的 group（advantage=0 无信号），不是过滤低 reward。一条全错的 group（reward=0）和一条全对的（reward=1）**同样被丢**——两者 $\sigma_r=0$、advantage=0。要的是**组内有差异**（$0<\text{正确数}<G$），advantage 非零。低 reward 但组内有差异的 group 保留（它提供"该 prompt 上哪些 response 更差"的信号）。RL 不是最大化 reward，是最大化 advantage 信号做策略更新。与 [[reward hacking]] 区别：reward hacking 是刷高 reward 没真变强；全对组是 reward 真高但无相对学习信号。详见 §4.3。
+（"packing 就是简单拼接""position id 跨 trajectory 累加"两个误区已分别在 §2.4/§3.2/§4.4、§3.2 必须保证第 3 条展开；"post-filter 等价 pre-filter"及动态采样的另两个误区移至 [[DAPO动态采样与AsyncFlow实现对照]]。）
 
 > [!warning] 误区 2：packing 一定提速 2×
 > 仅 memory-bound 场景且 waste 高时。compute-bound 场景（算力是瓶颈）packing 收益小（pad token 也耗算力但权重已加载，省的是带宽不是算力）。且 packing 有 mask 构造/分段记账开销。极端等长（waste=0）packing 反增开销。收益 $\propto 1/(1-\text{waste})$，看变长程度。详见 §4.2。
 
-> [!warning] 误区 3：Dynamic Sampling 拖慢训练（要过采样）
-> 开销分析见 §3.4 tip（同步系统下额外采样被长尾吸收、不显著拖慢；过滤后有效 prompt 一致、同性能更快达到）。但若 rollout 已饱和（不平衡），过采样会增开销——需配 partial/timely rollout 在 rollout 端边采边筛。
+> [!warning] 误区 4：varlen 路径没有 mask，所以没有样本隔离
+> 有。隔离从稠密 $[L,L]$ mask 转移进了 `cu_seqlens` + 重置的 `position_ids` 的约定里：varlen kernel 按段计算，段间不 attend、段内因果，与 block-diagonal mask 数学等价（见 §3.7、§4.4）。删掉 mask 张量 ≠ 删掉隔离语义；漏传 cu_seqlens 或 position 不重置才是真错误。
 
 
 ## 8. 延伸细节
@@ -324,19 +314,17 @@ rollout 端（vLLM/SGLang）的采样吞吐受 [[continuous batching的调度实
 
 ### 8.2 DAPO 四技术与本条的耦合
 
-DAPO（arXiv:2503.14476）四技术中，**本条直接关联两条**：
-
-- **Dynamic Sampling**（§3.2）：本条核心，过滤全对/全错组。
-- **Token-Level Policy Gradient Loss**（§3.3）：loss 按**总 token 数** $\sum|o_i|$ 归一（而非 GRPO 的 sample-level 先 per-sequence mean 再平均）。这让长样本的每个 token 有等权贡献，与 packing 的"按 trajectory 分段、token 级归一"天然契合——packing 后 loss 正好按 $\sum_k L_k$ 归一，每 token 等权。本条 §5.2 的 `loss/n_tok` 即 token-level 归一。
-- 另两技术：**Clip-Higher**（解耦 $\varepsilon_{low}/\varepsilon_{high}$，提探索，详见 [[DAPO]]）、**Overlong Reward Shaping**（超长截断样本 mask loss 减 reward 噪声，详见 [[verifier与function reward]]）。
+DAPO（arXiv:2503.14476）四技术中与本条（样本组织）直接相关的是 **Token-Level Policy Gradient Loss**：loss 按**总 token 数** $\sum|o_i|$ 归一（而非 GRPO 的 sample-level 先 per-sequence mean 再平均），长样本的每个 token 等权贡献——与 packing 的"按 trajectory 分段、token 级归一"天然契合。本篇 §5.2 的 `loss/n_tok` 即 token-level 归一；verl 的对应配置是 `loss_agg_mode="token-mean"`（`agg_loss` 除以全 batch 有效 token数，见 §4.4）。其余三项技术（Dynamic Sampling、Clip-Higher、Overlong Reward Shaping）见 [[DAPO动态采样与AsyncFlow实现对照]] 与 [[DAPO]]。
 
 ### 8.3 timely rollout 的工程含义
 
-过滤时机对比见 §3.4 表与 tip。工程落点：rollout 端集成 verifier（数学题对答案、代码题跑沙箱测试用例，详见 [[verifier与function reward]] §3.3），采完一个 group 立刻判、全对/全错当场丢、继续采。好处是不把无信号样本送回 trainer（省回传传输 + 训练算力）、batch 凑满时已全有效；代价是 rollout 端要跑 verifier，增加复杂度。
+最短版：pre-filter 要求 reward 在采样时就可得（verifier 集成在 rollout 侧，详见 [[verifier与function reward]]）。verl V1 甚至在配置层强制了这一前提——`algorithm.filter_groups` 开启时 assert "requires the reward metric at sampling time"（colocated reward model 只在采样后算 reward，不被允许）。完整时机对比与实现证据见 [[DAPO动态采样与AsyncFlow实现对照]]。
 
 ### 8.4 内容来源
 
-sequence packing 与 padding 浪费率/算术强度推导基于 memory-bound 线性层算术强度分析（与 [[continuous batching的调度实现]]、[[chunked prefill]] 一致）。Dynamic Sampling、DAPO 约束 $0<|\{o_i|\text{is\_equivalent}\}|<G$、over-sample+过滤、accuracy=1 上升退化动态均来自 DAPO 论文（arXiv:2503.14476 §3.2，已联网核实原文）。DAPO 四技术（Clip-Higher / Dynamic Sampling / Token-Level Loss / Overlong Reward Shaping）与"built on verl"来自同论文 §3。block-diagonal mask 与 per-trajectory 隔离是 RL packing 工程标准（verl/OpenRLHF 实现，与 [[rollout train reference logprob一致性]] 的 logp 污染同构）。timely rollout / pre-filter 的工程含义综合自 DAPO §3.2 论述与社区实践。截至 2026-07。
+- packing 的 mask / position_ids / 分段记账的 verl 源码证据：主库 commit `1ec15fed`（2026-11-09）静态阅读，未运行 GPU 训练；文件与行级出处见 §3.7、§4.4。
+- padding 浪费率与吞吐推导为理想模型（§4.1、§4.2 均已标明假设）。
+- DAPO 动态采样的定义见 [DAPO 论文](https://arxiv.org/abs/2503.14476)；过滤与补采的实现对照集中在本小节 [[DAPO动态采样与AsyncFlow实现对照]]。
 
 ---
-相关: [[整体目录#85. 采样工程|采样工程]] | [[trajectory generation]] | [[sampling throughput]] | [[batching strategy]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[GRPO]] | [[DAPO]] | [[synchronous与asynchronous rollout]] | [[verifier与function reward]] | [[rollout train reference logprob一致性]] | [[reward hacking]]
+相关: [[整体目录#85. 采样工程|采样工程]] | [[DAPO动态采样与AsyncFlow实现对照]] | [[trajectory generation]] | [[sampling throughput]] | [[batching strategy]] | [[continuous batching的调度实现]] | [[chunked prefill]] | [[GRPO]] | [[DAPO]] | [[synchronous与asynchronous rollout]] | [[verifier与function reward]] | [[rollout train reference logprob一致性]] | [[reward hacking]]

@@ -246,23 +246,19 @@ $$\mathbb{E}[r_i]=p,\quad \bar r=\frac1G\sum_j r_j\to p\ (G\to\infty)$$
 
 $$\mathrm{Var}[r_i]=p(1-p),\quad \sigma_r=\sqrt{p(1-p)}$$
 
-- $p=0$（全错）或 $p=1$（全对）：$\sigma_r=0$ → advantage $=0/0$ 无定义 → **无信号**（Dynamic Sampling 过滤此情形，详见 [[sequence packing与动态采样]] §4.3）。
-- $p=0.5$（半对半错）：$\sigma_r=0.5$ 最大 → **信号最强**（组内差异最大）。
-- $p\in(0,1)$：$\sigma_r>0$ → 有信号。
+当 $p=0.5$ 时，二元奖励的总体标准差最大。有限组仍可能全对或全错。独立采样 $G$ 次，出现这两种情况的概率之和为 $p^G+(1-p)^G$，见 [[sequence packing与动态采样]]。
 
-**advantage 的期望绝对值**（rule-based 0/1，组内 $k$ 条对、$G-k$ 条错）：
+**二元奖励下的标准化优势**。设 $G$ 条中 $k$ 条正确，使用总体标准差，且 $0<k<G$。
 
 $$\hat A_{\text{对}}=\frac{1-\bar r}{\sigma_r}=\frac{1-k/G}{\sqrt{(k/G)(1-k/G)}}=\sqrt{\frac{1-k/G}{k/G}},\quad \hat A_{\text{错}}=-\sqrt{\frac{k/G}{1-k/G}}$$
 
-$k=G/2$（半对半错）：$\hat A_{\text{对}}=\hat A_{\text{错}}=1$（对称，信号均衡）；$k\to0$ 或 $k\to G$：$|\hat A|\to\infty$ 但 $\sigma_r\to0$（极端组，实际无信号被过滤）。**最优学习信号在 $k\approx G/2$**——这也是为何 Dynamic Sampling 要求 $0<\text{正确数}<G$ 而非"全对"。
+当 $k=G/2$ 时，正确和错误回答分别为 $+1$ 和 $-1$。当 $k=1$ 时，唯一正确回答的优势为 $\sqrt{G-1}$。全组同分时标准差为零，应过滤或明确处理零分母。仅凭正确数不能判断哪组梯度最有用。
 
-### 4.3 推导：reward shaping 的目标——降噪不偏
+### 4.3 长度惩罚会改变目标吗
 
-reward shaping 加辅助 reward $F(q,o)$ 到原 reward $r$ 上：$r_{\text{shaped}}=r+F$。理论要求（potential-based shaping）：
+若逐步加入 $F_t=\gamma\Phi(s_{t+1})-\Phi(s_t)$，将折扣项相加，中间项相消，只剩 $-\Phi(s_0)+\gamma^T\Phi(s_T)$。当终点势为零、初始状态固定时，附加回报与行为无关。
 
-$$F(q,o)=\gamma\Phi(o')-\Phi(o)$$
-
-保证**最优策略不变**（只改 reward 的势函数差不改 argmax）。Overlong Reward Shaping 的 $R_{len}(L)$ 是长度势函数的工程近似——加负奖励惩罚超长，引导模型停在合适长度，不改变"答案对就对"的主 reward 语义（对短样本 $R_{len}=0$ 不影响）。详见 [[DAPO]] §3.5。
+[[DAPO]] 的超长惩罚直接依赖回答长度。两条同样正确的回答，只有较长的一条被扣分时，排序就会变化。评估时应分开记录原始正确率、长度惩罚和最终奖励。
 
 ### 4.4 推导：pass@k 的期望 reward
 
@@ -380,7 +376,7 @@ def total_reward(correct: bool, length: int) -> float:
   - **rule-based verifier vs function reward**：前者对答案/正则（静态判），后者沙箱执行（动态跑）。代码题常两者叠加（编译通过 rule-based + 测试过 function）。
   - **过程 reward (PRM) vs 结果 reward (ORM)**：前者每步打分（稠密但贵），后者只末尾对错（稀疏但廉）。GRPO/R1 选 ORM + group sampling 弥补稀疏。详见 §3.5。
   - **本条 vs [[reward hacking]]**：RM 易被 hack（proxy 可钻），rule-based/function reward 难被 hack（程序铁面）。本条是 reward **来源**，[[reward hacking]] 是 reward **失效模式**。选 rule-based 是防 hack 的根本手段之一（另一是 RM 集成 + KL 约束）。
-  - **Overlong Reward Shaping vs length penalty**：前者只在接近截断区间线性软罚、不杀短样本，后者每 token 罚常数。详见 [[DAPO]] §3.5、[[token-level与sequence-level objective]] §8。
+  - [[DAPO]] 的软惩罚仅在超过长度阈值后生效。它改变奖励，[[token-level与sequence-level objective]] 中的分母改变样本权重。
 
 - **三篇互链**: [[synchronous与asynchronous rollout]]（timely rollout 在 rollout 端跑 verifier）、[[sequence packing与动态采样]]（Dynamic Sampling 靠 verifier 判全对/全错）。
 

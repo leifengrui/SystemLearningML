@@ -12,7 +12,7 @@
 
 ## 1. 一句话定义
 
-**OPD（On-Policy Distillation）** 让**学生用自己当前策略 $\pi_\theta$ 采样得到的状态序列** $s_t$ 去问教师 $\nu$，拿回教师在这些**真实 reached 状态**上的逐 token 分布，再用 **GKD 前向 KL（稠密 token 监督）+ PG 反向 KL 单样本当 reward（策略梯度）** 两条路径联合训练——既保留了 RL 的 on-policy 状态对齐（消除 [[exposure bias]]），又把 KD 的逐 token 稠密监督注入每一步，而不是只在序列末尾给一个稀疏 reward。
+**OPD（On-Policy Distillation）** 用学生策略生成的前缀查询教师，将教师对这些前缀的评分或分布用于训练学生。在线采样有助于缩小训练前缀与推理前缀的分布差异。蒸馏损失和梯度计算方式由具体实现与配置决定。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -20,13 +20,13 @@
 
 | 范式 | 状态来源 | 监督信号 | 暴露偏差 | 信号密度 |
 |---|---|---|---|---|
-| 标准 KD / [[SFT]] | 教师强制（teacher-forced，用教师/数据自带 token） | 逐 token 教师分布 | **有**（学生推理时偏离教师轨迹就崩） | 稠密 |
-| RLVR（[[RLHF (PPO)]] / GRPO 类） | 学生自采（on-policy） | 序列末尾稀疏 reward | 无 | 稀疏 |
-| **OPD** | **学生自采（on-policy）** | **逐 token 教师分布** | **无** | **稠密** |
+| 标准 KD / [[SFT]] | 教师强制（teacher-forced，用教师/数据自带 token） | 逐 token 教师分布 | **有**（训练与生成前缀可能偏离） | 稠密 |
+| RLVR（PPO / GRPO 等） | 通常由学生策略采样 | 可验证 reward | 取决于采样与更新方式 | 可稀疏或逐步提供 |
+| **OPD** | 学生策略采样 | 教师对学生前缀的评分或分布 | 可缩小前缀分布差异 | 通常逐 token |
 
 ### 2.2 暴露偏差（exposure bias）
 
-标准 KD/SFT 用 teacher-forcing：训练时输入的是教师/数据自带的 token，学生从不经历自己"走错一步后接下来怎么走"。推理时学生一旦在某步偏离，后续状态分布与训练分布不符——[[exposure bias]]，错误累积。RLVR 用学生自采状态解决了状态对齐，但只在序列末尾给 reward，信号稀疏、信用分配难。OPD 取两者之长：**状态用学生的（on-policy，无暴露偏差），监督用教师的逐 token（稠密）**。
+标准 KD/SFT 用 teacher-forcing：训练时输入的是教师/数据自带的 token，学生从不经历自己"走错一步后接下来怎么走"。推理时学生一旦在某步偏离，后续状态分布与训练分布不符——[[exposure bias]]，错误累积。RLVR 用学生自采状态解决了状态对齐，但只在序列末尾给 reward，信号稀疏、信用分配难。OPD 取两者之长：**状态取自学生采样的前缀，监督来自教师**。采样策略滞后或轨迹复用时仍可能有分布偏移。
 
 ### 2.3 驾校类比
 
@@ -38,11 +38,11 @@
 
 ### 3.1 两条损失路径
 
-OPD 的 loss 由两条路径组成，对应 `distillation_ppo_loss` 的两次调用（见 §5）：
+以下对比两种蒸馏信号。损失类型和梯度路径分别由配置决定，函数在不同计算阶段调用。
 
 | 路径 | 监督形式 | KL 方向 | 粒度 | 角色 |
 |---|---|---|---|---|
-| **GKD**（Generalized KD） | 教师分布稠密 token 监督 | 前向 KL $\nu\log\nu/\pi_\theta$ | Top-K token | 主监督（logits processor 里算） |
+| **Top-K 前向 KL** | 教师分布 token 监督 | 前向 KL $\nu\log\nu/\pi_\theta$ | Top-K token | 一种配置（logits processor 里算） |
 | **PG**（Policy Gradient） | 反向 KL 单样本当 reward | 反向 KL（单样本） | 采样 token | 当优势做策略梯度 |
 
 ### 3.2 为什么是前向 + 反向两条
@@ -50,7 +50,7 @@ OPD 的 loss 由两条路径组成，对应 `distillation_ppo_loss` 的两次调
 - **GKD 用前向 KL**（$\mathbb{E}_{v\sim\nu}$）：前向 KL 是 mean-seeking，鼓励学生覆盖教师所有高概率模式，配合 Top-K 只在教师最可能的几个 token 上算，省显存又稳。这是"稠密监督"主路径。
 - **PG 用反向 KL 单样本**（$\mathbb{E}_{y\sim\pi_\theta}$）：学生采样的 token $y_t$ 上算 $\log\nu(y_t)-\log\pi_\theta(y_t)$ 当 reward，再用 [[PPO clipped objective]] / REINFORCE 做策略梯度。反向 KL 是 mode-seeking，鼓励学生集中到教师最可能的模式。把蒸馏 loss 取负当 reward（见 §4.2）——**verl 注释原文**：`Use negative distillation loss as reward`（Thinking Machines 博客路线）。
 
-两条路径可选其一或都开：`use_policy_gradient=True` 走 PG；`False` 则直接把蒸馏 loss 当监督 loss 回传（`arXiv:2306.13649` 路线）。
+在所引用的 verl 版本中，`use_policy_gradient=True` 将选定蒸馏损失取负并停止梯度后传给策略损失；`False` 对选定蒸馏损失直接聚合并反向。是否叠加任务策略损失由其他配置决定。
 
 ## 4. 数学原理 / 公式
 
@@ -58,17 +58,17 @@ OPD 的 loss 由两条路径组成，对应 `distillation_ppo_loss` 的两次调
 
 $$L_{\text{GKD}}^{(k)}(s_t)=\sum_{v\in\text{TopK}(\nu(\cdot|s_t))}\nu(v|s_t)\Big[\log\nu(v|s_t)-\log\pi_\theta(v|s_t)\Big]$$
 
-仅对教师 Top-K 个 token 求前向 KL，避开整张词表 softmax。student logits 在 logits processor 阶段就有，提前算出逐 token loss，再 all-gather 跨 SP/CP 组。
+该公式仅保留教师 Top-K 项，是截断的部分和。词表归一化与通信成本取决于具体后端。student logits 在 logits processor 阶段就有，提前算出逐 token loss，再 all-gather 跨 SP/CP 组。
 
 ### 4.2 PG：蒸馏 loss 取负当 reward
 
 $$\hat r_t=\log\nu(y_t|s_t)-\log\pi_\theta(y_t|s_t)$$
 
-即学生采样 token $y_t$ 上的反向 KL 单样本。把它取负当 PPO 的 advantage：
+该量是负的逐样本 log-ratio。在相应采样条件下，其期望对应反向 KL 的负值。将此信号作为 PPO advantage 的一种写法为：
 
 $$L_{\text{PG}}=-\mathbb{E}\Big[\min\big(r_t(\theta)\hat A_t,\ \text{clip}(r_t,1-\epsilon,1+\epsilon)\hat A_t\big)\Big],\quad \hat A_t=-L_{\text{distill}}\cdot(\text{detach})$$
 
-verl 实现：`advantages=-distillation_losses.detach()`（[losses.py:283](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L283)）。`.detach()` 保证 reward 不传梯度到教师 logprob——教师 logprob 是常数 target。
+verl 实现：`advantages=-distillation_losses.detach()`（[losses.py:283](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/distillation/losses.py#L283)）。`.detach()` 将 advantage 当作固定权重，避免通过依赖学生的蒸馏损失额外反向。教师冻结是单独的配置。 [PyTorch detach 文档](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.detach.html)
 
 ## 5. 代码：verl 的 OPD 实现
 
@@ -123,19 +123,19 @@ AgentLoopManager → AgentLoopWorker._compute_teacher_logprobs
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[SFT]]（OPD 是其 on-policy 升级，解决暴露偏差）、[[RLHF (PPO)]] / [[PPO clipped objective]]（PG 路径复用 PPO loss 与 `kl_penalty`）、[[exposure bias]]（OPD 的核心动机）、[[整体目录#87. Agent rollout|Agent rollout]]（教师推理走 Agent Loop，与多轮 tool-calling rollout 同源）
+- **上游（依赖）**: [[SFT]]（OPD 用学生采样的前缀缓解暴露偏差）、[[RLHF (PPO)]] / [[PPO clipped objective]]（PG 路径复用 PPO loss 与 `kl_penalty`）、[[exposure bias]]（OPD 的核心动机）、[[整体目录#87. Agent rollout|Agent rollout]]（教师推理走 Agent Loop，与多轮 tool-calling rollout 同源）
 - **下游（应用）**: verl `distillation_ppo_loss`（student–teacher 双引擎蒸馏训练）、小模型蒸馏、reasoning 模型蒸馏
 - **对比 / 易混**:
-  - **OPD vs 标准 KD/[[SFT]]**：状态来源不同——OPD 学生自采（on-policy），KD teacher-forced（off-policy 状态）→ OPD 无暴露偏差。
+  - **OPD vs 标准 KD/[[SFT]]**：状态来源不同——OPD 学生自采（on-policy），KD teacher-forced（off-policy 状态）→ 可缩小前缀分布差异。
   - **OPD vs RLVR**：信号密度不同——OPD 逐 token 稠密，RLVR 序列末稀疏。
   - **OPD vs OPO**：OPD 是蒸馏（有教师逐 token 监督）；OPO（On-Policy Optimization）泛指同策略采样训练，无教师。同名易混，见顶部 note。
-  - **GKD vs PG 两条路径**：GKD 前向 KL 稠密监督（mean-seeking）；PG 反向 KL 单样本当 reward（mode-seeking）。可单用可合用。
+  - **GKD vs PG 两条路径**：GKD 前向 KL 稠密监督（mean-seeking）；PG 反向 KL 单样本当 reward（mode-seeking）。实际组合取决于蒸馏损失和梯度路径配置。
 
 ## 7. 常见误区与易错点
 
 - ❌ 把 OPD 当成普通 offline KD——普通 KD 用 teacher-forced 状态，学生训练分布与推理分布不一致（暴露偏差）；OPD 的状态是学生自己采的，对齐推理分布。
-- ❌ 以为 GKD 与 PG 二选一必须——verl 用 `use_policy_gradient` 开关：`True` 走 PG（蒸馏 loss 当 reward），`False` 直接监督回传（`arXiv:2306.13649`），两条路径独立可配。
-- ❌ 忘了 `.detach()`——PG 路径 `advantages=-distillation_losses.detach()`，reward 不能传梯度回教师 logprob（教师是常数 target）；漏 detach 会把梯度灌进 teacher logprob 通道。
+- ❌ 把损失类型和梯度路径当成同一个开关。前者选择蒸馏信号，后者选择使用该信号的梯度路径。
+- ❌ 忘了 `.detach()`——PG 路径 `advantages=-distillation_losses.detach()`，它让 advantage 作为固定权重，避免通过学生侧蒸馏损失引入额外梯度项。
 - ❌ 以为教师要完整 softmax——GKD 只取教师 Top-K（`prompt_logprobs=topk`），省显存；`max_tokens=1` 因为只需 prompt 位置的 logprob，不需教师续写。
 - ❌ 把 OPD 与 OPO 混记——见顶部 note，OPD=蒸馏，OPO=同策略优化泛称。
 

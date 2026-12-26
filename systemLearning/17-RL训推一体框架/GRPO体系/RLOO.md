@@ -148,11 +148,11 @@ $$
 | $G\to\infty$ | $\to\sigma^2$ | $\to\sigma^2$ |
 
 > [!warning] 误区："RLOO 方差更低"
-> 这是常见误述。精确推导显示：**对 advantage 本身，GRPO（含自身 baseline）方差反而更低**（$\frac{G-1}{G}<\frac{G}{G-1}$），因为含自身 baseline 与 $r_i$ 正相关部分抵消。RLOO 的卖点不是"方差更低"，而是**精确无偏**（消掉 $(1-1/G)$ 因子）。两者 $G\to\infty$ 都 $\to\sigma^2$ 渐近等价。RLOO 相对**裸 REINFORCE（无 baseline）**才方差更低（baseline 消组间方差，见 [[GRPO]] §4.5），别混比较对象。
+> 这里比较的是未标准化优势的方差。梯度还要乘各自的 score，不能仅凭这个表判断哪种训练更稳定。
 
-### 4.4 推导三：RLOO 消的是组间方差（与 GRPO 同源）
+### 4.4 baseline 与条件方差
 
-RLOO 和 GRPO 一样用"组内均值估 $V(q)$"当 baseline，消的是 [[GRPO]] §4.5 的**组间（prompt 难度）方差**——$\mathrm{Var}_q[\mathbb{E}_o[\hat g|q]]$。无论含/不含自身，baseline 都近似 $V(q)$，把 between-group 方差消掉。区别只在含自身的版本多抵消了一点组内方差（故 advantage 方差更低）但引入偏差。RLOO 选"无偏 + 略高组内方差"。
+固定题目且独立采样时，留一均值和当前动作独立，保留了该题的条件梯度期望。它可以减少题目内的采样噪声，不能消除不同题目的期望梯度差异。见 [[GRPO]] §4.5。
 
 ### 4.5 RLOO vs GRPO vs REINFORCE 对比
 
@@ -161,7 +161,7 @@ RLOO 和 GRPO 一样用"组内均值估 $V(q)$"当 baseline，消的是 [[GRPO]]
 | baseline | 无 | LOO 均值（不含自身） | 组均值（含自身） | learned $V_\phi$（critic） |
 | advantage | $r_i$ | $r_i-\frac1{G-1}\sum_{j\ne i}r_j$ | $(r_i-\bar r)/\sigma_r$ | GAE $\hat A_t$ |
 | 期望 | $\nabla J$（无偏） | $\nabla J$（**精确无偏**） | $(1-1/G)\nabla J$（渐近无偏） | $\nabla J$（无偏） |
-| advantage 方差 | $\sigma^2$（无组间消除） | $\sigma^2\frac{G}{G-1}$ | $\sigma^2\frac{G-1}{G}$ | 由 critic 降，最低 |
+| 未标准化优势的条件方差 | $\sigma^2$ | $\sigma^2 G/(G-1)$ | $\sigma^2(G-1)/G$ | 取决于估计方式 |
 | critic | 无 | 无 | 无 | 有（显存+1） |
 | clip / 多 epoch | 无（on-policy 单步） | 原版无 / 工业版可加 | 有 | 有 |
 | std 归一化 | 无 | 无 | 有（被 [[DrGRPO]] 批判） | 无 |
@@ -196,28 +196,15 @@ r = np.array([1, 0, 0, 1, 0, 0, 0, 1], dtype=float)
 print("rewards      :", r)
 print("RLOO  adv    :", np.round(rloo_advantage(r), 3))
 print("GRPO  adv    :", np.round(grpo_advantage(r), 3))
-print("RLOO sum     :", round(rloo_advantage(r).sum(), 6), " (恒=0? 不一定, 因 baseline 各异)")
-print("GRPO sum     :", round(grpo_advantage(r).sum(), 6), " (恒=0, z-score)")
-# 验证无偏性期望: 多次采样看 E[mean(adv)] ~ 0
-rng = np.random.default_rng(0)
-acc = []
-for _ in range(20000):
-    rr = rng.integers(0, 2, size=8).astype(float)  # 8 条伯努利 reward
-    acc.append(rloo_advantage(rr).mean())
-print("\nE[mean(RLOO adv)] over 20k groups:", round(float(np.mean(acc)), 5), "(~0, 期望意义下零均值)")
+assert np.isclose(rloo_advantage(r).sum(), 0)
+np.testing.assert_allclose(rloo_advantage(r), (r - r.mean()) * 8 / 7)
 ```
 
-输出（示意）：
-```
-rewards      : [1 0 0 1 0 0 0 1]
-RLOO  adv    : [ 0.857 -0.143 -0.143  0.857 -0.143 -0.143 -0.143  0.857]
-GRPO  adv    : [ 0.956 -0.691 -0.691  0.956 -0.691 -0.691 -0.691  0.956]
-RLOO sum     : 0.0  (恒=0? 不一定, 因 baseline 各异)
-...
-```
 注：RLOO 的 advantage 之和 $=\sum_i r_i-\sum_i b_i=G\bar r - \frac1{G-1}\sum_i\sum_{j\ne i}r_j=G\bar r-\frac1{G-1}(G-1)\sum_j r_j=G\bar r-G\bar r=0$，**也恒零**（与 GRPO 同）。两者 advantage 都零均值，区别在含/不含自身带来的偏差与方差。
 
 ### 5.2 RLOO vs GRPO 方差数值验证
+
+此处与上例的 z-score 区分开，只减均值。对比的是固定题目下优势的方差。
 
 ```python
 import numpy as np
@@ -226,11 +213,12 @@ G, n = 8, 100000
 # 组内 reward ~ Bernoulli(0.5) (方差 0.25)
 r = rng.integers(0, 2, size=(n, G)).astype(float)
 # advantage 方差
-adv_grpo = (r - r.mean(1, keepdims=True)) / (r.std(1, keepdims=True)+1e-8)
+adv_grpo = r - r.mean(1, keepdims=True)  # 本节只比较 baseline，不除标准差
 adv_rloo = r - (r.sum(1, keepdims=True)-r)/(G-1)
 print(f"GRPO adv var : {adv_grpo.var():.4f}  (理论 σ²·(G-1)/G = {0.25*(G-1)/G:.4f})")
 print(f"RLOO adv var : {adv_rloo.var():.4f}  (理论 σ²·G/(G-1) = {0.25*G/(G-1):.4f})")
-# 预期: GRPO 0.2188 < RLOO 0.2857 (GRPO 方差更低但有偏)
+assert abs(adv_grpo.var() - 0.25*(G-1)/G) < 0.001
+assert abs(adv_rloo.var() - 0.25*G/(G-1)) < 0.001
 ```
 跑出来 GRPO advantage 方差 $\approx0.219$、RLOO $\approx0.286$，与 §4.3 理论一致：GRPO 方差更低但有 $(1-1/G)$ 偏差，RLOO 方差略高但精确无偏。
 
@@ -242,7 +230,7 @@ print(f"RLOO adv var : {adv_rloo.var():.4f}  (理论 σ²·G/(G-1) = {0.25*G/(G-
 - **对比 / 易混**:
   - **RLOO vs [[GRPO]]**：见 §4.5 表。核心差在 baseline 含/不含自身：GRPO $(1-1/G)$ 偏差、advantage 方差 $\sigma^2(G-1)/G$；RLOO 精确无偏、方差 $\sigma^2 G/(G-1)$。渐近等价。
   - **RLOO vs [[DrGRPO]]**：两者都修 GRPO，正交。RLOO 修 baseline 偏差（用 LOO 去掉 $(1-1/G)$），DrGRPO 修归一化偏差（去 std + 去 length）。可叠加（Dr.GRPO 目标 + LOO baseline）。
-  - **RLOO vs 裸 REINFORCE**：RLOO 加 LOO baseline 消组间方差（[[GRPO]] §4.5），更稳。
+  - **RLOO vs 裸 REINFORCE**。留一基线能否降方差取决于奖励和 score 的联合分布。
   - **RLOO vs [[PPO optimization]]**：RLOO 砍 critic/clip/GAE，回朴素 REINFORCE+LOO；PPO 全套保留。RLOO 主张"LLM-RL 不需 PPO 那套复杂件"。
   - **RLOO vs [[DPO]]**：DPO 是 offline 偏好学习无 rollout；RLOO 是 online RL 需 rollout。
 
@@ -250,7 +238,7 @@ print(f"RLOO adv var : {adv_rloo.var():.4f}  (理论 σ²·G/(G-1) = {0.25*G/(G-
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：RLOO 方差比 GRPO 低
-> 精确推导（§4.3）显示相反——GRPO 含自身 baseline 与 $r_i$ 正相关部分抵消，advantage 方差**更低**（$\sigma^2(G-1)/G$）；RLOO 略高（$\sigma^2 G/(G-1)$）。RLOO 卖点是**精确无偏**，不是低方差。别被"LOO 降低方差"的口号误导——它相对**无 baseline**才降，相对 GRPO 反而略升。
+> 两个优势相差固定倍数的结论要求只做中心化。标准差归一化、裁剪与权重变化都会影响比较。
 
 > [!warning] 误区 2：RLOO = GRPO
 > 不同。baseline 含（GRPO）/不含（RLOO）自身，带来 $(1-1/G)$ 偏差之差。$G$ 大时差异小，但理论上有别。RLOO 还通常不做 std 归一化。
@@ -282,7 +270,7 @@ RLOO 在多项 LLM-RL benchmark 上与 PPO 相当甚至更好，且省 critic、
 
 ### 8.3 RLOO + Dr.GRPO 的组合
 
-理论上最优无偏组合：advantage 用 LOO baseline（$r_i-\frac1{G-1}\sum_{j\ne i}r_j$，去 $(1-1/G)$）+ loss 用常数 `MAX_TOKENS` 归一化（去 length/std 偏差）。即 Dr.GRPO 目标 + RLOO baseline。开源实现少见但理论上严格无偏。社区目前倾向 DAPO 式加 trick 或 Dr.GRPO 式减法，LOO baseline 多保留在 RLOO 训练器里。
+留一基线可配固定长度分母。无偏性推导需要独立同分布的 on-policy 样本，还要单独核对裁剪与过滤。见 [[DrGRPO]] 的枚举算例。
 
 ### 8.4 内容来源
 
