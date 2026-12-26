@@ -6,23 +6,15 @@
 
 ## 1. 一句话定义
 
-**RLHF（Reinforcement Learning from Human Feedback，基于人类反馈的强化学习）** 是 InstructGPT（OpenAI 2022）确立的 LLM 对齐方法：先 [[SFT]] 学指令服从 → 再 [[Reward Model]] 学人类偏好 → 最后用 [[PPO optimization]] 做 KL-constrained reward maximization，把"判别信号"转成"生成能力提升"。**PPO 是 RLHF 默认的 RL 引擎**，故"RLHF (PPO)"常被当作同义词，但严格说 RLHF 是**方法范式**（三阶段 + RM-driven RL），PPO 是其**求解器**之一（也可换 GRPO/RLAIF）。本篇是第 16 节"对齐算法"的总览入口，定位 RLHF (PPO) 在对齐谱系中的位置，并为 [[DPO]]/[[IPO]]/[[KTO]] 提供对比基线。
+**RLHF（Reinforcement Learning from Human Feedback）** 从人类反馈提取训练信号。以 [InstructGPT 图 2](https://arxiv.org/pdf/2203.02155#page=6) 为例，先做 [[SFT]]，再训练 [[Reward Model]]，最后用 [[PPO optimization]] 优化策略。本文比较方法选择，具体四角色和逐 token 更新见 [[PPO optimization]]。
 
-> [!note] 本篇与 [[PPO optimization]] 的分工
-> - [[PPO optimization]]：**工程组装篇**——四模型协同、rollout→reward→GAE→update 的逐行流程、token 级 ratio、critic 训练、verl/TRL 落地。
-> - 本篇：**方法总览篇**——RLHF 三阶段范式、为什么用 PPO、PPO 作为对齐算法一员的谱系定位、训练动态监控、与 DPO 家族的工程权衡、历史与现状。
-> 算法内核与公式细节见 [[PPO optimization]] §4，本篇不重复。
+**反馈来源和优化方法是两个选择。** 人工偏好、AI 反馈（RLAIF）和可验证结果（RLVR）描述反馈从哪里来。更新时可选 PPO 或 [[GRPO]]。还可以用固定偏好对直接做 [[DPO]]。
 
 ## 2. 为什么需要它（动机与背景）
 
-预训练 LLM 学会了"接龙"但不会"听指令、守价值观"：
-1. **指令不对齐**：预训练目标是预测下一 token，没有"听从用户"信号 → 需 [[SFT]] 注入指令服从；
-2. **偏好无法示范**：好/坏回答难用 SFT 示范（同一 prompt 多个可接受答案，且"坏"的样本难写）→ 需 [[Reward Model]] 从偏好对学"判别器"；
-3. **判别器≠生成器**：RM 能给已有回答打分，但不能直接生成更好回答 → 需 **RL** 把判别信号转成生成能力提升（策略梯度用 reward 优化 $\pi_\theta$）；
-4. **目标带 KL 约束**：$\max_\theta\mathbb{E}[r_{\text{RM}}]-\beta\,\text{KL}(\pi_\theta\|\pi_{\text{ref}})$ 既有 reward 最大化又有 KL 约束保语言能力 → SFT 无此机制，需 RL 的 KL-constrained PO 框架；
-5. **PPO 是工业验证过的稳定 PG**：[[REINFORCE]] 方差大、TRPO 慢，[[PPO clipped objective]] 用 clip 软约束 + 多 epoch 复用，在 LLM 生成昂贵的场景样本效率够用。
+若同一问题有多种合理答案，比较两份回答有时比撰写唯一示范更容易。奖励模型从比较中学习排序，再为策略新生成的回答评分。RL 可根据这些反馈调整策略，代价是在线采样和评分。若只有固定偏好对，基于 [[DPO]]、[[IPO]] 或 [[KTO]] 的流程具有不同的数据要求与开销。
 
-故 RLHF = "SFT + RM + PPO"三阶段，PPO 是把 RM 信号落地为 $\pi_\theta$ 提升的关键引擎。它是对齐算法的**显式 RL 基线**，后续 [[DPO]]/[[IPO]]/[[KTO]] 都是"绕过 PPO 的轻量化替代"，需先懂 RLHF (PPO) 才能理解它们为什么省、省在哪、代价是什么。
+例如对要求 JSON 格式的算术题，可让人类比较回答，也可用规则同时检查结构和数值。后者属于 [[verifier与function reward|可验证奖励]]。[Tülu 3 图 18](https://arxiv.org/pdf/2411.15124#page=31) 展示了规则判分配合 PPO 的例子。若只筛选高分答案再做交叉熵，当前训练步骤仍是 SFT。
 
 ## 3. 核心概念详解
 
@@ -45,46 +37,28 @@
 
 ### 3.2 PPO 在 RLHF 中的角色（为什么是 PPO）
 
-RLHF 第三阶段的目标是 KL-constrained reward maximization（目标式与拉格朗日松弛见 §4.1），这是**约束策略优化（constrained PO）**问题。可选求解器：
-| 求解器 | 思路 | 在 RLHF 的命运 |
-|---|---|---|
-| [[REINFORCE]] | 蒙特卡洛 PG | 方差太大，不稳 |
-| TRPO | KL 硬约束 + 二阶解 | 慢，LLM 规模不友好 |
-| **[[PPO clipped objective]]** | clip 软约束 + 多 epoch | **InstructGPT 选定，事实标准** |
-| GRPO | PPO 去 critic，组内相对 | 数学推理场景崛起（[[GRPO]] 待展开） |
-
-胜出理由即 §2 第 5 条与上表（clip 软稳定、多 epoch 复用贵样本、工业验证），故"RLHF (PPO)"成默认实现；"RLHF 是范式、PPO 是引擎"之辨见 §1。
+PPO 以一阶优化更新策略，能有限次复用昂贵的生成结果。[[PPO clipped objective]] 限制有利方向的额外收益，无法保证实际 KL 严格小于阈值。与 [[REINFORCE]] 的直接回报估计相比，可配合 critic 和 [[GAE]] 减小方差。TRPO 则近似求解含 KL 约束的问题。若同题能多次生成且有明显分差，[[GRPO]] 可以省去独立 critic。
 
 ### 3.3 对齐算法谱系（第 16 节全景）
 
-| 算法 | 类型 | 是否 rollout | 是否需 RM | 是否需 critic | 核心思路 |
-|---|---|---|---|---|---|
-| **RLHF (PPO)** | 显式 RL | ✅ | ✅ | ✅ | PPO 解 KL-constrained reward max |
-| [[DPO]] | 隐式（闭式） | ❌ | ❌ | ❌ | 目标闭式解 → 直接 BT 损失训 $\pi_\theta$ |
-| [[IPO]] | 隐式（闭式） | ❌ | ❌ | ❌ | DPO 的非概率过拟合版（Kelley-Mesterton-leaping） |
-| [[KTO]] | 隐式（闭式） | ❌ | ❌ | ❌ | 只需"好/坏"二元标签（非成对偏好） |
+按常见训练配置比较。表中的在线生成仅指优化期间，准备偏好数据的成本另计。
 
-RLHF (PPO) **最重但最灵活**（在线探索、RM 持续标新数据），DPO 家族离线轻快（用闭式解绕过 rollout/RM/critic）；完整工程权衡见 §8.2。
+| 方法 | 优化期间的输入 | 在线生成 | 额外工作 |
+|---|---|---|---|
+| 本文的 RLHF + PPO | 题目、在线回答、学习到的评分 | 需要 | 训练奖励模型与 critic |
+| RLVR + GRPO | 题目、同题多答、验证结果 | 需要 | 判题、等待题组、检查分差 |
+| [[DPO]] 与 [[IPO]] | 固定优选与落选对 | 经典离线版本不需要 | 参考概率与偏好损失 |
+| [[KTO]] | 可用单条好坏标签 | 离线版本不需要 | 标签比例和参考分布 |
+
+不同起点、数据和信号覆盖会改变结果。评估时对齐独立评测集、生成预算和训练成本。
 
 ### 3.4 训练动态与监控信号
 
-PPO 阶段需盯的核心曲线（详见 [[PPO optimization]] §8.7）：
-- **reward**：应缓慢上升（若猛涨且人类评估降 → [[reward hacking]]）；
-- **KL（to ref）**：维持 target 附近（adaptive β，若爆 → [[KL explosion]]）；
-- **clip_fraction**：0.1~0.3 健康；
-- **response length**：稳定（若猛涨 → length bias / [[reward hacking]]）；
-- **entropy**：缓降但不到 0（若到 0 → [[policy collapse]]/[[mode collapse]]）；
-- **critic explained variance**：>0.5 算可用（critic 不准则 advantage 噪声大）。
+同时监控独立评测、奖励、生成长度、熵、参考 KL、更新前后 KL、发生裁剪的比例和价值预测质量。奖励上升而独立评测下降时排查 [[reward hacking]]。参考偏移过快时检查 [[KL explosion]]，多样性下降时检查 [[policy collapse]] 与 [[mode collapse]]。阈值要结合基线、样本长度和归约方式确定。
 
 ### 3.5 数据与超参（InstructGPT 标定）
 
-| 阶段 | 数据量（InstructGPT） | 关键超参 |
-|---|---|---|
-| SFT | 13k 示范 | lr 1e-6~5e-6, 2~3 epoch |
-| RM | 33k 偏好对 | BT 损失, lr 1e-6, RM 常从 SFT 初始化 |
-| PPO | 31k prompt | β=0.01（早期 fixed，后 adaptive）, K=2, ε=0.2, lr 1e-6~5e-6 |
-
-现代开源实践（Llama-2/3-chat）：SFT 用更多指令数据，RM 用更大偏好集（10万~百万对），PPO 用 adaptive β + target_kl 早停 + verl/TRL 工程。
+[InstructGPT 表 6](https://arxiv.org/pdf/2203.02155#page=33) 按训练 prompt 统计，SFT 为 $11295+1430=12725$，RM 为 $6623+26584=33207$，PPO 为 31144。一次排序可产生多个偏好对，因此 RM 的 prompt 数与偏好对数不能互换。[训练附录](https://arxiv.org/pdf/2203.02155#page=42) 记录参考 KL 系数 $\beta=0.02$ 和 256k 条训练 episode。此处数字描述该研究配置。
 
 ## 4. 数学原理 / 公式
 
@@ -133,7 +107,9 @@ class LM(nn.Module):
     def forward(s, x):
         h,_=s.lstm(s.emb(x)); return s.head(h)
     def logp(s, x, a):
-        return F.log_softmax(s(x),-1).gather(-1,a.unsqueeze(-1)).squeeze(-1)
+        ctx = torch.cat([x, a[:, :-1]], 1)
+        logits = s(ctx)[:, x.size(1)-1:]
+        return F.log_softmax(logits,-1).gather(-1,a.unsqueeze(-1)).squeeze(-1)
 
 V, D = 50, 32
 pi = LM(V, D)                                  # 预训练模型(简化)
@@ -143,7 +119,7 @@ sft_data = [(torch.randint(0,V,(1,8)), torch.randint(0,V,(1,8))) for _ in range(
 opt_sft = torch.optim.Adam(pi.parameters(), 1e-5)
 for ep in range(3):
     for x, y in sft_data:
-        loss = -pi.logp(y, y).mean()           # teacher forcing 负对数似然
+        loss = -pi.logp(x, y).mean()           # teacher forcing 负对数似然
         opt_sft.zero_grad(); loss.backward(); opt_sft.step()
 pi_sft = copy.deepcopy(pi)                      # π_SFT = reference = actor 初始化
 
@@ -154,12 +130,11 @@ class RM(nn.Module):
     def forward(s, x):
         h,_=s.lstm(s.emb(x)); return s.s(h[:,-1]).squeeze(-1)
 rm = RM(V, D)
-pref_data = [((torch.randint(0,V,(1,8)), torch.randint(0,V,(1,8))),   # (prompt, chosen, rejected)
-             torch.tensor(1), torch.tensor(0)) for _ in range(20)]
+pref_data = [tuple(torch.randint(0,V,(1,8)) for _ in range(3)) for _ in range(20)]
 opt_rm = torch.optim.Adam(rm.parameters(), 1e-5)
 for ep in range(3):
-    for (x, yc), _, _ in pref_data:            # 简化:用 yc/yr 算 BT 损失
-        yr = torch.randint(0, V, (1, 8))
+    for x, yc, yr in pref_data:              # 同一输入下的两份回答
+
         rc, rr = rm(torch.cat([x, yc], 1)), rm(torch.cat([x, yr], 1))
         loss = -F.logsigmoid(rc - rr)          # Bradley-Terry
         opt_rm.zero_grad(); loss.backward(); opt_rm.step()
@@ -173,7 +148,7 @@ for p in ref.parameters(): p.requires_grad_(False)
 opt_ppo = torch.optim.Adam(actor.parameters(), 1e-6)
 # PPO loop: rollout(actor 生成) -> reward(rm - β·KL) -> advantage(GAE) -> update(clip+vf)
 # ... 见 PPO optimization.md §5 ...
-print("RLHF 三阶段调度完成: π_pretrained -> π_SFT -> (RM) -> π_θ(对齐后)")
+print("示范与偏好训练完成，已初始化 PPO 角色，尚未执行 PPO 更新")
 ```
 
 > [!note] 完整 PPO 实现见 [[PPO optimization]] §5，本篇只示三阶段调度骨架。
@@ -192,32 +167,25 @@ print("RLHF 三阶段调度完成: π_pretrained -> π_SFT -> (RM) -> π_θ(对�
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区清单
-> 1. **"RLHF = PPO"**：错。RLHF 是三阶段方法范式，PPO 只是阶段3的 RL 引擎之一（可换 GRPO/RLAIF）。
-> 2. **"RLHF = SFT + RM"**：错。还差阶段3 RL，否则 RM 信号无法落地为生成能力提升。
-> 3. **"PPO 阶段不需要 SFT"**：错。$\pi_{\text{ref}}$ 与 actor 初始化都来自 SFT，没 SFT 锚点 PPO 会把模型训崩（[[KL explosion]]）。
-> 4. **"reward 涨就是对齐成功"**：错。reward 涨但人类评估降是 [[reward hacking]]，需看 KL/length/entropy/人类评估。
-> 5. **"PPO 可离线"**：错。PPO 需 actor 在线 rollout 生成（autoregressive），不能用固定数据集（那是 DPO）。训推分离只是工程加速，rollout 仍是在线的。
-> 6. **"KL 约束只是正则"**：错。KL 是 §4.1 目标的**硬约束**（保语言能力），β 是约束价格，adaptive β 是动态调整约束强度。
-> 7. **"DPO 一定比 PPO 好"**：不一定。PPO 能在线探索、RM 持续标新数据；DPO 离线固定偏好数据，灵活性差。现代实践常 PPO+DPO 混用。
-> 8. **"InstructGPT 用 adaptive β"**：早期 InstructGPT 用 fixed β=0.01，adaptive 是后续改进。
-> 9. **"PPO 阶段 RM 也更新"**：错。RM 全程冻结，否则 reward 信号漂移、训练不稳。
-> 10. **"四个模型一样大"**：不一定。critic 常更大（提 advantage 准度），RM 可小，actor/ref 与 SFT 同规模。
+1. 采样产生的动作概率、优化器使用的旧策略概率、参考模型概率可能来自不同版本。先核对 [[rollout train reference logprob一致性]]。
+2. 训练参考惩罚和当前优化步的新旧 KL 各有用途。固定惩罚系数不构成硬性约束。
+3. 在一次策略优化阶段通常固定打分器，若分阶段重训，要记录评分版本和校准结果。
+4. 四个角色可以有不同大小或共享部分参数。不能按角色数直接推算总显存。
 
 ## 8. 延伸细节
 
 ### 8.1 InstructGPT 的历史定位
 
-InstructGPT（Ouyang et al. 2022）确立 SFT→RM→PPO 三阶段，是现代 RLHF 的标准范式。GPT-3.5/4 的对齐即基于此。此后 Llama-2/3-chat、Claude、Gemini 的对齐均沿用此框架（细节有改进：RLAIF/Constitutional AI/更大数据/GRPO 等）。
+[InstructGPT](https://arxiv.org/abs/2203.02155) 展示了示范、偏好和在线强化学习的结合。其他模型是否使用相同方法，要逐一核对其公开训练报告。
 
 ### 8.2 RLHF (PPO) 的工程权衡（vs DPO 家族）
 
 | 维度 | RLHF (PPO) | [[DPO]]/[[IPO]]/[[KTO]] |
 |---|---|---|
-| 工程 | 4 模型 + rollout + critic，重 | 1 模型 + 偏好数据，轻 |
-| 算力 | 高（生成贵，4 模型显存 ~4× SFT） | 低（无生成，1 模型） |
+| 工程 | 协调采样、打分、策略和价值更新 | 训练策略，使用固定偏好与参考概率 |
+| 算力 | 包含在线生成与多角色前向 | 固定参考概率可预计算 |
 | 灵活性 | 在线 RM 可持续标新数据 | 离线，固定偏好数据 |
-| 探索 | 能学偏好数据外行为 | 不能 |
+| 探索 | 可直接评估新生成的回答 | 离线数据不直接反馈新回答的质量 |
 | 稳定性 | 易 [[reward hacking]]/[[KL explosion]] | 较稳但易过拟合偏好 |
 | 适用 | 在线对齐、持续优化、高要求场景 | 离线对齐、快速出模型、资源紧 |
 
@@ -237,7 +205,7 @@ PPO 阶段最易出现的问题（详见各专篇）：
 - RLAIF：用 AI（如更强 LLM）替人类标偏好，降标注成本（Constitutional AI）；
 - [[GRPO]]：PPO 去 critic，组内相对 advantage，省显存，数学推理效果好（DeepSeek）；
 - 多轮 RLHF：SFT→RM→PPO→再用 PPO 产出数据回训 RM→再 PPO（迭代对齐）；
-- 过程监督（PRM）：不只看最终答案 reward，还标中间步骤（OpenAI o1 思路）。
+- 过程监督（PRM）：不只看最终答案 reward，还标中间步骤。
 
 ### 8.5 PPO 的开源实现现状
 

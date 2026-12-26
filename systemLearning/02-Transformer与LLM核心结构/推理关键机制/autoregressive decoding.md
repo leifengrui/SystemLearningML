@@ -6,49 +6,44 @@
 
 ## 1. 一句话定义
 
-**自回归解码（autoregressive decoding，自回归生成，自回归解码）** 是 LLM 生成的标准范式：每一步用**已生成的全部 token**（初始为 prompt）作为输入，前向得到下一词的 logits，经 [[采样策略]] 选出一个词，append 回输入序列，循环往复直到 `<eos>` 或达 max_len；因 [[causal mask]] 的因果性，模型只能"看前文预测下一词"，**无法并行输出整段**，必须逐词循环——这是 LLM 生成慢的根本原因，[[KV cache]] 把每步算力从重算全部历史降到只算新位置。
+**自回归解码（autoregressive decoding）** 依据当前前缀预测下一个 token，将选出的 token 追加到逻辑序列，再继续预测。使用 [[KV cache]] 后，每次只需向模型送入尚未处理的部分。
 
 > [!note] 解答：为什么要"采样一个词 + append 回输入"循环？
 > 
-> 这是**因果性 + 概率生成**两条根因共同决定的，拆开看：
-> 
 > **1. 为什么必须逐词、不能一次出整段？——因果性**
-> 模型训练学的是 $p(x_t\mid x_{<t})$（看前文预测下一词，见 [[#2. 为什么需要它（动机与背景）]]）。生成时第 $t+1$ 词的预测**必须以第 $t$ 词为前提**，而第 $t$ 词在算完第 $t$ 步之前根本不存在。所以无法预先并行算第 $t+1$ 词——**必须先算出第 $t$ 词，才能算第 $t+1$ 词**。这是自回归慢的根因，[[speculative decoding]] 用"草稿猜 + 验证"部分打破它。
-> 
+> 普通单路径解码中，生成第 $t+1$ 个 token 的条件分布依赖第 $t$ 个 token。训练时示范序列已知，可以在 [[causal mask]] 下并行计算各位置损失。生成时真实前缀要逐步确定，[[speculative decoding]] 可以先提出候选，再并行验证。
+>
 > **2. 为什么是"采样"出一个词，而不是 argmax / 直接取分布？**
-> - 模型输出的是**下一词的概率分布** $p\in\Delta^V$（softmax 后，见 [[logits generation]]），不是一个确定的词。要把分布变成一个具体词 id，两种方式：
->   - **argmax（greedy）**：取概率最大的词，确定性强，但易重复、平庸、缺多样性。
->   - **采样**：按概率随机抽一个词（配 temperature/top-k/top-p 控制分布形态，见 [[采样策略]]）。
-> - 采样的意义：**忠于模型给的概率分布**——模型说"下一词 70% 是'猫'、30% 是'狗'"，采样就有 30% 概率出"狗"，生成更自然、更多样、更有创造力；argmax 永远出"猫"，长程易陷入重复循环。
-> - 数学上，采样是从模型分布 $p_\theta(x_{t+1}\mid x_{\le t})$ 里抽样本，这正是"从模型分布生成文本"的定义。
-> 
+> [[logits generation]] 得到词表分数。贪心解码可以直接取最大值的位置。若需要多样性，可以按指定分布采样。例如两种候选的概率为 0.7、0.3，贪心会选第一种，按原分布抽样时第二种仍有 30% 的机会。温度和 top-p 等 [[采样策略]] 会改变实际抽样分布。
+>
 > **3. 为什么要 append 回输入序列？**
-> 下一步 forward 要算 $p(x_{t+2}\mid x_{\le t+1})$，输入必须是**含刚生成词 $x_{t+1}$ 的完整前文**。所以采样出的 $x_{t+1}$ 要拼回输入序列，形成闭环：
-> 
-> $$\text{forward}(x_{\le t}) \to p(x_{t+1}) \xrightarrow{\text{sample}} x_{t+1} \xrightarrow{\text{append}} x_{\le t+1} \to \text{forward}(x_{\le t+1}) \to \cdots$$
-> 
-> 配合 [[KV cache]]，append 实际只需把 $x_{t+1}$ 的 K/V 加进 cache，下一步只用新 Q 对 cache 算 attention，不必重算历史（见 [[KV cache]] §5 代码）。
-> 
+> 新选出的 token 是下一步的条件。追加到逻辑序列时，它还没有经过下一次前向。带缓存的实现只需送入这个新 token，以及历史 K/V、正确的位置和掩码。
+>
 > **4. 何时停？**
-> 循环到生成 `<eos>`（结束符）或达 max_len 才停。模型自己学会在内容结束时输出 `<eos>`，这是 [[tokenization]] 里定义的 special token。
-> 
-> **一句话**：因果性 → 必须逐词；概率分布 → 要采样而非 argmax；下一步要完整前文 → 要 append 回输入；三者串成 `前向→logits→采样→append→前向` 的自回归闭环，直到 `<eos>`。
+> 检查 [[tokenization]] 定义的结束符、输出长度上限和停止字符串。若已完成且不再续写，最后采出的 token 可以不再送入模型。
 
 ## 2. 为什么需要它（动机与背景）
 
-[[decoder-only architecture]] 的训练目标是"看 $x_{<t}$ 预测 $x_t$"，因果性决定生成时**第 $t$ 词必须依赖第 $1..t-1$ 词**：
-
-- 不能一次性输出整段（第 2 词要等第 1 词确定才能算）。
-- 只能**逐词循环**：算出第 $t$ 词 → 拼回输入 → 算第 $t+1$ 词。
-
-这与训练时的 teacher forcing（用真实前文并行算所有位置 loss）不同：推理时前文是**模型自己刚生成的词**，必须串行。这个串行性是 LLM 生成延迟的根源，催生 KV cache、speculative decoding、continuous batching 等一系列优化。
+在 [[decoder-only architecture]] 中，已知的输入位置可以并行处理，尚未确定的回答则需要依次作出选择。[[GRPO]] 可同时为同一道题生成多份候选。不同候选的长度可能不同，[[continuous batching]] 允许已完成的请求退出，减少其他请求等它们一起结束的时间。
 
 ## 3. 核心概念详解
 
 ### 3.1 两阶段：prefill + decode
 
-- **prefill**：处理 prompt 一次，算所有 prompt 位置的 logits 与 KV cache。通常这一步就能输出第一个生成词。compute-bound（并行算多 token）。
-- **decode**：逐词循环，每步 n_new=1，用 KV cache 只算新位置，取最后 logits → 采样 → append。memory-bound（每步算量小但读全部权重与 cache）。
+假设 prompt 已经切成 5 个 token，最后生成 3 个 token。先按普通的因果 Transformer、单步采样、没有命中前缀缓存来追踪。
+
+| 阶段 | 本次输入 | 注意力如何使用历史 | 这一步之后 |
+|---|---|---|---|
+| Prefill，处理提示词 | 5 个 prompt token | 序列内按因果掩码并行算各位置，逐层留下 K 和 V | 缓存 5 个位置，根据末位置 logits 采出第 1 个回答 token |
+| Decode 第 1 步 | 刚采出的第 1 个 token | 当前查询读取先前缓存和当前位置的 K、V | 缓存 6 个位置，采出第 2 个 token |
+| Decode 第 2 步 | 第 2 个 token | 在更长的上下文上执行同样的更新 | 缓存 7 个位置，采出第 3 个 token，若此时停止便不必再前向 |
+
+**采出了一个 token 和把它写进下一次前向的 KV cache 是两个时点。** 长提示词往往增加首个 token 的等待，长回答会让请求占用更多轮次。[[TTFT与TPOT|首 token 延迟（TTFT）]]还包含排队等时间，不能直接当作 prefill 的设备耗时。
+
+缓存保留每层历史位置的 Key、Value。下一步无需为旧位置重新计算这些投影，新的 Query 仍需在可见历史上算注意力，所以长上下文会增加读取量。参见 [Transformers 对缓存与注意力形状的说明](https://huggingface.co/docs/transformers/en/cache_explanation)。
+
+
+一般地，设提示长度为 $P$，生成长度为 $G\ge1$。若最后一次采样后立即停下，且使用完整历史、无额外验证前向，则有 $P+G-1$ 个位置经过模型。表中只需两次独立 decode 前向。若还要继续生成，再处理第 3 个回答 token 才有 8 个缓存位置。服务端预留块数和请求结束后的缓存释放另计。
 
 ### 3.2 单步 forward 的流程
 
@@ -56,7 +51,7 @@ decode 每步：
 
 1. 上一步选出的 token id → embedding（+ [[位置编码]]，RoPE 在 Q/K 作用）。
 2. 逐层：新 token 的 Q/K/V，K/V append 进 [[KV cache]]，新 Q 与 cache K 做 attention（causal 天然满足），FFN。
-3. final norm → [[logits generation]] → 取**最后位置**的 logits。
+3. final norm → [[logits generation]] → 取**最后有效位置**的 logits。
 4. [[采样策略]]（greedy/top-k/top-p+temperature）选下一词。
 5. append 到序列；若 `<eos>` 或达 max_len 则停。
 
@@ -66,8 +61,8 @@ decode 每步：
 |---|---|---|
 | 前文来源 | 真实数据（teacher forcing） | 模型自生成 |
 | 并行性 | 一次前向算所有位置（causal mask） | 逐词串行 |
-| 目标 | 算所有位置 CE loss | 生成下一词 |
-| KV cache | 不用（每步重算全序列，但一次前向） | 必用（避免重算历史） |
+| 目标 | 按损失掩码计算交叉熵 | 生成下一词 |
+| KV cache | 通常无需跨步复用 | 可选，避免重复计算历史 |
 
 ### 3.4 stopping criteria（停止条件）
 
@@ -78,9 +73,7 @@ decode 每步：
 
 ### 3.5 算力特征与瓶颈
 
-- **prefill**：算量大（一次算 $n_{\text{prompt}}$ 个 token），GPU 算力打满 → **compute-bound**。吞吐由 FLOPS 决定。
-- **decode**：每步算量小（1 个 token），但要读全部权重 + cache → **memory-bound**。吞吐由显存带宽决定，GPU 算力闲置。
-- 这导致 decode 阶段 GPU 利用率低，是推理服务优化的重点（batch 凑数、speculative decoding 等）。
+较长 prefill 有较多可并行计算的 token，容易提高权重复用率。小批量 decode 每次只有少量新位置，更可能受权重和 KV 读取带宽限制。实际瓶颈还受并发、上下文长度、模型结构、量化和跨设备通信影响。应结合时间线、算子耗时和带宽利用率判断。
 
 ## 4. 数学原理 / 公式
 
@@ -92,19 +85,19 @@ $$
 P(x_{1..n}) = \prod_{t=1}^n P(x_t \mid x_{<t})
 $$
 
-每步模型输出 $P(\cdot\mid x_{<t})$（softmax of logits），采样得 $x_t$。因果性使分解成立——这正是 [[causal mask]] + next-token 训练目标的直接体现。
+每步模型输出 $P(\cdot\mid x_{<t})$（softmax of logits），采样得 $x_t$。分解来自概率链式法则，[[causal mask]] 保证训练时计算条件概率不会读到未来。
 
 ### 算力（有 KV cache）
 
-- prefill：$O(n_0^2 L d)$（attention 是 $O(n_0^2)$）。
-- decode 每步：$O(n\cdot L d)$（新 Q 对 cache K 的 attention 是 $O(n)$，FFN 是 $O(d^2)$ 但与 $n$ 无关；主要带宽读权重）。
-- 总：$O((n_0^2 + n\cdot n_{\text{gen}}) L d)$，相比无 cache 的 $O(n^3)$ 大幅降低。
+设 $L$ 层、宽度 $d$，使用全注意力。只计注意力中查询与历史交互这一项，prefill 约为 $O(LP^2d)$，第 $j$ 次独立 decode 处理 $P+j$ 个可见位置。把 $j=1,\ldots,G-1$ 相加得到 $L d [(G-1)P+G(G-1)/2]$ 量级。线性投影和 FFN 还要计算 $P+G-1$ 个位置。无缓存时的对照见 [[KV cache#算力对比（生成 $n$ 词）|缓存复杂度]]。
 
 ### decode 的 memory-bound 本质
 
-每步算量 $\approx 2P_{\text{params}}$ FLOPs（前向一次模型），但要读 $P_{\text{params}}\cdot b$ 字节权重。算术强度 $\approx 2/b$（fp16 时 1 op/byte）远低于 GPU 的峰值比例（如 A100 312TFLOPS / 2TB/s ≈ 150）→ 严重 memory-bound，算力闲置。
+先只考虑稠密权重。设每个权重 $b$ 字节，一次乘加按 2 FLOPs 计。单个新位置、权重每轮读一次时，算术强度约 $2/b$ FLOPs/byte，FP16 约为 1。若 $B$ 个请求复用同一次权重读取，则该项可增至 $2B/b$。真实强度还要计入 KV 读取、中间结果、缓存命中和通信。
 
 ## 5. 代码示例
+
+PyTorch CPU 示例，假设模型返回未移位的 logits，单条输入无填充。刻意重算前缀以展示采样顺序，返回的 token 序列保留真实 EOS。实际部署用缓存复用历史。
 
 ```python
 import torch
@@ -113,25 +106,39 @@ import torch.nn.functional as F
 @torch.no_grad()
 def generate(model, tokenizer, prompt_ids, max_new=20, temperature=0.8, top_p=0.9):
     """极简自回归生成（贪心/采样，无 KV cache 简化版）。"""
+    if temperature < 0 or not 0 < top_p <= 1:
+        raise ValueError("temperature 应非负，top_p 应在 (0, 1]")
     ids = prompt_ids.clone()
     for _ in range(max_new):
         logits = model(ids)                       # (1, n, V)  真实系统用 KV cache
         next_logits = logits[0, -1]               # 取最后位置
-        # temperature + top-p 采样
-        z = next_logits / temperature
-        probs = F.softmax(z, dim=-1)
-        sorted_p, sorted_i = torch.sort(probs, descending=True)
-        cum = sorted_p.cumsum(-1)
-        keep = cum - sorted_p < top_p             # 最小集合使累计>=p
-        sorted_p[~keep] = 0
-        sorted_p /= sorted_p.sum()
-        nxt = sorted_i[torch.multinomial(sorted_p, 1)]
+        if temperature == 0:
+            nxt = next_logits.argmax().reshape(1)
+        else:
+            probs = F.softmax(next_logits / temperature, dim=-1)
+            sorted_p, sorted_i = torch.sort(probs, descending=True)
+            keep = sorted_p.cumsum(-1) - sorted_p < top_p
+            sorted_p[~keep] = 0
+            nxt = sorted_i[torch.multinomial(sorted_p, 1)]
+        ids = torch.cat([ids, nxt[None]], dim=-1)
         if nxt.item() == tokenizer.eos_token_id:
             break
-        ids = torch.cat([ids, nxt[None]], dim=-1)
+
     return ids
 
-# 真实系统用 KV cache：prefill 一次，decode 每步 past_key_values 增量
+# 用合成 logits 检查停止条件，5 个输入依次生成 1、2、3，3 为结束符
+from types import SimpleNamespace
+def mock_model(ids):
+    logits = torch.full((*ids.shape, 4), -1000.0)
+    logits[:, -1, ids.size(1)-4] = 0.0
+    return logits
+
+prompt = torch.zeros((1, 5), dtype=torch.long)
+for temp in (0, 0.8):
+    result = generate(mock_model, SimpleNamespace(eos_token_id=3), prompt, temperature=temp)
+    assert result[0, 5:].tolist() == [1, 2, 3]
+
+# 真正启用 KV cache 时，通常由推理引擎管理增量状态
 # from transformers import AutoModelForCausalLM
 # out = model.generate(input_ids, use_cache=True, do_sample=True,
 #                      temperature=0.8, top_p=0.9, max_new_tokens=20)
@@ -144,44 +151,41 @@ def generate(model, tokenizer, prompt_ids, max_new=20, temperature=0.8, top_p=0.
 - **对比 / 易混**:
   - **自回归 vs 并行解码**：自回归串行，non-autoregressive（NAR）尝试并行输出（翻译领域有，LLM 生成少见）。
   - **autoregressive decoding vs teacher forcing**：见 3.3，推理自生成 vs 训练真实前文。
-  - **prefill vs decode**：两阶段，算力特征相反。
+  - **prefill vs decode**：输入和新生成位置的处理阶段，性能瓶颈需实测。
 
 ## 7. 常见误区与易错点
 
 > [!warning] 误区清单
-> 1. **以为可以并行输出整段**：因果性决定逐词串行，第 $t$ 词依赖前 $t-1$ 词，无法并行（除非 speculative decoding 等近似）。
-> 2. **逐词重算全序列**：不用 KV cache 每步重算历史，算力平方增长，完全不可行。必须用 cache。
-> 3. **取错 logits 位置**：要取**最后位置**的 logits 预测下一词，不是取平均或首位。
-> 4. **prefill/decode 不分**：两者算力特征相反（compute-bound vs memory-bound），服务调度要分别对待。
-> 5. **忘 stopping**：不设 `<eos>`/max_len 会无限生成或到上下文上限才停。
-> 6. **训练/推理前文不一致**：训练 teacher forcing 用真实前文，推理用自生成；若训练时不加 [[causal mask]] 让模型看到未来，推理会崩（exposure bias）。
-> 7. **以为 decode 打满 GPU**：decode memory-bound，算力闲置，单请求吞吐低；要靠 batching 凑吞吐。
+> - 采样和贪心都能产生下一步的 token。训练日志若记录的是过滤前概率，要另查实际抽样分布。
+> - 有右侧补齐时不能一律读张量最后一列，应取每条序列最后一个有效位置。
+> - 注意力看到未来是信息泄漏。训练使用示范前缀、推理使用模型前缀造成的分布差异属于 [[exposure bias]]。
+> - 生成前确认最大输出和结束条件。记录真实终止原因，以免将服务截断当成模型主动结束。
 
 ## 8. 延伸细节
 
 ### 8.1 speculative decoding（投机解码）
 
-用小模型先**并行草拟**多个候选词，大模型一次验证多个，接受正确的前缀 → 把部分串行变并行，加速 decode。大幅降延迟，质量无损（拒绝采样保证等价）。是当前 LLM 推理加速的主流方向之一。
+草稿模型可以逐步提出候选，目标模型一次并行验证多个位置。[原论文的精确算法](https://arxiv.org/abs/2211.17192) 使用相应接受规则和拒绝后的修正分布，保持目标分布。是否加速取决于接受长度、草拟与验证成本、并发以及调度。
 
 ### 8.2 continuous batching
 
-decode 阶段不同请求生成步数不同，静态 batch 会因短请求提前结束而空转。continuous batching 动态拼批（请求进出不阻塞），配合 PagedAttention 把 decode 阶段的 memory-bound 瓶颈转化为高吞吐。vLLM/SGLang 的核心。
+每轮按活跃请求重新排批，新请求可以使用已完成请求释放的容量。[[vLLM scheduler]] 还要区分单条上下文上限、每轮序列数上限与每轮 token 预算。请求积压时，分别查活跃序列数、可用 KV 块、抢占和重算次数。
 
 ### 8.3 Medusa / EAGLE
 
-在模型头加多个并行预测头，一次 forward 预测多个未来词，配合树状验证 → 类似 speculative 但无需独立小模型。
+Medusa 通过多个候选头预测未来 token，EAGLE 系列使用额外的草拟模块。比较时要区分候选如何生成、如何验证，以及验证是否保持目标分布。
 
 ### 8.4 exposure bias
 
-训练用真实前文、推理用自生成，前文分布不同导致误差累积。缓解：scheduled sampling、RL 微调等，但大规模 LLM 实践中影响有限，主流靠规模与指令微调。
+真实示范前缀和模型生成的前缀可能不同，预测误差可能沿后续生成传播。可在同一批输入上分别检查示范前缀下的损失和自由生成的任务指标。
 
 ### 8.5 chunked prefill
 
-超长 prompt 的 prefill 一次算会打爆显存，分块 prefill（chunk）边算边存 cache，与 decode 交错调度，是长 prompt 服务的关键。
+分块处理长提示可以控制单轮新增位置数，与 decode 交错调度。观察首 token 延迟和相邻输出间隔的变化，分块本身不会减少完整历史最终需要存放的 K/V。
 
 ### 8.6 上下文长度上限
 
-自回归生成时 $n_0 + n_{\text{gen}}$ 不能超模型支持的最大长度（受 [[位置编码]] 外推与显存限制）。超长需 RoPE 外推工程或 cache 压缩。
+服务通常对输入和输出总长度设上限。应先核对模板、特殊 token、模型的 [[位置编码]] 支持与引擎限制。减少缓存占用可以缓解显存压力，但不能直接保证超出训练长度后的模型质量。
 
 ---
 相关: [[整体目录#7. 推理关键机制|推理关键机制]]、[[KV cache]]、[[采样策略]]、[[causal mask]]、[[logits generation]]、[[decoder-only architecture]]

@@ -41,6 +41,20 @@
 
 校验器可以只是 CPU 函数或外部服务。只要组内优势依赖所有回答，最晚完成的评分就可能推迟整组训练。先用组 ID 查到缺失的轨迹，再把生成、工具与评分时间拆开看。数值为零的奖励与还没返回的奖励必须区分。
 
+## 4. 追一个回答的生产者
+
+以 [AsyncFlow 公开 recipe 的角色注册](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/async_flow_trainer.py#L189-L224) 为例。Ray 分别创建执行组，优势计算申请 CPU，Actor 前向、Reference 前向和训练有各自的设备资源。排查启动时先看解析后的配置、放置组和模型初始化，不能从算法需要几个模型推算设备数。
+
+| 执行阶段 | 同一条回答上发生的事 |
+|---|---|
+| [单轮 AgentLoop](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/agent_loop/single_turn_agent_loop.py#L52-L82) | 请求生成回答，取回 token、有效位置掩码和可选的采样概率 |
+| [ActorForwardWorker](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/workers/actor_fwd_worker.py#L143-L187) | 读取已有回答，用当前加载的 actor 重算 `old_logprobs`。同一行的采样概率和重算结果可能不同 |
+| [ReferenceForwardWorker](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/workers/ref_fwd_worker.py#L75-L117) | 在相同 token 上计算 `reference_logprobs` |
+| [AdvantageWorker](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/workers/advantage_worker.py#L43-L88) | 等待已有的 `rm_scores`、题组身份等字段，按组计算并补齐训练列 |
+| [ActorTrainWorker](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/workers/actor_train_worker.py#L50-L101) | 要求两种重算概率、奖励、优势等列。开启 `calculate_log_probs` 时还会请求 `rollout_log_probs` |
+
+三条前处理分支可以各自取数。若参考概率迟迟没写入，即便奖励已齐，训练端也可能一直等待。把 KL 系数改成 0 不会自动改变这份 recipe 中声明的输入列。如何从停住的生成反查到缺失列，见 [[AsyncFlow一题多答与训练排障]]。
+
 原理对照 [DeepSeekMath](https://arxiv.org/abs/2402.03300) 的组相对优势与 [HybridFlow](https://arxiv.org/abs/2409.19256) 的多角色执行。
 
 ---

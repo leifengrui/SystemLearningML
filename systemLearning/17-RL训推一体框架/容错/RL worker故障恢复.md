@@ -23,21 +23,17 @@ RL 训练恢复要让模型、优化器与数据处理进度在故障后重新�
 
 ### 2.1 RL 训练比 SFT 更易故障
 
-RLHF/GRPO 训练的故障面比监督学习（SFT）大得多：
+在线 RL 在训练之外还要生成轨迹，可能需要校验器、工具环境或跨节点的推理服务。每个环节都可能超时、重试或丢失状态。实际故障率取决于资源规模、作业时长和服务可靠性，无法仅凭算法名判断。
 
-| 维度 | SFT | RL（PPO/GRPO） |
+| 场景 | 可能的中断 | 恢复时要额外问什么 |
 |---|---|---|
-| **角色数** | 1（只 actor） | 3-5（actor + rollout + ref + critic + RM/verifier） |
-| **跨机规模** | 单组 trainer | actor 池 + rollout 池 + ref 池（disaggregate 常跨数十~上百卡） |
-| **运行时长** | hours-days | days-weeks（RL step 数多、每步含 rollout+train） |
-| **外部依赖** | 无 | rollout 依赖 vLLM/SGLang、verifier 依赖 sandbox/API、多轮依赖 tool env |
-| **故障面** | trainer 挂 | 任一角色挂 + 引擎挂 + env 挂 + 网络挂 |
-
-角色多、跨机广、跑得久、外部依赖多——任一环节故障概率叠加，RL 训练**故障几乎必然**（长训练不挂是例外）。故容错不是可选项，是 RL 框架的**必需能力**。
+| 静态语料的监督训练 | 训练进程或数据读取失败 | 从哪个数据位置继续，优化器完成了哪一步 |
+| 在线采样与训练分池 | 某个生成副本先失败 | 该副本是否持有缺失的最后一条回答，其他题能否先训练 |
+| 多轮工具调用 | 服务超时，客户端不知道是否执行成功 | 外部动作能否重试，能否重建当时的观察 |
 
 ### 2.2 RL 恢复比 SFT 难：要恢复的不止权重
 
-SFT 故障恢复简单：从 ckpt 读 model + optimizer + scheduler state，续训下一 batch。数据是**静态数据集**，重读即可（不存 dataloader 状态时会有 batch 重复/跳过，但数据静态、代价低）。
+静态数据集通常允许重读，但精确续训仍需对齐训练状态、数据游标与随机数状态。
 
 RL 的数据是**在线采的**（rollout 实时采 trajectory），故障时要恢复**一整套有状态上下文**：
 
@@ -46,7 +42,7 @@ RL 的数据是**在线采的**（rollout 实时采 trajectory），故障时要
 - **optimizer state**：Adam 的 $m,v$ 动量——丢了重启 optimizer 损失收敛性；
 - **critic state**（PPO）：value 网络权重 + 其 optimizer——丢了 value 估计重头来；
 - **scheduler 队列**：哪些 prompt 待采、哪些 trajectory 待训、batch 怎么组——丢了调度乱；
-- **staleness 计数**（异步）：每条 trajectory 的 θ 版本号 $k$——丢了 IS ratio 算错；
+- **版本与概率记录**。哪些参数实际生成了各段 token，更新分母从哪里来，恢复后能否重建有效样本的版本筛选条件。
 - **sandbox/env 状态**（多轮）：trajectory 的 env 状态——丢了 observation 回放断（[[sandbox与轨迹回放]]）。
 
 这些组件**不必都精确恢复**——按恢复契约分三类处理（见 §3 开头分类表）：可序列化的存 ckpt 精确续接；在途 rollout 重采；多轮 env / tool 副作用属外部状态，只能重采该条或降级。故 RL ckpt 通常比 SFT 多存状态，但多存哪些、哪些接受近似，由契约决定（见 §3.1 表）。
@@ -57,7 +53,7 @@ RL 的数据是**在线采的**（rollout 实时采 trajectory），故障时要
 
 ### 2.4 异步训练的容错张力
 
-异步训练（[[synchronous与asynchronous rollout]]、[[asynchronous training]]）下 rollout 与 trainer 解耦并行，某 rollout worker 慢/挂时，trainer 可用其他 worker 的（稍旧的）数据继续训——**异步容忍旧数据某种程度上就是容错**（某 worker 失效不阻塞全局）。但代价是 staleness $k>1$ 需 IS 修正。故 staleness 与容错有权衡：容忍旧数据 → 既能异步提速又能容错，但引入 ratio 偏离风险。设计 RL 容错要利用这层关系——别一挂就全停，让能用的旧数据先训。
+当生成和训练解耦，若有其他符合版本、字段和组条件的样本，而且故障隔离策略允许，训练可以暂时继续。若失效的是训练集合通信中的一个 rank，或故障导致必要的一列无人生产，缓冲区很快就无法支持推进。[[synchronous与asynchronous rollout]] 与 [[asynchronous training]] 讨论可重叠的工作。能否恢复还取决于失败检测、进程重建和一致的检查点。
 
 
 ## 3. 核心概念详解
@@ -67,7 +63,7 @@ RL 的数据是**在线采的**（rollout 实时采 trajectory），故障时要
 | 恢复类别 | 适用条件 | 典型表现 |
 |---|---|---|
 | **精确续接** | 组件状态可序列化且执行确定：model/optimizer/scheduler、RNG、数据进度（dataloader/queue 位置） | 数据顺序与更新序列可复现；单进程 + 确定性 kernel 近似 bitwise，分布式/引擎并发下为语义级一致 |
-| **允许重采或重复处理** | 在途 rollout 未完成，或旧数据允许近似续训（ratio clip / IS 修正兜底） | 未完成 generation 丢弃重发；buffer 旧数据重训；样本重复/丢弃由消费状态（去重）控制 |
+| **允许重采或重复处理** | 训练契约允许重新采样，或接受经过验证的旧轨迹 | 标记重试与消费状态，量化样本重复、漏训和分布变化 |
 | **外部状态无法恢复** | 状态在 ckpt 之外：多轮对话上下文、sandbox env、tool call 副作用 | 该 trajectory 重采，或 graceful 降级（崩步返 ERROR observation 续，见 §8.2） |
 
 ### 3.1 RL checkpoint：要存什么
@@ -85,9 +81,9 @@ RL ckpt 比 SFT 多存一整套 RL 状态。组件清单与恢复语义（verl 0
 | **critic 权重** + optimizer（PPO） | ✗ | ✓ | 精确续接（value 网络） |
 | **reward model 权重**（若在线训 RM） | ✗ | 视情况 | RM 更新 |
 | **replay buffer / 已采轨迹** | ✗ | 视框架 | on-policy 同步重采；异步/复用式持久化（verl async 存 TransferQueue） |
-| **数据进度**（dataloader 位置） | ✗ | ✓ | 精确续接；verl 存 `data.pt`，epoch 边界特殊处理（重开 epoch） |
-| **调度/在途请求**（queue 位置、未完成 generation） | ✗ | queue 视框架 | queue 可存续跑；未完成 generation 不可恢复，重发重采 |
-| **staleness / 版本标记**（异步） | ✗ | 随轨迹存 | ratio 续算（verl 以 global_steps 标记轨迹版本） |
+| **数据进度**（dataloader 位置） | 视契约 | 视契约 | 精确续接要恢复数据位置。verl 存 `data.pt`，epoch 边界有特殊处理 |
+| **调度与在途请求** | 视契约 | 视框架 | 记录已提交和已消费的差集。无法恢复生成状态时，按请求身份重发或丢弃 |
+| **版本和概率来源**（异步） | 通常不涉及 | 视轨迹复用方式 | 记录采样版本、重算锚点及必要的 logprob，区分版本过滤与概率比 |
 | **sandbox/env 状态**（多轮） | ✗ | 常不可恢复 | 外部状态：重采该条或降级（见 §8.2） |
 
 **原则**：RL ckpt = SFT ckpt（model/optimizer/scheduler/RNG/数据进度）+ RL 特有状态（critic/轨迹与调度/版本标记）。ref 可重载、env 常不可恢复——未持久化的组件落入"允许重采"或"外部状态"类，代价是重做该部分，而非必然训练不一致。
@@ -96,13 +92,13 @@ RL ckpt 比 SFT 多存一整套 RL 状态。组件清单与恢复语义（verl 0
 
 | 维度 | SFT checkpoint | RL checkpoint |
 |---|---|---|
-| **model** | actor $\theta$ | actor $\theta$ + ref $\theta_{ref}$ + critic $V_\phi$ + (RM) |
-| **optimizer** | 1 套（actor） | 2-3 套（actor + critic + RM 若训） |
+| **model** | 训练模型 | 策略及实际参与更新的其他模型，冻结副本可按版本重载 |
+| **optimizer** | 随训练参数保存 | 每个独立训练的角色按需保存，规则奖励没有优化器 |
 | **数据** | 静态数据集（重读） | 视契约：on-policy 重采；异步/复用式存轨迹（verl async TransferQueue） |
 | **进度** | batch offset | 数据进度（dataloader）+ queue + 版本标记 |
 | **外部状态** | 无 | sandbox/env（多轮）、verifier 状态 |
 | **恢复后** | 续读下一 batch | 按契约：数据进度精确续接、在途 rollout 重采、env 状态降级/重采 |
-| **大小** | model+optimizer（如 140GB for 70B） | model×2-4 + 轨迹/队列（视契约，更大） |
+| **大小** | 70B 参数仅 BF16 权重已约 140 GB，优化器另计 | 按实际保存的各角色分片与轨迹字节计，避免重复计入可重载副本 |
 | **故障代价** | 重读数据（便宜） | 重做未 ckpt 的 rollout+train（贵）；持久化已采数据可省已完成部分 |
 
 ### 3.3 replay buffer：数据复用与容错
@@ -110,8 +106,8 @@ RL ckpt 比 SFT 多存一整套 RL 状态。组件清单与恢复语义（verl 0
 replay buffer 存**已采的 trajectory**（含 prompt、response/多轮 steps、reward、`old_log_prob`、θ 版本号）。在 RL 容错中三重作用：
 
 1. **故障后重放重训**（仅适用于持久化 buffer 的实现）：已完成 trajectory 不重采、直接送 trainer 重训——省 rollout 开销。verl async 模式的 TransferQueue 即此契约：已完成轨迹原样恢复、pending/running prompt 重发并清掉旧的部分轨迹（`verl/trainer/ppo/v1/trainer_base.py` `_reissue_inflight_prompts`），恢复预热按已恢复的 prompt 组去重补齐（`_add_async_warmup_batches`）；
-2. **多 epoch 复用**（PPO 风格）：同一批 trajectory 训多个 epoch（[[GRPO]] 是轻度 off-policy，靠 ratio clip 容忍）——buffer 让"采一次训多轮"成为可能，提数据利用率；
-3. **异步数据池**（异步训练）：rollout 持续采入 buffer、trainer 持续从 buffer 取训——buffer 是异步解耦的中间件，故障时 buffer 持久化让两端独立恢复。
+2. **多轮复用**。若算法允许，一批轨迹可用于多个优化轮次。以 [[GRPO]] 为例，复用时要跟踪策略偏离和损失计算口径。
+3. **异步数据池**。生成端写入，训练端读取。持久化使故障后重建成为可能，还要让两端对齐哪些数据已经消费。
 
 buffer 的内容（每条 trajectory 记录）：
 
@@ -120,14 +116,15 @@ buffer_entry = {
     "prompt": "...",
     "trajectory": {"steps": [...]},   # 单轮: response; 多轮: 多步 (见 [[多轮Agent rollout与tool calling]])
     "reward": 1.0,
-    "old_log_prob": [...],             # rollout 时 θ_old 算的逐 token logp (mask 后)
-    "ref_log_prob": [...],             # ref 算的 (若 KL)
-    "theta_version": 5,                # 采样时的 θ 版本号 (staleness k)
-    "advantage": 0.3,                  # group-relative (GRPO) 或 critic (PPO)
+    "old_log_prob": [...],             # 更新锚点的逐 token 对数概率
+    "ref_log_prob": [...],             # 若采用 reference KL
+    "theta_version": 5,                # 实际采样版本，跨版续跑需逐段记录
+    "advantage": 0.3,                  # 组相对优势或价值估计得到的优势
+    "response_mask": [...],            # 只保留参与损失的回答位置
 }
 ```
 
-故障后恢复：从 ckpt 读 buffer → trainer 对 buffer 内 trajectory 用新 $\theta$ 重算 `new_log_prob` + ratio + advantage → 续训。重放需要**消费状态**（哪些 entry 已训过）做去重，否则故障点附近的样本被重复训或漏训——verl 以 prompt uid + `global_steps` 标记实现去重与版本对齐。
+恢复时对齐**消费状态**和模型保存点。若模型回退到更早的版本，单独保留最新的“已消费”标记可能漏掉被回滚的更新。反过来，若只恢复最新模型而使用更旧的消费记录，可能重复训练。组内优势可以按原配置和完整组重算，也可以在验证来源后直接使用保存值。
 
 ### 3.4 断点续训：resume + RNG + 队列 + staleness
 
@@ -137,7 +134,7 @@ buffer_entry = {
 2. **RNG state**：恢复训练侧随机数状态。单进程 + 确定性 kernel 下续训近似 bitwise 复现；rollout 由独立引擎（vLLM/SGLang）并发完成时，RNG 不约束引擎的采样序列与 batching 顺序，续训只是语义级一致（数据分布近似）。verl FSDP/Megatron ckpt 均含 rng（`fsdp_checkpoint_manager.py` extra_state / `megatron_checkpoint_manager.py` `get_rng_state`）；
 3. **数据进度**：恢复 dataloader/queue 位置，续采从断点；丢了则样本重复/跳过，靠消费状态去重兜底；
 4. **在途 rollout 请求**：未完成的 generation 无法恢复，丢弃重发（verl async resume 重发 pending/running prompt、清除旧部分轨迹）；
-5. **staleness 计数**（异步）：随轨迹存的版本号恢复，ratio 续算；
+5. **版本筛选与概率比**。需要复用旧轨迹时，检查逐段版本和锚点概率是否能对齐，见 §4.3。
 6. **sandbox/env 状态**（多轮）：属外部状态，常不可恢复——该条重采或 graceful 降级（[[sandbox与轨迹回放]]）。
 
 未恢复的组件按类别处理：数据进度丢 → 样本重复/跳过（去重控制）；在途请求丢 → 重采；env 状态丢 → 重采该条或降级。只有全部组件精确恢复且执行确定，才是精确续接；否则是允许近似的续训。
@@ -155,18 +152,16 @@ buffer_entry = {
 
 ### 3.6 staleness 与容错的权衡
 
-异步训练容忍旧数据 = 容错的一种形式：
-
-| 场景 | 行为 | 与容错关系 |
+| 事件 | 可以继续的前提 | 需要额外处理的状态 |
 |---|---|---|
-| **worker 慢**（未挂） | trainer 用其他 worker 的旧数据训 | 容忍旧数据 = 容忍慢 worker（容错） |
-| **worker 挂** | trainer 继续用其他 worker 数据训（若 buffer 有） | 不阻塞全局，等同容错 |
-| **worker 重启** | 重启后重新采，数据版本号续 | staleness 计数续，ratio 续算 |
+| 某条回答很慢 | 允许其他完整组先被消费 | 最老未完成组的版本、超时和额度 |
+| 生成副本失败 | 其他副本可接管，调度器未中止作业 | 失败尝试的结果去重、组内槽位补齐、策略版本 |
+| 训练 rank 失败 | 集合通信组已恢复且状态对齐 | 优化器提交点、读过但未训练的行、重分片后的各 rank 批量 |
 
-故异步 + buffer 持久化 = 天然容错（某 worker 挂，trainer 用 buffer 的旧数据继续）。代价是 staleness $k$ 大 → ratio 偏离需 IS 修正（[[importance sampling与off-policy correction]]）。同步训练则一挂全停（强一致但无容错）。设计时权衡：要强一致（同步、一挂全停）还是容错（异步、容忍旧数据）。
+以 [[AsyncFlow一题多答与训练排障]] 为例，四条回答已经被分配给某个消费者，只成功读回三条。重启时如果把“已领取”当成“已训练”，第 4 条可能永远不会补回。若盲目重发整组，又可能让迟到结果重复写入。对账时分别比较分配索引、实际返回索引、完成训练的索引，以及同一检查点覆盖的更新。按系统约定重新计算在途额度，再放行新请求。
 
-> [!tip] 实践：异步 + buffer 持久化是 RL 容错的甜区
-> 同步训练一挂全停、故障代价高；纯同步弹性恢复要全量 ckpt + 重排。异步 + 持久化 buffer 让"某 worker 挂，trainer 用 buffer 旧数据继续"成为可能，天然容错 + 不浪费已采数据。代价是 staleness 需 IS 修正，但 clip 兜底。这是大规模 RL（AReaL/verl fully_async）选异步的容错动机之一。
+> [!tip] 容错测试要看恢复后的第一批
+> 记录第一批的 UID、组内位置、尝试 ID、生成版本、有效掩码和每个 rank 的行数。检查该批是否包含已提交更新的重复样本，是否遗漏了尚未提交的样本，以及额度能否继续释放。旧数据能否再用，取决于 [[importance sampling与off-policy correction]] 中的分布与估计假设。
 
 
 ## 4. 数学原理 / 公式
@@ -181,15 +176,13 @@ $$
 T_{\text{recover}} = \underbrace{\frac{D}{B}}_{\text{读 ckpt}} + \underbrace{d \cdot T_{\text{step}}}_{\text{重做未 ckpt 的 step}}
 $$
 
-其中 $T_{\text{step}}$ 是单 RL step 墙钟（rollout + train）。若 $d$ 大（故障刚好在下一次 ckpt 前），重做开销大。故 $S$ 小（频繁 ckpt）降重做开销但增 ckpt 开销（每 $S$ step 存一次 $D/B$）。
-
-**ckpt 开销占比**：
+这里忽略重新排队、进程初始化和通信建组。假设读写有效带宽相同，一次保存的耗时 $T_{\text{save}}=D/B$。每 $S$ 步保存一次，串行时一个周期耗时为 $S T_{\text{step}}+T_{\text{save}}$，因此保存时间在周期中的占比为
 
 $$
-\eta_{\text{ckpt}} = \frac{T_{\text{save}}}{T_{\text{step}}} = \frac{D/B}{T_{\text{step}}} \quad (\text{每 } S \text{ step 一次, 平均 } \eta/S)
+\eta_{\text{ckpt}} = \frac{T_{\text{save}}}{S T_{\text{step}}+T_{\text{save}}}.
 $$
 
-权衡：$S$ 小 → 重做少但 ckpt 开销占比大；$S$ 大 → ckpt 开销小但重做多。典型 $S$ 取 10-100 step（视 $T_{\text{step}}$ 与故障率）。异步训练 ckpt 可在 trainer 闲时异步存（不阻塞 rollout），降 $\eta$。
+缩短保存间隔会减少重做量，也会提高保存频率。异步落盘要测量未被计算掩盖的等待与资源争用，并以最后一个已确认落盘的检查点为恢复基准。
 
 ### 4.2 replay buffer 的数据复用率
 
@@ -199,52 +192,51 @@ $$
 \text{reuse} = \frac{E \cdot N}{N} = E \quad (\text{每条训 } E \text{ 次})
 $$
 
-即每采 1 条 trajectory 训 $E$ 次，rollout 开销摊薄 $E$ 倍。故障后从 buffer 重放，若 buffer 有 $C$ 条已采 trajectory，可重训 $\lfloor C/N \rfloor$ 个 step **不需重采**——省 $\lfloor C/N \rfloor \cdot T_{\text{rollout}}$ 墙钟。前提是 buffer 持久化、且这些旧数据允许训新 $\theta$（ratio/clip 修正兜底）；on-policy 同步框架无此路径，只能从 ckpt 重做。
-
-**buffer 容量 vs 故障恢复价值**：
+若总容量为 $C$，在恢复点真正完整、允许复用且未提交的轨迹只有 $U\le C$ 条，每批要求 $N$ 条，最多可凑出 $\lfloor U/N\rfloor$ 批。假设这些轨迹可以组成合法批次，且原本每批都要串行重采，免去的采样时间为
 
 $$
-T_{\text{saved}} = \lfloor C/N \rfloor \cdot T_{\text{rollout}} \quad (\text{故障后免重采的时间})
+T_{\text{saved}} = \lfloor U/N \rfloor \cdot T_{\text{rollout}}.
 $$
 
-$C$ 越大省越多，但 buffer 占存储（每条 trajectory 含 response/多轮 steps/logp，几百~几千 token × bytes）。权衡 $C$：大 → 容错强但存储贵；小 → 存储省但容错弱。
+多次训练同一条轨迹可摊薄采样成本，但不能把复用次数直接算成新增独立样本数。若生成和训练重叠，墙钟节省还受关键路径、重新读取轨迹和验证版本的开销影响。
 
 ### 4.3 staleness 续算的一致性
 
-异步训练每条 trajectory 记 $\theta$ 版本号 $k$（采样时 trainer 已更新 $k$ 步）。ratio：
+设某个固定前缀 $x$ 的下一个有效动作是 $a$，当前训练策略为 $\pi_\theta$，本次 PPO 更新的固定锚点为 $\pi_{\mathrm{old}}$。概率比是同一位置两个概率的商。将商取对数得到对数概率之差，再指数化即可复用存下来的旧概率。
 
 $$
-\rho = \frac{\pi_{\theta_{\text{new}}}}{\pi_{\theta_{\text{old}-k}}} = \exp(\log\pi_{\theta_{\text{new}}} - \log\pi_{\theta_{\text{old}-k}})
+\rho=\frac{\pi_\theta(a\mid x)}{\pi_{\mathrm{old}}(a\mid x)}
+=\exp\big(\log\pi_\theta(a\mid x)-\log\pi_{\mathrm{old}}(a\mid x)\big).
 $$
 
-故障恢复后续算 ratio，必须保留每条 trajectory 的 $k$（版本号）——否则不知该条数据用哪个 $\theta_{\text{old}}$ 算的、ratio 分母错。若恢复时 staleness 计数丢，trainer 可能用错版本号算 ratio（如把 $k=3$ 当 $k=1$），ratio 失真 → gradient 有偏（[[rollout train reference logprob一致性]] 的 IS 失真在异步 + 故障的叠加）。
+例如采样版本 97、训练版本 100，跨度为 3。若已验证该 token 的锚点概率为 0.20，当前概率为 0.26，则比值为 1.30。只知道差 3 版推不出 0.20。已有对齐的锚点 logprob 时，无需仅为这次除法重载旧模型。若要重算，则须能取到正确的权重和上下文，复原分词、位置、掩码与概率定义。
 
-**一致性要求**：ckpt 存每条 buffer entry 的 $\theta\_version$（$k$），恢复后 trainer 读 $k$ 续算 ratio。这是异步 RL ckpt 的特有项（SFT 无 staleness）。
+版本信息仍用于过期筛选、审计和跨版本续跑。采样策略若与锚点不同，另查行为策略的概率以及是否需要校正，见 [[rollout train reference logprob一致性]]。
 
 ### 4.4 弹性重排的通信开销
 
-$n$ 节点故障后重排为 $n'$ 节点（$n' < n$）。DP/TP rank 重排，model 需 reshard（FSDP shard 重新切分到 $n'$ 卡）。reshard 开销：
+故障后若从 $n$ 个节点缩到 $n'$ 个节点，要先用全局参数坐标确定各目标分片的来源。假设链路 $i$ 必须移动 $D_i$ 字节，有效带宽为 $B_i$ 字节每秒，即使其余链路都并行，重排也要至少等最慢的必要传输完成。
 
 $$
-T_{\text{reshard}} \approx \frac{D_{\text{model}}}{B_{\text{all2all}}} \cdot \log_2 n'
+T_{\text{reshard}} \ge \max_i D_i / B_i .
 $$
 
-（all-to-all reshard，$D_{\text{model}}$ model 大小，$B_{\text{all2all}}$ 聚合带宽）。重排后从 ckpt resume。弹性适合故障偶发场景；若频繁故障，重排开销累积。详见 [[elastic training]]、[[distributed checkpoint]]。
+实际还有同步、拓扑争用和落盘读取。不能仅从节点数推出通信轮数。检查新拓扑是否支持旧检查点的分片格式，见 [[elastic training]]、[[distributed checkpoint]]。
 
 ### 4.5 期望故障损失
 
-设故障率 $\lambda$（次/step）、每次故障损失 $L = T_{\text{recover}} + T_{\text{saved\_lost}}$（恢复时间 + 未 ckpt 数据的损失）。期望每 step 故障损失：
+设平均每步发生 $\lambda$ 次故障，每次故障造成的额外时间为 $L$。统计 $N$ 步时预期有 $N\lambda$ 次故障，若故障损失可累加且平均代价稳定，每步的平均故障开销为
 
 $$
-\mathbb{E}[\text{loss/step}] = \lambda \cdot \frac{d_{\text{avg}}}{S} \cdot L \quad (d_{\text{avg}} = S/2 \text{ 平均})
+\mathbb E[\text{额外秒数/步}]=\lambda\,\mathbb E[L].
 $$
 
-降 $\lambda$（更稳的硬件/网络）、降 $d_{\text{avg}}$（更频繁 ckpt）、降 $L$（buffer 免重采）三者降期望损失。RL 因 $L$ 大（trajectory 贵）故对 $\lambda$ 敏感——同样的故障率，RL 损失比 SFT 大，更需 buffer 容错。
+如果保存周期内的故障位置均匀落在 $0,\ldots,S-1$ 步，平均重做步数为 $(S-1)/2$。这一项进入 §4.1 的恢复时间，计算 $L$ 时只计一次，再加入重新调度等额外成本。
 
 
 ## 5. 代码示例（可选）
 
-以下为单进程示意（CPU 可跑、未在 GPU 验证），只覆盖训练侧 RNG；rollout 引擎并发与多角色场景的 RNG 边界见 §3.4。
+以下为接口示意，未运行分布式恢复或设备测试。训练侧 RNG 和生成服务的执行顺序是两件事，见 §3.4。
 
 ### 5.1 RL checkpoint save/load（含 RL 特有状态）
 
@@ -297,19 +289,20 @@ def load_rl_ckpt(path, actor, actor_opt, ref, critic, critic_opt, lr_sched):
 
 ### 5.2 replay buffer 重放重训（故障后免重采）
 
+下例是单个小批的伪代码，假设已验证消费状态、完整题组和策略来源，且固定锚点与行为策略一致。省略分布式归约、额外损失与持久化提交协议。裁剪目标要比较两支，尤其不能把负优势的惩罚直接截掉。
+
 ```python
-def replay_and_retrain(buffer, actor, actor_opt, steps_to_redo):
-    """故障后从 buffer 重放 trajectory 重训, 不重采"""
-    for _ in range(steps_to_redo):
-        batch = sample_from_buffer(buffer, batch_size=32)   # 取已采 trajectory
-        for entry in batch:
-            # 用当前 θ 重算 new_log_prob (observation 回放, 见 [[sandbox与轨迹回放]] §5.2)
-            new_logp = recompute_logp(actor, entry["trajectory"])
-            # ratio 用 entry 的 theta_version (staleness k) 算
-            ratio = torch.exp(new_logp - entry["old_log_prob"])  # π_θ / π_{θ_old-k}
-            advantage = entry["advantage"]   # 已算好的 (group-relative)
-            loss = -(torch.clamp(ratio, 1-0.2, 1+0.2) * advantage).mean()  # PPO clip
-            loss.backward(); actor_opt.step()
+# 伪代码。batch 已对齐回答位置，所有有效项均已通过重放资格检查
+actor_opt.zero_grad()
+new_logp = recompute_logp(actor, batch["trajectory"])
+ratio = torch.exp(new_logp - batch["old_log_prob"].detach())
+adv = batch["advantage"].detach()
+mask = batch["response_mask"].bool()
+assert mask.any()
+gain = torch.minimum(ratio * adv, ratio.clamp(0.8, 1.2) * adv)
+loss = -gain[mask].mean()
+loss.backward()
+actor_opt.step()
 ```
 
 ### 5.3 Ray actor 故障重启（示意；verl 未启用 max_restarts）
@@ -339,11 +332,11 @@ trajs = ray.get(worker.rollout.remote(prompts))   # 中途挂则该请求失败:
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[RL角色拓扑]]（多角色架构决定 ckpt 要存哪些角色）、[[colocated与disaggregated部署]]（disaggregate 多池故障面大）、[[distributed checkpoint]]（底层 DTensor/FSDP 权重保存机制）、[[elastic training]]（弹性重排）、[[Ray与分布式调度]]（Ray actor 重启）、[[rollout worker]]（rollout 状态恢复）、[[asynchronous training]]（异步 + buffer = 天然容错）、[[synchronous与asynchronous rollout]]（异步容忍旧数据 = 容错）。
+- **上游（依赖）**: [[RL角色拓扑]]（多角色架构决定 ckpt 要存哪些角色）、[[colocated与disaggregated部署]]（disaggregate 多池故障面大）、[[distributed checkpoint]]（底层 DTensor/FSDP 权重保存机制）、[[elastic training]]（弹性重排）、[[Ray与分布式调度]]（Ray actor 重启）、[[rollout worker]]（rollout 状态恢复）、[[asynchronous training]]（异步缓冲与恢复条件）、[[synchronous与asynchronous rollout]]（故障后的版本要求）。
 - **下游（应用）**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]] 容错能力、[[多轮Agent rollout与tool calling]]（多轮 trajectory 更长更贵，故障恢复要续 sandbox 状态）、[[sandbox与轨迹回放]]（多轮 observation 回放支持 ckpt 恢复后的 context 一致）、[[RL权重同步]]（sync 权重保证 trainer 与 rollout 一致，与 ckpt 配合）。
 - **对比 / 易混**:
   - **[[distributed checkpoint]] vs 本条**：前者底层权重保存（DTensor shard 存盘），本条 RL 层面恢复语义（恢复哪些 RL 特有状态、buffer 怎么重放、staleness 怎么续）。底层 + 上层语义。见 §1。
-  - **SFT ckpt vs RL ckpt**：SFT 只 model+optimizer；RL 多 ref/critic/buffer/scheduler/staleness/env。见 §3.2。
+  - **SFT 与 RL 检查点**。训练状态和数据进度都要对齐。在线 RL 还要处理轨迹、调度和外部状态，见 §3.2。
   - **[[elastic training]] vs 本条**：弹性是节点故障剔除重排（world_size 动态），本条是 RL 状态恢复（含弹性作为手段之一）。弹性是本条的"节点层"手段。
   - **replay buffer（本条容错）vs importance sampling buffer（[[importance sampling与off-policy correction]]）**：同一 buffer 两面——容错视角是"故障后重放免重采"，off-policy 视角是"旧数据训新 θ 靠 ratio 修正"。一个讲容错、一个讲数据复用的数学合法。
 - **三篇互链**: [[多轮Agent rollout与tool calling]]（多轮 trajectory 故障恢复要续 env 状态）、[[sandbox与轨迹回放]]（observation 回放支持 ckpt 恢复后 context 一致）。
@@ -358,7 +351,7 @@ trajs = ray.get(worker.rollout.remote(prompts))   # 中途挂则该请求失败:
 > 分情况。on-policy 同步框架（verl 同步模式）本就每步重采、无跨 step buffer，故障后从 ckpt 重做是设计内行为而非错误。异步/多 epoch 复用框架里轨迹复用价值高（rollout 占墙钟 50-80%），持久化（verl async TransferQueue / AReaL 式 buffer）才能免重采已完成部分。见 §3.3、§4.2。
 
 > [!warning] 误区 3：异步训练 staleness 计数不用存
-> 错。异步每条 trajectory 有 θ 版本号 $k$，ratio $\rho=\pi_{\theta_{new}}/\pi_{\theta_{old-k}}$ 依赖 $k$。故障恢复若 $k$ 丢，trainer 用错版本号算 ratio → IS 失真 → gradient 有偏（[[rollout train reference logprob一致性]] 在异步+故障的叠加）。staleness 是异步 RL ckpt 的特有必存项。见 §4.3。
+> 若要复用旧轨迹并按版本筛选，须保留或恢复足够的版本信息。概率比的分母来自锚点概率，版本号本身不能替代 logprob。若按契约丢弃全部在途样本并重新采样，则无需为已丢弃样本续算概率比。见 §4.3。
 
 > [!warning] 误区 4：ckpt 太频繁浪费算力 / 太稀疏故障损失大
 > 两难。ckpt 频繁（$S$ 小）降重做开销但 ckpt 本身占开销（每 $S$ step 存一次）；稀疏（$S$ 大）ckpt 开销小但故障重做多。典型 $S$=10-100 step，异步可在 trainer 闲时异步存降开销。见 §4.1。
@@ -378,7 +371,7 @@ verl 部分依据本地源码核对（0.10.0.dev，commit 1ec15fed，2026-11-10�
 
 - **verl**（`verl/trainer/ppo/v1/trainer_base.py` `_save_checkpoint`/`_load_checkpoint`）：ckpt 存 actor/critic（model+optimizer+extra：scheduler/RNG，见 `utils/checkpoint/fsdp_checkpoint_manager.py`、`megatron_checkpoint_manager.py`）、dataloader 状态（`data.pt`，epoch 边界跳过恢复重开 epoch）；async 模式额外存 TransferQueue——已完成轨迹原样恢复、pending/running prompt 重发并清除旧部分轨迹（`_reissue_inflight_prompts`）。**ref 不存**（冻结可重载）；同步模式无跨 step buffer；未设置 Ray `max_restarts`，恢复走作业级重启 + `resume_mode`（auto/resume_path）；
 - **OpenRLHF**：Ray + DeepSpeed/FSDP，ckpt 存多角色权重（待核实：是否含 buffer 与 staleness）。`--save_freq` 控制 ckpt 频率；
-- **AReaL/AsyncFlow**：fully async 设计，buffer 为异步解耦核心、ckpt 异步存、Ray actor 重启（论文/设计描述，公开实现待核实）。
+- **AsyncFlow 公开 recipe**。[加载入口](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/async_flow_trainer.py#L357-L360) 先调用父类加载，再以恢复的全局步号发起权重同步。该调用不能证明 TQ、FCQ、所有在途请求与训练状态已一致恢复。需按 §3.6 对照验证。AReaL 等实现分别核查自身的恢复契约。
 
 具体 API（`save_checkpoint`、`load_checkpoint`、buffer 类名、配置项）随版本变动，建议查最新官方文档。
 
@@ -394,7 +387,7 @@ verl 部分依据本地源码核对（0.10.0.dev，commit 1ec15fed，2026-11-10�
 
 ### 8.3 异步训练的容错优势
 
-不阻塞全局、已采数据兜底、容忍旧数据即容忍慢/挂 worker——见 §2.4、§3.6。代价是 staleness 需 IS 修正、多版本数据混使调试更难。详见 [[asynchronous training]]、[[synchronous与asynchronous rollout]]。
+当生成端暂时不可用时，符合条件的缓冲数据可以支撑一段训练。若训练进程组损坏、没有足够的可用数据，或调度器收到失败就停止，这种重叠收益会消失。见 §2.4、§3.6、[[asynchronous training]] 与 [[synchronous与asynchronous rollout]]。
 
 ### 8.4 ckpt 的存储后端
 

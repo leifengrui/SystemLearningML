@@ -43,5 +43,13 @@
 
 排查训练等待时，同时看在途量、已完成组、可消费组、过期丢弃和最老未完成组。**推理忙、训练闲**可能来自末条轨迹拖尾、工具等待、奖励未到或版本门槛。**两边都闲**先查准入、额度返还和发布屏障。用 [[PD与RL流水线性能排查]] 的回放对比首次开跑和整轮结束时刻。
 
+## 5. 一条轨迹可能有几个版本
+
+[AsyncFlow 的单轮生成路径](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/agent_loop/agent_loop.py#L88-L131) 在一次请求尝试中并发发起生成与版本查询。若收到中断，代码把已返回 token 接到前缀，扣减剩余预算后再次请求。多段生成的 token 会拼接，返回的版本变量来自最后一次尝试。一次并发查询也无法单独证明每个 token 都由查询时那份权重生成。
+
+这里还存在三种记录粒度。[单轮输出](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/agent_loop/single_turn_agent_loop.py#L62-L81) 附带版本与分段标记，[写入队列](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/agent_loop/agent_loop.py#L336-L368) 记录逐行版本，却用分块首行的版本登记这一批索引。若一个块出现不同版本，应同时比对逐段生效版本、逐行记录和筛选所依据的版本索引。这里描述的是静态路径中的核对点，未证明某次实际生成混用了版本。
+
+例如前 10 个 token 用 v97，后 5 个用 v98，训练在 v100 接收。按发布序号，两段分别落后 3 版和 2 版。若约束是每个 token 最多落后 2 版，只检查末段会错误接纳前 10 个。应保留尝试 ID、段边界、生成版本及对应 logprob，结合 [[AsyncFlow一题多答与训练排障]] 里的取数条件核对。
+
 ---
 相关: [[verl V1样本队列与版本追踪]] · [[RL权重同步]] · [[stale policy problem]] · [[colocated与disaggregated部署]]

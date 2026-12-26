@@ -5,10 +5,10 @@
 
 ## 1. 一句话定义
 
-**reward（奖励）** $r_t$ 是环境在每步给智能体的即时标量反馈；**return（回报）** $G_t$ 是从时刻 $t$ 起到结束的累积折扣奖励 $G_t=\sum_{k\ge0}\gamma^k r_{t+k+1}$，是 RL 真正要最大化的长期目标量。reward 是"每步的小分"，return 是"从现在起一路累加的总分"。RL 优化的永远是**期望 return**，不是单步 reward。
+**奖励** $r_{t+1}$ 是在 $s_t$ 执行 $a_t$ 后收到的单步反馈。**回报** $G_t=\sum_{k\ge0}\gamma^k r_{t+k+1}$ 把从这一步起的奖励按时间折扣相加。这里讨论最大化期望折扣回报的任务。
 
 > [!note] 一句话区分
-> - reward $r_t$：单步、即时、环境给的标量。
+> - reward $r_{t+1}$：单步、即时、环境给的标量。
 > - return $G_t$：长期、累积、带折扣、从 $t$ 往后求和。
 > - value $V^\pi(s)=\mathbb{E}[G_t\mid s]$：return 的期望（见 [[policy与value function]]）。
 
@@ -18,9 +18,9 @@
 
 - **延迟回报**：一局棋到结束才知道输赢，中间几十步没有 reward；要靠 return 把结束奖励"倒推"分给每步（信用分配）。
 - **长期 vs 即时冲突**：贪心拿即时 reward 常次优，必须用 return 衡量长期影响。
-- **无穷期收敛**：continuing 任务若不折扣 $\sum r_t$ 可能发散，必须 $\gamma<1$。
+- **无穷期收敛**：continuing 任务若不折扣 $\sum r_t$ 可能发散，奖励有界时取 $\gamma<1$ 可保证收敛。
 
-return 把"长期累积"形式化，reward 是它的原子。整个 RL 目标 $J(\pi)=\mathbb{E}_{\tau\sim\pi}[\sum_t\gamma^t r_t]$ 就是期望 return。所有梯度（[[REINFORCE]]）、所有价值（$V/Q$）、所有优势（$A=Q-V$）都围绕 return 展开。
+return 把"长期累积"形式化，reward 是它的原子。整个 RL 目标 $J(\pi)=\mathbb{E}_{\tau\sim\pi}[\sum_t\gamma^t r_{t+1}]$ 就是期望 return。所有梯度（[[REINFORCE]]）、所有价值（$V/Q$）、所有优势（$A=Q-V$）都围绕 return 展开。
 
 ## 3. 核心概念
 
@@ -28,7 +28,7 @@ return 把"长期累积"形式化，reward 是它的原子。整个 RL 目标 $J
 
 | 记号 | 含义 | 何时用 |
 |---|---|---|
-| $r_t$ | 第 $t$ 步收到的标量 | 通用 |
+| $r_{t+1}$ | 执行第 $t$ 步动作后收到的标量 | 本章约定 |
 | $R(s,a)$ | 在 $s$ 做 $a$ 的期望即时 reward | [[MDP]] 五元组 |
 | $R(s,a,s')$ | 转移到 $s'$ 时的 reward | 稀疏/结果相关奖励 |
 | $R(s)$ | 只依赖状态 | 盘面评估类 |
@@ -59,11 +59,11 @@ $$\boxed{G_t=r_{t+1}+\gamma G_{t+1}}$$
 
 $$G_t=\sum_{k\ge0}\gamma^k r_{t+k+1}\quad\Rightarrow\quad\text{越靠近末尾 }G_t\text{越大（}\gamma^k\text{打折少）}$$
 
-[[GAE]] 进一步用偏差归一化做更精细的信用分配。
+例如两步奖励为 0、1，$\gamma=0.9$ 时 $G_1=1$，$G_0=0.9$。若 $\gamma=1$，两步回报都是 1。[[GAE]] 对时序差分误差做衰减加权，得到的优势还取决于每一步的状态估值。
 
 ### 3.6 reward shaping
 
-设计不当会诱发 reward hacking（钻空子拿高分但不达任务目标，见 [[reward hacking]]）。**势能函数法** $F(s,s')=\gamma\Phi(s')-\Phi(s)$ 是已证明不改变最优策略的 shaping 技巧。
+设计不当会诱发 reward hacking（钻空子拿高分但不达任务目标，见 [[reward hacking]]）。**势能函数法** $F(s,s')=\gamma\Phi(s')-\Phi(s)$ 的折扣和为 $-\Phi(s_0)+\gamma^T\Phi(s_T)$，因为中间各项两两抵消。终止势能为零，或无限时域下势能有界且 $\gamma<1$ 时，只剩起点决定的常量，策略排序保持不变。
 
 ## 4. 数学原理
 
@@ -71,13 +71,13 @@ $$G_t=\sum_{k\ge0}\gamma^k r_{t+k+1}\quad\Rightarrow\quad\text{越靠近末尾 }
 
 $$J(\pi)=\mathbb{E}_{\tau\sim\pi}\left[\sum_{t\ge0}\gamma^t r_{t+1}\right]=\mathbb{E}_{\tau\sim\pi}[G_0]$$
 
-策略梯度 $\nabla_\theta J=\mathbb{E}[\sum_t\nabla_\theta\log\pi_\theta(a_t\mid s_t)G_t]$ 就是"每步 log 策略导数×该步 return"。
+策略梯度 $\nabla_\theta J=\mathbb{E}[\sum_t\gamma^t\nabla_\theta\log\pi_\theta(a_t\mid s_t)G_t]$ 就是"每步 log 策略导数×该步 return"。
 
 ### 4.2 方差与 baseline
 
-$G_t$ 是随机变量，直接做策略梯度方差极大。减去与动作无关的 baseline $b(s_t)$（通常取 $V^\pi(s_t)$）不改变期望但降方差：
+$G_t$ 是随机变量，直接做策略梯度方差极大。减去与动作无关的 baseline $b(s_t)$（通常取 $V^\pi(s_t)$）在 on-policy 采样且基线停止梯度时保留期望，选得合适还能降方差：
 
-$$\nabla_\theta J=\mathbb{E}\left[\nabla_\theta\log\pi_\theta(a_t\mid s_t)(G_t-b(s_t))\right]$$
+$$\nabla_\theta J=\mathbb{E}\left[\sum_t\gamma^t\nabla_\theta\log\pi_\theta(a_t\mid s_t)(G_t-b(s_t))\right]$$
 
 $b=V^\pi$ 时 $G_t-V^\pi\approx A^\pi$（优势）。
 
@@ -89,9 +89,11 @@ $$V^\pi(s)=\mathbb{E}_\pi[G_t\mid s_t=s]$$
 
 ### 4.4 收敛性
 
-$\gamma<1$ 且 $|r_t|\le r_{\max}$ 时，$|G_t|\le r_{\max}/(1-\gamma)$，级数绝对收敛。continuing 任务 return 有定义的前提。
+$\gamma<1$ 且 $|r_t|\le r_{\max}$ 时，$|G_t|\le r_{\max}/(1-\gamma)$，级数绝对收敛。这是充分条件。
 
 ## 5. 代码示例
+
+Python 3 标准库，CPU 已核对折扣下标。
 
 ```python
 # return 的递推计算：仅末尾 +1（如下棋赢）
@@ -101,6 +103,7 @@ G = 0.0; returns = [0.0]*len(rewards)
 for t in reversed(range(len(rewards))):
     G = rewards[t] + gamma*G
     returns[t] = G
+assert abs(returns[0] - gamma**4) < 1e-12
 # returns: [0.9606, 0.9703, 0.9801, 0.99, 1.0]  越靠后越大
 ```
 
@@ -114,11 +117,11 @@ for t in reversed(range(len(rewards))):
 
 1. 优化 reward 而非 return——贪心每步 reward 常次优。
 2. $G_t$ 索引错位：常见约定 $G_t=\sum_{k\ge0}\gamma^k r_{t+k+1}$（reward 在转移后），也有教材用 $r_t$；读公式先对齐索引。
-3. continuing 用 $\gamma=1$ 会让 return 发散。
+3. continuing 用 $\gamma=1$ 可能让 return 发散。
 4. 把 reward 当 loss——它是标量信号不是可微损失，要靠策略梯度或 Q-learning 转成梯度。
 5. reward 尺度不归一——过大梯度爆炸，过小学不动，常做 running std 归一化。
 6. 稀疏 reward 不做信用分配——直接用 $G_t$ 方差巨大，用 [[GAE]]/advantage。
-7. 随手加 shaping reward 可能让智能体钻空子；用势能函数法保证不改最优策略。
+7. 随手加 shaping reward 可能让智能体钻空子；使用势能函数时检查末端条件。
 8. 终止状态 $G_T=0$（无后续），递推从 $G_T=0$ 倒推。
 
 ## 8. 延伸

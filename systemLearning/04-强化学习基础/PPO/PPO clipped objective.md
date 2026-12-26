@@ -11,20 +11,19 @@ $$
 L^{CLIP}(\theta)=\mathbb{E}_t\left[\min\bigl(\rho_t(\theta)\,\hat A_t,\ \text{clip}(\rho_t(\theta),\,1-\epsilon,\,1+\epsilon)\,\hat A_t\bigr)\right]
 $$
 
-其中 **importance ratio** $\rho_t(\theta)=\dfrac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{old}}(a_t\mid s_t)}$ 是新策略与采样策略的概率比，$\hat A_t$ 是 [[advantage function]] 的估计（通常用 [[GAE]]），$\epsilon$ 是 clipping 范围（常 0.1~0.3）。它用 **clip 把单步策略更新限制在信任域内**，让 on-policy 算法能对同一批 rollout 做多 epoch 复用而不跑飞——是 [[REINFORCE]]/[[Actor-Critic]] 之后工业界（含 RLHF）的事实标准策略梯度变体。
+其中 **importance ratio** $\rho_t(\theta)=\dfrac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{old}}(a_t\mid s_t)}$ 是新策略与采样策略的概率比，$\hat A_t$ 是 [[advantage function]] 的估计（通常用 [[GAE]]），$\epsilon$ 是 clipping 范围（常 0.1~0.3）。这里讨论 **PPO-Clip**。单个样本朝有利方向改变到一定程度后，继续走同一方向不再增加该项收益。最终概率比仍可能越界，整个分布的 KL 也没有硬上限。
 
 ## 2. 为什么需要它
 
-[[REINFORCE]] 严格 on-policy：梯度 $\nabla J=\mathbb{E}[\nabla\log\pi\,G_t]$ 必须在当前 $\pi_\theta$ 下采样才无偏，带来三个硬伤：
+[[REINFORCE]] 通常用当前策略采样。第一次参数更新后，这一批样本已来自旧策略。如果想再多用几次，需考虑两个问题。
 
-1. **样本用一次就丢**：rollout 算完梯度得扔，RL 采样极贵（LLM-RL 要生成上百万 token）。
-2. **一步更新太大就崩**：无单步更新幅度限制，学习率稍大就跳出信任域 → 性能断崖式下跌。
-3. **无法多 epoch 训练**：多 epoch 会让 $\pi_\theta$ 偏离 $\pi_{\theta_{old}}$ 越来越远，重要性权重 $\rho$ 爆炸。
+1. 同一动作在新策略下的概率已经改变，如何调整它在当前目标中的权重？
+2. 少数动作的概率比特别大时，如何减弱继续放大这种变化的激励？
 
-**TRPO**（Schulman 2015）用 KL 硬约束 $\mathbb{E}[\text{KL}(\pi_{old}\|\pi_\theta)]\le\delta$ 保证策略单调改进，但需解二次规划（共轭梯度），实现复杂、慢。**PPO**（Schulman 2017）的洞见：**把 KL 硬约束换成 clip 软约束**，直接在 surrogate loss 上截断 $\rho$，效果接近 TRPO 但实现就是一个 `torch.clamp`，调一个 $\epsilon$ 即可。
+[TRPO](https://arxiv.org/abs/1502.05477) 的实用算法近似求解带平均 KL 约束的优化问题，涉及曲率信息和线搜索。[PPO](https://arxiv.org/abs/1707.06347) 可以用一阶优化器。PPO-Penalty 加 KL 惩罚，PPO-Clip 直接修改代理目标。两种实用更新都不能据此保证每轮实测回报单调上升。
 
 > [!tip] PPO 的本质贡献
-> PPO **没发明新的策略梯度定理**，梯度仍是 $\nabla\log\pi\cdot A$（[[REINFORCE]]）。它贡献的是一个让 on-policy 能多 epoch 复用样本而不崩的稳定目标函数——把"信任域"从约束变成 clip。
+> 用固定采样快照构造可多次求导的代理目标。配合 [[Actor-Critic]] 时，价值函数提供优势估计，裁剪规则决定每个样本在哪个方向继续提供策略梯度。
 
 ## 3. ratio 与 clip 怎么工作
 
@@ -34,10 +33,7 @@ $$
 \rho_t(\theta)=\frac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{old}}(a_t\mid s_t)}
 $$
 
-- $\pi_{\theta_{old}}$ 是**采样时**的策略快照，在本轮更新内冻结；
-- $\rho_t$ 是 importance sampling 权重，修正"用 $\pi_{\theta_{old}}$ 采的样本估 $\pi_\theta$ 的期望"的分布偏差；
-- $\rho_t=1$ 表示新旧策略一致；偏离 1 越多漂移越大；
-- $\mathbb{E}_{a\sim\pi_{old}}[\rho_t]=1$，故 $\rho\hat A$ 理论无偏，但 $\rho$ 方差随漂移爆炸 → 需要 clip。
+本节假设数据来自固定快照 $\pi_{\rm old}$。分子与分母必须对齐到同一个状态和同一个已选动作。若 $\rho_t=1$，只说明这一个动作在此状态下的概率相同，其他动作的概率仍可不同。异步训练要先核对采样策略与分母是否一致，见 [[rollout train reference logprob一致性]]。
 
 ### 3.2 clipped surrogate 与四象限行为
 
@@ -45,26 +41,35 @@ $$
 L^{CLIP}=\mathbb{E}_t\bigl[\min(\rho_t\hat A_t,\ \text{clip}(\rho_t,1-\epsilon,1+\epsilon)\hat A_t)\bigr]
 $$
 
-- **外层 min**：在原值 $\rho\hat A$ 与 clip 后值间取**较小**者，保证 $L^{CLIP}$ 是真实目标的**悲观下界**，不会高估改进。
-- **关键**：不是直接 clip $\rho$ 再乘 $\hat A$，而是两路取 min——这样在"过度改进"方向截断梯度，在"倒退"方向仍保留修正梯度。
+**外层 min 比较的是乘上优势后的两个数**。它逐样本不超过未裁剪的代理项，不构成对真实环境回报的下界。
 
-按 $\hat A_t$ 符号与 $\rho_t$ 大小分四种情况：
+设 $\epsilon=0.2$，旧概率为 0.20。新概率 0.30 和 0.14 分别对应比值 1.5 和 0.7。
 
-| $\hat A_t$ | 鼓励 $\rho$ 方向 | clip 边界 | 行为 |
-|---|---|---|---|
-| $>0$（动作好） | $\rho\uparrow(>1)$ | $1+\epsilon$ | $\rho<1+\epsilon$ 正常梯度上升；$\rho\ge1+\epsilon$ **梯度截断为 0** |
-| $<0$（动作差） | $\rho\downarrow(<1)$ | $1-\epsilon$ | $\rho>1-\epsilon$ 正常；$\rho\le1-\epsilon$ **梯度截断为 0** |
+| 优势 | 比值 | 原分支 | 裁剪分支 | 取较小值 | 该样本的策略项 |
+|---:|---:|---:|---:|---:|---|
+| +2 | 1.5 | 3.0 | 2.4 | **2.4** | 继续提高无额外收益 |
+| +2 | 0.7 | 1.4 | 1.6 | **1.4** | 仍鼓励提高概率 |
+| −2 | 0.7 | −1.4 | −1.6 | **−1.6** | 继续降低无额外收益 |
+| −2 | 1.5 | −3.0 | −2.4 | **−3.0** | 仍鼓励降低概率 |
 
 > [!note] min 的双向保护
-> 没 clip 时 $\hat A>0$ 且 $\rho$ 已大会继续推 $\rho$ 更大 → collapse。clip+min 在"已经改进到位"后关掉梯度。同时 min 提供**反向保护**：$\hat A>0$ 但 $\rho<1-\epsilon$（策略反而降低了好动作概率）时，min 选 $\rho\hat A$（更小），梯度仍鼓励修正回来——clip 只在"过度改进"方向截断。
+> 正优势时目标为 $\hat A\min(\rho,1+\epsilon)$，负优势时乘负数反转大小关系，目标为 $\hat A\max(\rho,1-\epsilon)$。当变化方向不利时，原分支保留梯度。优势为 0 时两个分支都为 0。
 
 ### 3.3 梯度的分段性
 
+固定分母和优势，每个样本在折点以外的策略梯度为
+
 $$
-\frac{\partial L}{\partial\theta}=\hat A_t\cdot\frac{\partial\rho_t}{\partial\theta}\cdot\mathbb{1}[\text{clip 未触发}]
+\nabla_\theta L_t=
+\begin{cases}
+0 & \hat A_t>0,\ \rho_t>1+\epsilon \ \text{或}\ \hat A_t<0,\ \rho_t<1-\epsilon,\\
+\hat A_t\,\rho_t\,\nabla_\theta\log\pi_\theta(a_t\mid s_t)&\text{其他情况}.
+\end{cases}
 $$
 
-clip 触发且在"过度改进"方向时梯度 = 0，该样本本 epoch 不再更新。一个 batch 内有效样本随 epoch 逐渐减少（clip_fraction 上升），是隐式的自适应早停。实践中监控 `clip_fraction`，0.1~0.3 健康。
+边界处两个分支等值，折点上的导数取法取决于实现。即使策略项进入平坦区，其他样本、共享骨干的价值梯度、熵或优化器动量仍可改变概率。
+
+**怎么看 clip fraction**。若统计比值越界的比例，上表四行都越界。若统计裁剪分支严格压低收益的比例，只有第一、三行满足。排查时先确认记录的是哪一种，再结合 KL、优势符号和回报判断。
 
 ### 3.4 多 epoch 复用
 
@@ -82,7 +87,7 @@ $$
 L^{PPO}(\theta)=\underbrace{-L^{CLIP}(\theta)}_{\text{actor}}+\underbrace{c_v\,L^{VF}(\theta)}_{\text{critic}}\underbrace{-c_e\,S[\pi_\theta]}_{\text{entropy bonus}}
 $$
 
-- $L^{VF}=(V_\phi(s_t)-\hat G_t)^2$，critic 回归（$\hat G_t=V_\phi+\hat A$，[[GAE]]）；
+- $L^{VF}=(V_\phi(s_t)-\hat G_t)^2$，critic 回归（$\hat G_t=V_{\rm old}+\hat A_{\rm raw}$，优势标准化前先固定目标，[[GAE]]）；
 - $S[\pi_\theta]$ 是 [[entropy bonus]]，鼓励探索；
 - $c_v\approx0.5$，$c_e\approx0.01$（LLM-RL 常更小或 0）；
 - actor 项取负：因优化器做梯度下降，而要**最大化** $L^{CLIP}$。
@@ -95,79 +100,66 @@ RLHF 里 $a_t$ 是 token，$\pi_\theta(a_t|s_t)$ 是 LLM 在 prompt+已生成前
 
 ### 4.1 从 importance sampling 推 surrogate
 
-目标 $J(\theta)=\mathbb{E}_{a\sim\pi_\theta}[A^{\pi_{old}}(s,a)]$，样本是 $\pi_{\theta_{old}}$ 采的，importance weighting：
+先固定状态 $s$，假设新策略可能选择的动作在旧策略下概率均为正。把求和中每一项乘除同一个旧概率：
 
 $$
-J(\theta)=\mathbb{E}_{\pi_{old}}\left[\frac{\pi_\theta}{\pi_{old}}A^{\pi_{old}}\right]=\mathbb{E}_{\pi_{old}}[\rho_t\,\hat A_t]
+\sum_a\pi_\theta(a\mid s)A^{\pi_{\rm old}}(s,a)
+=\sum_a\pi_{\rm old}(a\mid s)\rho(s,a)A^{\pi_{\rm old}}(s,a).
 $$
 
-这就是 $L^{IS}=\mathbb{E}[\rho\hat A]$。问题：$\rho$ 无界，漂移大时方差爆且高估改进 → PPO 用 clip 压住。
+同理可得 $\mathbb E_{a\sim\pi_{\rm old}}[\rho]=1$。用样本优势代替真实优势、对旧策略访问到的状态做平均，得到未裁剪的代理目标。单步比值没有校正整条轨迹的状态访问分布。
 
 ### 4.2 clip 与 KL 约束的近似关系
 
-TRPO：$\max\mathbb{E}[\rho\hat A]$ s.t. $\mathbb{E}[\text{KL}(\pi_{old}\|\pi_\theta)]\le\delta$。PPO 用 clip 近似该约束：$\rho=1+\delta'$ 小扰动下 $\text{KL}\approx\mathbb{E}[\delta'^2/2]\approx\epsilon^2/2$。$\epsilon=0.2$ → KL 约 0.02，与 TRPO 常用 $\delta=0.01\sim0.05$ 同量级。这是"clip ≈ KL 约束"的近似依据，但 $\rho$ 远端时两者不等价，PPO 在大更新时单调性弱于 TRPO，靠 target_kl 早停补足。
+令 $\rho=1+u$，在同一状态下假设两个策略支持集相同且 $|u|$ 一致很小。由 $-\log(1+u)\approx-u+u^2/2$ 和 $\mathbb E_{\rm old}[u]=0$ 得
+
+$$
+D_{\rm KL}(\pi_{\rm old}\Vert\pi_\theta)\approx \tfrac12\mathbb E_{\rm old}[u^2].
+$$
+
+右侧需要所有动作实际变化的二阶矩。$\epsilon$ 只规定代理项的分段位置，所以不能从 $\epsilon=0.2$ 推出 KL 为 0.02。若需要进一步限制本批漂移，可监控近似 KL 并提前结束更新。
 
 ## 5. 代码示例
 
+Python 3、PyTorch 2.8，CPU 已核对四个目标值和损失对当前动作对数概率的导数。这里直接构造概率，不运行训练。完整的采样、GAE、价值损失、熵与多轮更新示例在 [[强化学习CPU实验]]。
+
 ```python
-import torch, torch.nn as nn
+import torch
 
-class AC(nn.Module):
-    def __init__(s,o,n): super().__init__(); s.a=nn.Sequential(nn.Linear(o,64),nn.Tanh(),nn.Linear(64,n)); s.c=nn.Sequential(nn.Linear(o,64),nn.Tanh(),nn.Linear(64,1))
-    def pi(s,x): return torch.distributions.Categorical(logits=s.a(x))
-    def v(s,x): return s.c(x).squeeze(-1)
-
-ac=AC(4,2); opt=torch.optim.Adam(ac.parameters(),3e-3); gamma=0.99; lam=0.95; eps=0.2; K=4
-
-# rollout(简化)
-S=torch.randn(256,4); A=torch.randint(0,2,(256,)); R=torch.zeros(256); R[A==1]=1.0
-SN=torch.randn(256,4)
-
-# 1) GAE(用旧 critic 算,全程不变)
-with torch.no_grad():
-    Vs=ac.v(S); Vn=ac.v(SN); deltas=R+gamma*Vn-Vs
-    adv=torch.zeros_like(deltas); adv[-1]=deltas[-1]
-    for t in reversed(range(255)): adv[t]=deltas[t]+gamma*lam*adv[t+1]
-    ret=Vs+adv
-    adv=(adv-adv.mean())/(adv.std()+1e-8)
-
-# 2) PPO 多 epoch
-logp_old=ac.pi(S).log_prob(A).detach()           # ρ_old 快照,必须 detach
-for _ in range(K):
-    d=ac.pi(S); logp=d.log_prob(A)
-    ratio=(logp-logp_old).exp()                    # ρ = π_θ/π_old
-    surr1=ratio*adv; surr2=torch.clamp(ratio,1-eps,1+eps)*adv
-    actor_loss=-torch.min(surr1,surr2).mean()      # 最大化 L^CLIP → 取负
-    critic_loss=((ac.v(S)-ret.detach())**2).mean()
-    loss=actor_loss+0.5*critic_loss-0.01*d.entropy().mean()
-    opt.zero_grad(); loss.backward(); opt.step()
+new = torch.tensor([0.30, 0.14, 0.14, 0.30], dtype=torch.float64).log().requires_grad_()
+old = torch.full_like(new, 0.20).log()
+adv = new.new_tensor([2., 2., -2., -2.])
+ratio = (new - old.detach()).exp()
+gain = torch.minimum(ratio * adv, ratio.clamp(0.8, 1.2) * adv)
+loss = -gain.mean()
+loss.backward()
+assert torch.allclose(gain, new.new_tensor([2.4, 1.4, -1.6, -3.0]))
+assert torch.allclose(new.grad, new.new_tensor([0., -0.35, 0., 0.75]))
 ```
 
 > [!tip] 工程要点
-> - `logp_old` 必须 detach / 存标量，是 $\pi_{\theta_{old}}$ 快照，更新周期内不变。
-> - `adv` 与 `ret` 都 detach，防 actor/critic 梯度互窜。
-> - 数值稳定：`ratio = (logp-logp_old).exp()`，logp 差大时可 `clamp(logp-logp_old,-10,10).exp()`。
+> 本轮旧概率固定，策略项使用停止梯度的优势，价值目标在优势标准化前构造。先查首轮比值、动作对齐和非有限值。若对 log 比值额外限幅，需要单独记录，因为它会改变目标及梯度。
 
 ## 6. 与其他知识点的关系
 
 - **上游**: [[REINFORCE]]（策略梯度骨架）、[[advantage function]]（$\hat A$）、[[GAE]]（$\hat A$ 估计）、[[Actor-Critic]]（critic 提供 $V$）、importance sampling（$\rho$）。
 - **下游**: RLHF 的 PPO 内核、verl/TRL/DeepSpeed-Chat 实现、[[KL penalty与KL control]]（clip 外的第二道闸）、[[entropy bonus]]（loss 第三项）。
 - **对比**:
-  - **PPO vs TRPO**：TRPO 用 KL 硬约束+二阶求解，单调性严格但慢；PPO 用 clip 软约束+一阶 SGD，单调性近似但快、易调，工业主流。
+  - **PPO vs TRPO**。前者可用一阶优化更新裁剪目标，后者显式考虑 KL 约束。
   - **PPO vs REINFORCE**：REINFORCE 严格 on-policy 用一次、无 clip；PPO 多 epoch 复用+clip 防漂移。
-  - **PPO vs [[DPO]]**：DPO 把 RLHF 重写成监督损失，隐式含 KL 与 reward；PPO 显式 rollout + clip + KL。
-  - **clip vs KL penalty**：clip 是硬截断（梯度归零），KL penalty 是软惩罚；PPO 常二者并用。
+  - **PPO vs [[DPO]]**：DPO 把 RLHF 重写成监督损失，隐式含 KL 与 reward；PPO-Clip 使用 rollout 和裁剪目标，参考 KL 可另配。
+  - **clip vs KL penalty**。裁剪作用于采样动作的代理项，KL 衡量分布差异，需另查参考对象和采样分布。
 
 ## 7. 常见误区
 
-1. **`logp_old` 没 detach**：$\pi_{\theta_{old}}$ 应冻结，若随 $\theta$ 变，$\rho$ 恒为 1，clip 失效，PPO 退化成 REINFORCE 且多 epoch 会爆。
+1. **分母没冻结**。若两端使用同一带梯度的计算路径，`exp(new-new)` 恒为 1，导数也为 0。若每轮重设 `old=new.detach()`，导数仍存在，但比值无法反映从采样快照以来的变化。
 2. **符号反**：$L^{CLIP}$ 要最大化，优化器做梯度下降 → actor loss 取负。漏负号越训越差。
-3. **advantage 没 detach**：$\hat A$ 给 actor 时若带 critic 梯度，actor 会去最小化 $V$。
-4. **min 方向搞反**：min 在原值与 clip 值间取较小，提供悲观下界。误写成 max 会高估改进、策略跑飞。
-5. **$\hat A$ 每 epoch 用当前 critic 重算**：错。$\hat A$ 是 rollout 时用旧 critic 算好的，全程不变；每 epoch 只重算 $\rho$。
+3. **advantage 没 detach**。策略损失会沿价值估计反传，混入额外梯度。
+4. **min 方向搞反**。改用 max 会取更乐观的分支，失去有利方向的收益上限。
+5. **更新目标漂移**。本例固定旧概率、优势和价值目标，各轮重算当前策略与当前价值。
 6. **clip 只截 $\rho$ 再乘 $\hat A$**：错。应是 $\min(\rho\hat A,\text{clip}(\rho)\hat A)$，否则丢"倒退方向仍修正"的保护。
-7. **$K$ 过大**：LLM-RL $K>4$ 时 clip_fraction 飙升、样本失真，常取 2~4 并配合 target_kl 早停。
-8. **LLM-RL 把 ratio 算成序列级**：应是 token 级 ratio，每个 token 一个 $\rho_t$；序列级丢细粒度信用分配。
+7. **同一批更新次数过多**。监控实际 KL、各分支比例和独立评估，单个固定轮数不适用于所有任务。
+8. **概率单位混淆**。本文逐 token 计算比值。序列级目标另有定义和归约规则，见 [[token-level与sequence-level objective]]。
 
 ---
 相关: [[整体目录#15. PPO（核心）|PPO]]、[[REINFORCE]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[Actor-Critic]]、[[DPO]]

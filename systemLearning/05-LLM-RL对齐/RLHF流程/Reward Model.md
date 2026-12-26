@@ -6,24 +6,13 @@
 
 ## 1. 一句话定义
 
-**Reward Model（RM，奖励模型）** 是 RLHF 的**第二阶段**：训练一个**标量打分函数** $r_\phi(\text{prompt},\text{response})\in\mathbb{R}$，让它的分数**反映人类偏好**——给定一个 prompt 与一条 response，输出"这条回答有多好"。训练方法是**从人类偏好对（preference pairs）学习**：数据是 $(x, y_c, y_l)$（$y_c$ chosen 偏好胜出、$y_l$ rejected 落败），用 **Bradley-Terry 模型**建模 $P(y_c\succ y_l|x)=\sigma(r_\phi(x,y_c)-r_\phi(x,y_l))$，损失 $-\log\sigma(r_\phi(x,y_c)-r_\phi(x,y_l))$。RM 训好后作为 [[PPO optimization]] 的 reward 函数，把"人类觉得哪个好"变成可微、可优化的标量信号；也是 [[DPO]] 推导的隐含前提（DPO 证明 RLHF 目标有闭式解，从而绕过显式 RM）。
-
-> [!note] 一句话直觉
-> 人类偏好是模糊的"A 比 B 好"，PPO 需要的是"这条回答 0.73 分"的标量。RM 就是把"偏好对"翻译成"打分器"的桥梁：拿成对比较数据训一个网络，让它给 chosen 打高分、rejected 打低分，训完就能对任意新回答打分。PPO 拿这个分数当 reward 去优化 actor。RM 的本质是"把人类偏好蒸馏成一个标量函数"。
+**奖励模型（Reward Model，RM）** 给定输入和回答，输出标量 $r_\phi(x,y)$。在 [[RLHF (PPO)]] 的常用流程里，先用偏好对学习评分函数，再冻结它，为策略新生成的回答打分。
 
 ## 2. 为什么需要它（动机与背景）
 
-[[SFT]] 之后模型能听指令，但"哪个回答更好"还需对齐：同一 prompt 不同回答，哪个更安全/有用/诚实？直接用 PPO 需要**标量 reward**（策略梯度要 $\hat A$、要 $G_t$，都需 reward 数值）。但人类只能给**相对偏好**（"A 比 B 好"），给不了绝对分数。两个鸿沟：
+同一道题往往有多种合理回答。人可以直接评分，也可以比较两份回答。成对比较减少了不同标注者统一绝对评分刻度的需求。奖励模型将这些比较推广到新回答，让 [[PPO optimization]] 能批量获取反馈。
 
-1. **偏好是相对的，PPO 要绝对的**：人类能比较，但不会给"A=0.83、B=0.41"这种绝对分。需要把相对偏好转成绝对标量。
-2. **PPO 要可微、可泛化的 reward**：不能每次 PPO 更新都问人。需要一个学好的函数，对新 response 自动打分。
-
-RM 解决这两点：
-- 用 **Bradley-Terry** 把"偏好对"建模成"分数差的 sigmoid"（相对→绝对，BT 假设下分数差决定偏好概率）；
-- 训一个**神经网络** $r_\phi$，泛化到未见过的 response，可批量打分；
-- PPO 阶段把 $r_\phi(x,y)$ 当 reward 用（[[PPO optimization]] §3.8）。
-
-RM 是 RLHF 的"偏好翻译器"，质量直接决定 RLHF 上限。RM 偏了，PPO 越优化越偏（[[reward hacking]]）。这也是 [[DPO]] 的动机之一——DPO 证明可绕过显式 RM，直接在偏好数据上训，避免 RM 的偏差与工程成本。
+策略更新需要能计算所选动作的对数概率梯度，打分过程本身可以不可微。若任务可以直接检查结果，[[verifier与function reward]] 也能提供奖励，无需单独拟合网络。
 
 ## 3. 核心概念详解
 
@@ -54,7 +43,7 @@ $$
 - $r_c=r_l$ → $P=0.5$，平手；
 - 分数差越大，偏好概率越接近 1。
 
-BT 是 RM 把"相对偏好"变成"绝对分数"的关键假设——它把"哪个好"建模成"分数差的 sigmoid"。**局限**：传递性假设在多维/噪声偏好下失准，详见 §4.3。
+若优选高出 $\ln 3$ 分，预测偏好概率为 $3/(3+1)=0.75$。对同一题的两个分数同时加 10，概率不变。它衡量比较关系，不能直接把原始分数当成答对概率。传递性假设见 §4.3。
 
 ### 3.3 RM 损失（pairwise ranking loss）
 
@@ -139,17 +128,11 @@ BT 假设偏好可传递（$A>B,B>C\Rightarrow A>C$）。但人类偏好有时�
 
 ### 4.4 RM 分数的尺度不定
 
-即 §3.3 callout 所述的**平移自由度**（$r\to r+C$ 不改变损失）：不影响相对排序与 advantage（advantage 减 baseline 后平移消去），但 PPO 用时需配合 [[reward normalization]]（除 running std）稳尺度。
+对同一输入的所有回答加上常数 $C(x)$，分差消去这一项。乘以常数则会改变 sigmoid 的输入和预测概率。组内中心化会抵消共同平移，跨题聚合时仍需检查奖励尺度与 [[reward normalization]]。
 
 ### 4.5 从 RM 到 PPO reward
 
-PPO 阶段，每条 response 的 reward：
-
-$$
-R(x,y)=r_\phi(x,y)-\beta\,\text{KL}\bigl(\pi_\theta(\cdot|x)\big\|\pi_{\text{ref}}(\cdot|x)\bigr)
-$$
-
-（[[KL penalty与KL control]] §3.3）。然后 $R$ 进 [[GAE]] 倒推 token 级 advantage。RM 是 $R$ 的主体，KL 是约束项。
+在一种常见实现中，采样分布就是策略 $\pi$，每个动作的奖励先扣 $\beta\log[\pi(a_t\mid s_t)/\pi_{\rm ref}(a_t\mid s_t)]$，最后一个有效位置再加 $r_\phi(x,y)$。这些样本奖励进入 [[GAE]]。在上述采样条件下，对动作求期望才得到相应方向的 KL，单个对数比可以为负。若实际行为策略另有版本或采样过滤，需核对 [[rollout train reference logprob一致性]] 与 [[KL penalty与KL control]]。
 
 ## 5. 代码示例
 
@@ -247,7 +230,7 @@ Anthropic Constitutional AI：用 AI（更强模型或宪法规则）生成偏�
 1. 用 AI 对 response 两两比较打偏好（"哪个更helpful/安全"）；
 2. 拿 AI 偏好训 RM；
 3. PPO 用该 RM。
-成本大降、规模化，但 RM 偏差继承自裁判 AI（"AI 偏好放大"）。详见 RLAIF（待展开）。
+成本大降、规模化，但 RM 偏差继承自裁判 AI（"AI 偏好放大"），需另设人工评估。
 
 ### 8.5 RM 的评估
 

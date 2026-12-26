@@ -5,8 +5,8 @@
 
 ## 1. 一句话定义
 
-**baseline（基线）** 是策略梯度里**与动作 $a$ 无关、只依赖状态 $s_t$（或常量）的项 $b(s_t)$**，从 return $G_t$ 中减去后作为权重：$\nabla_\theta J=\mathbb{E}[\sum_t\nabla\log\pi_\theta(a_t\mid s_t)(G_t-b(s_t))]$。它**不改变梯度的期望**（无偏），但若取 $b\approx V^\pi(s_t)$ 能**大幅降低梯度方差**——从 [[REINFORCE]] 演进到 [[Actor-Critic]]/[[advantage function]] 的关键一步。
-**baseline（基线）** 是策略梯度中从回报 $G_t$ 减去的参考值。给定状态时，若基线与当前动作独立，并在策略损失中停止对基线求导，就能保留 on-policy score 估计的期望。选得合适可以降方差，见 [[REINFORCE]]、[[Actor-Critic]]。
+**baseline（基线）** 是策略梯度中从回报 $G_t$ 减去的参考值。给定状态时，若基线与当前动作独立，并在策略损失中停止对基线求导，就能保留 on-policy 策略梯度估计的期望。选得合适可以降方差，见 [[REINFORCE]]、[[Actor-Critic]]。
+
 ## 2. 为什么需要它
 
 [[REINFORCE]] 用 $G_t$ 作权重，问题：
@@ -21,7 +21,7 @@
 
 ### 3.1 合法条件
 
-$b$ 必须**不依赖 $a_t$**（可依赖 $s_t$、$\theta$、可是常量）。若依赖 $a_t$，$\mathbb{E}[\nabla\log\pi\cdot b]\ne0$，引入偏差。
+使 $\mathbb{E}[\nabla\log\pi\cdot b\mid s_t]=0$ 的一个充分条件是，给定状态时 $b$ 与当前动作独立。若直接使用依赖动作的值，通常会引入偏差。
 
 合法形式：$b(s_t)$、$b(s_t;\phi)$（参数化）、常数 $b$、$b(\tau_{<t})$（历史但不含 $a_t$ 之后）。
 
@@ -31,9 +31,11 @@ $b$ 必须**不依赖 $a_t$**（可依赖 $s_t$、$\theta$、可是常量）。�
 
 ### 3.3 参数化 baseline（value network）
 
-$V^\pi$ 未知，用神经网络 $V_\phi(s)$ 逼近（见 [[value network]]）。此时策略梯度变成：
+$V^\pi$ 未知，用神经网络 $V_\phi(s)$ 逼近（见 [[value network]]）。对从起点折扣的目标 $J=\mathbb E[G_0]$，$G_t$ 从第 $t$ 步重新折扣，故补上 $\gamma^t$ 后得：
 
-$$\nabla_\theta J=\mathbb{E}\left[\sum_t\nabla\log\pi_\theta(a_t\mid s_t)(G_t-V_\phi(s_t))\right]$$
+$$
+\nabla_\theta J=\mathbb{E}\left[\sum_t\gamma^t\nabla\log\pi_\theta(a_t\mid s_t)(G_t-V_\phi(s_t))\right]
+$$
 
 这就是 **Actor-Critic** 的雏形（actor 学 $\pi_\theta$、critic 学 $V_\phi$）。$G_t-V_\phi$ 是 advantage 的 MC 估计。
 
@@ -41,10 +43,10 @@ $$\nabla_\theta J=\mathbb{E}\left[\sum_t\nabla\log\pi_\theta(a_t\mid s_t)(G_t-V_
 
 | 形式 | 来源 | 效果 |
 |---|---|---|
-| 常数 $b$ | batch 内 returns 均值 | 简单，减部分方差 |
-| $V_\phi(s_t)$ | critic 网络 | 最常用，接近最优 |
-| batch mean | 每 minibatch 归一化 returns | 工程小技巧 |
-| 同状态其他动作 return | 留一法 | 更优但贵 |
+| 常数 $b$ | 采样前确定的历史均值 | 简单，无法适应不同状态 |
+| $V_\phi(s_t)$ | 采样前固定的 critic 网络 | 估计状态下的平均回报 |
+| batch mean | 同批样本的回报均值 | 含自身回报，需检查偏差 |
+| 同状态其他采样的 return | 留一法 | 其他样本条件独立时可消除自包含项 |
 
 ## 4. 数学原理
 
@@ -52,11 +54,13 @@ $$\nabla_\theta J=\mathbb{E}\left[\sum_t\nabla\log\pi_\theta(a_t\mid s_t)(G_t-V_
 
 对任何 $b(s_t)$（不含 $a_t$）：
 
-$$\begin{aligned}
+$$
+\begin{aligned}
 \mathbb{E}_{a\sim\pi_\theta}[b(s_t)\nabla_\theta\log\pi_\theta(a_t\mid s_t)]
 &= b(s_t)\sum_a\pi_\theta(a\mid s_t)\frac{\nabla_\theta\pi_\theta(a\mid s_t)}{\pi_\theta(a\mid s_t)}\\
 &= b(s_t)\sum_a\nabla_\theta\pi_\theta(a\mid s_t)=b(s_t)\nabla_\theta 1=0
-\end{aligned}$$
+\end{aligned}
+$$
 
 故 $\mathbb{E}[\nabla\log\pi\,(G_t-b)]=\mathbb{E}[\nabla\log\pi\,G_t]$，期望不变。
 
@@ -69,13 +73,15 @@ $$\begin{aligned}
 
 ### 4.3 与 advantage 的关系
 
-$$A^{\pi_\theta}(s_t,a_t)=Q^{\pi_\theta}(s_t,a_t)-V^{\pi_\theta}(s_t)$$
+$$
+A^{\pi_\theta}(s_t,a_t)=Q^{\pi_\theta}(s_t,a_t)-V^{\pi_\theta}(s_t)
+$$
 
-用 $G_t$ 作 $Q^\pi$ 的 MC 估计，则 $G_t-V^\pi(s_t)\approx A^\pi$。**减 baseline = 用 advantage**。
+用完整回报估 $Q^\pi$，减去真实状态价值时 $\mathbb E[G_t-V^\pi(s_t)\mid s_t,a_t]=A^\pi(s_t,a_t)$。改用一般基线仍可保留策略梯度的期望，但不一定得到真实优势的无偏估计。
 
 ## 5. 代码示例
 
-以下为伪代码，假设完整回合已采集，值网络和 logprob 每步各返回一个标量。
+以下为伪代码，按采样步等权演示，假设完整回合已采集，值网络和 logprob 每步各返回一个标量。
 
 ```python
 # Actor-Critic 骨架：critic 即 baseline
@@ -97,7 +103,7 @@ loss = actor_loss + 0.5*critic_loss
 ## 6. 与其他知识点的关系
 
 - **上游**: [[REINFORCE]]（baseline 是它的改进）、[[return与reward]]、[[policy与value function]]。
-- **下游**: [[advantage function]]（$G-V=A$）、[[Actor-Critic]]（critic=baseline）、[[value network]]、[[variance reduction]]、[[PPO clipped objective]]、[[GAE]]。
+- **下游**: [[advantage function]]（用 $G-V$ 估计优势）、[[Actor-Critic]]（critic=baseline）、[[value network]]、[[variance reduction]]、[[PPO clipped objective]]、[[GAE]]。
 - **对比**：
   - **baseline vs bias**：合法 baseline 无偏；只有依赖 $a_t$ 的"baseline"才引入偏差。
   - **baseline vs reward shaping**：shaping 改 reward（可能改最优策略），baseline 改梯度权重（不改期望、不改最优）。
@@ -106,8 +112,8 @@ loss = actor_loss + 0.5*critic_loss
 
 ## 7. 常见误区与易错点
 
-1. **baseline 依赖 $a_t$** → 引入偏差，梯度期望改变。必须不含 $a_t$。
-2. **把 $V$ 当 baseline 却没 detach**：critic 梯度混进 actor loss。`adv = (G - V).detach()` 或分开优化器。
+1. **直接减去动作相关项**。若没有额外修正，可能改变梯度期望。
+2. **让策略损失沿估值反传**。用 `adv = (G - V).detach()`，分开优化器本身不会切断这条计算路径。
 3. **以为 baseline 改变最优策略**：合法 baseline 不改期望，最优策略不变；只改方差。
 4. **baseline 学得不好还硬用**：$V_\phi$ 估偏差大时减方差效果打折，需 critic 收敛后再信 advantage。
 5. **常数 baseline 当万能**：常数只减全局均值偏移，不减状态相关方差；状态相关 baseline（$V_\phi$）才强。
@@ -117,9 +123,9 @@ loss = actor_loss + 0.5*critic_loss
 
 **control variate 视角**：baseline 是 **control variate**（控制变量）方法的特例——用与 $a$ 无关的已知量减方差，是蒙特卡洛方差缩减的经典工具，RL 里专门化成 $V^\pi$。
 
-**LLM-RL 的角色**：RLHF 的 PPO 里 critic（value model）就是 baseline，advantage = return - critic。KL 惩罚项也可视作"把参考策略当 baseline"的连续版（见 [[KL penalty与KL control]]）。
+**LLM-RL 的角色**。PPO 中 critic 可作状态基线。[[KL penalty与KL control]] 中的采样 log-ratio 随动作而变，将其加入奖励会改变优化目标。
 
-**没有 critic 时**：用 batch 内 returns 均值 $\bar G$ 当常数 baseline 也行：`adv = G - G.mean()`。简单但不状态自适应，仅比裸 REINFORCE 略好。
+**没有 critic 时**。同一状态独立采样 $n>1$ 次，令 $\bar G_{-i}$ 为其余 $n-1$ 条的平均回报。把 $\bar G=(G_i+(n-1)\bar G_{-i})/n$ 代入得 $G_i-\bar G=(1-1/n)(G_i-\bar G_{-i})$。同批均值会把留一法的信号缩小，$n=1$ 时减自身直接归零。`detach()` 只切断计算图，不能消除统计依赖。
 
 ---
 相关: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]、[[REINFORCE]]、[[advantage function]]、[[Actor-Critic]]、[[value network]]、[[variance reduction]]、[[GAE]]、[[PPO clipped objective]]

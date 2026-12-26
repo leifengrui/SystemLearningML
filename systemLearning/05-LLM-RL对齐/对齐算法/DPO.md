@@ -50,7 +50,8 @@ $$
 \mathcal{L}_{\text{DPO}}(\theta)=-\log\sigma\!\Bigl(\beta\log\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)}-\beta\log\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}\Bigr)
 $$
 
-读法：让 $\pi_\theta$ 相对 $\pi_{\text{ref}}$ **提升 chosen $y_w$ 的概率、压低 rejected $y_l$ 的概率**，比值差越大 loss 越小。
+[原论文式 (7)](https://arxiv.org/pdf/2305.18290#page=4) 要增大的是优选相对于落选的对数概率差，再扣除参考模型对应的差。当策略与参考一致，差为零，损失为 $\ln 2$。若优选与落选的概率分别从 0.20、0.10 变成 0.18、0.06，比值从 2 变成 3，固定参考下损失仍下降。两份回答的绝对概率可以同时下降。
+
 - $\beta$：温度，控制偏离 $\pi_{\text{ref}}$ 的强度（类比 [[KL penalty与KL control]] 的 β）；
 - $\pi_{\text{ref}}$：冻结的 SFT 模型，KL 锚点；
 - 无 RM、无 critic、无 rollout：只需偏好对 + 两次前向（$\pi_\theta$ 与 $\pi_{\text{ref}}$ 各算 $y_w, y_l$ 的 logp）。
@@ -89,7 +90,7 @@ $$
 | rollout | ✅ 在线生成 | ❌ 无 |
 | RM | ✅ 需训 | ❌ 隐式（用 $\pi_\theta$ 表出） |
 | 数据 | prompt + 在线采样 | 偏好对 $(x,y_w,y_l)$ |
-| 算力 | 高（4× SFT 显存 + 生成） | 低（~SFT） |
+| 算力 | 需生成、评分和价值更新 | 低（~SFT） |
 | 探索 | ✅ 能学偏好外行为 | ❌ 离线固定 |
 | 稳定性 | 易 reward hacking/KL explosion | 较稳，但易过拟合偏好 |
 | 超参 | β/K/ε/lr 多 | β/lr 少 |
@@ -187,6 +188,8 @@ $$
 
 ## 5. 代码示例
 
+随机生成等长输入和偏好对，仅演示损失计算。首个回答 token 的预测来自最后一个输入位置。变长输入还要按真实长度屏蔽填充，见 [[rollout train reference logprob一致性]]。
+
 ```python
 import torch, torch.nn as nn, torch.nn.functional as F, copy
 
@@ -199,7 +202,7 @@ class LM(nn.Module):
     def logp(s, x, y):
         """算 log π(y|x) = Σ_t log π(y_t | x + y_{<t})(teacher forcing)"""
         ctx = torch.cat([x, y[:, :-1]], 1)            # 输入:prompt + y 前缀
-        logits = s(ctx)                                # (B, T, V)
+        logits = s(ctx)[:, x.size(1)-1:]               # 首个回答由最后一个 prompt 位置预测
         logp = F.log_softmax(logits, -1).gather(-1, y.unsqueeze(-1)).squeeze(-1)  # (B, T_y)
         return logp.sum(-1)                            # Σ_t -> (B,) 序列级 logp
 
@@ -231,8 +234,8 @@ for ep in range(3):
         # 监控
         with torch.no_grad():
             acc = (margin > 0).float().mean()         # 偏好准确率
-            kl = (logp_w - ref_w).abs().mean()        # 偏离 ref 的程度(近似 KL)
-    print(f"ep{ep} loss={loss:.3f} acc={acc:.2f} drift={kl:.2f}")
+            drift = (logp_w - ref_w).abs().mean()     # 优选样本的绝对对数概率差，不是 KL
+    print(f"ep{ep} loss={loss:.3f} acc={acc:.2f} drift={drift:.2f}")
 
 print("DPO 训练完成:π_SFT -> π_θ(对齐后),无 RM 无 rollout")
 ```

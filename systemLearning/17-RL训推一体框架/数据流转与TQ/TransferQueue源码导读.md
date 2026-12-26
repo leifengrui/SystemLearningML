@@ -52,5 +52,14 @@
 
 **验证范围**。以上为两个固定 tag 的静态调用链。没有运行 Ray 集群、存储后端或吞吐压测。[[AsyncFlow论文全文中文翻译]] 介绍分离控制与数据流的设计背景，具体调度和版本规则以对应实现为准。
 
+## 5. 同样叫 TQ，谁决定可以取数
+
+| 实现 | 组和字段的判定位置 | 排查时先问 |
+|---|---|---|
+| 本文的 verl V1 与独立 TQ | ReplayBuffer 按 prompt、会话及状态选组，控制器和存储按键与字段交付数据 | 选中了哪些 UID，取回了哪些字段，何时清理 |
+| [[AsyncFlow一题多答与训练排障]] 中的公开 recipe | 自带 [Manager](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/utils/transfer_queue/tq_mgr.py#L335-L380) 根据消费者的必需列、已领取行、版本条件和 `get_n_samples` 选择索引 | 是哪一个消费者在等，它要求几行、需不需要整组、实际返回了几行 |
+
+两者都要分开记录“已经选中、已经读回、已经训练、已经清理”。例如把已领取行数报成训练吞吐，会把分片抓取失败、训练前等待及后续重试都算入成功量。
+
 ---
 相关: [[verl V1架构与训练流程]]、[[V1 async trainer]]、[[verl V1 Worker与执行引擎]]、[[RL角色拓扑]]、[[synchronous与asynchronous rollout]]、[[DAPO动态采样与AsyncFlow实现对照]]

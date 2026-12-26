@@ -85,6 +85,8 @@ def dynamic_sampling_batch(prompts, g_size, target_n, rollout_fn, verifier):
 
 源码位置： [DAPO 过滤与补采](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/dapo/dapo_ray_trainer.py#L250-L294) · [Advantage worker](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/workers/advantage_worker.py#L78-L84) · [ActorTrain 配置](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/workers/actor_train_worker.py#L94-L119) · [额度归还](https://github.com/verl-project/verl-recipe/blob/81d782765e6ddcd3d0371d64acee3a1d5645ef73/async_flow/workers/actor_train_worker.py#L225-L239)
 
+**过滤与整组取数分开判断。** 同一道题四条奖励全为 1，四条都到齐就可通过整组完整性检查，但按二元正确率过滤应拒绝。反过来，只返回两条、一对一错，暂时有方差也不能替代四条完整记录。按行取数、训练端的全局预检和每个 rank 的额度折算见 [[AsyncFlow一题多答与训练排障]]。
+
 ## 6. 一个容易混淆的差异
 
 论文的过滤单位是 $G$ 条回答组成的 prompt-group，二元正确率要求 `0 < correct_count < G`。公开 DAPO recipe 与 verl 主库 V1 都使用**配置指标的组内标准差**并保留单轨迹组，这个实现特例不代表论文原式能对单轨迹组产生相对优势。

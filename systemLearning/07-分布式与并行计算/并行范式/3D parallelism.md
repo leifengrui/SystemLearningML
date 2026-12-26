@@ -6,330 +6,196 @@
 
 ## 1. 一句话定义
 
-**3D parallelism（三维并行）** = [[Data Parallel|DP]] + [[Tensor Parallel|TP]] + [[Pipeline Parallel|PP]] 三种并行范式的**组合**：DP 切数据、TP 切层内、PP 切层间，三维正交，使任意大模型能跨任意多卡/节点训练。每维匹配不同通信层次——**TP 用节点内 NVLink（每层 AllReduce 激活）**、**PP 用节点间 IB（stage 间点对点）**、**DP 用节点间 IB（反向后 AllReduce 梯度）**。rank 组织为 3D 网格 $(D\times T\times P)$，每卡显存 $\sim1/(D\cdot T\cdot P)$ 模型。再加 ZeRO 切优化器状态，训万亿参数可行。它是大模型训练（Megatron-LM/DeepSpeed）的标准架构，[[policy training (PT)]] 的并行底座。
+**三维并行**把同一训练任务放在 $D\times T\times P$ 个进程上。[[Data Parallel|DP]] 分数据，[[Tensor Parallel|TP]] 切层内矩阵，[[Pipeline Parallel|PP]] 分配层段。算批量先数独立数据副本，算显存先看每份模型状态到底存了几份。
 
 > [!note] 三维度的分工
-> | 维度 | 切什么 | 通信 | 层次 | 适合 |
-> |---|---|---|---|---|
-> | **DP** | 数据 | AllReduce 梯度 | 节点间 IB | 提吞吐 |
-> | **TP** | 层内权重 | AllReduce 激活 | 节点内 NVLink | 单层大 |
-> | **PP** | 层段 | 点对点激活 | 节点间 IB | 层多 |
-> 三维正交，通信不冲突（不同集合通信域）。
+> | 维度 | 每个 rank 负责的部分 | 典型通信 |
+> |---|---|---|
+> | DP | 一批中的不同样本，同一份模型分片 | 梯度归约，分片时还需收集参数 |
+> | TP | 同一层的部分注意力头或中间通道 | 层内合并部分和、传递梯度 |
+> | PP | 连续若干层 | 相邻 stage 点对点传激活与激活梯度 |
+> | 可选的 CP | 同一长序列的部分 token | 注意力交换跨段所需的 K/V 或重分布张量 |
 
 ## 2. 为什么需要它（动机与背景）
 
-单一并行不够训超大模型：
-1. **TP 不够**：TP 受 NVLink 限（$\le8$），且节点数多时 TP 无法跨节点（慢）；
-2. **PP 不够**：PP 切层，但单层仍可能单卡装不下（需 TP 层内再切）；
-3. **DP 不够**：DP 每卡全模型，大模型单卡装不下（需 TP/PP 切模型）；
-4. **三维互补**：TP 切层内（节点内）、PP 切层间（跨节点）、DP 切数据（跨节点），覆盖所有显存维度 + 提吞吐；
-5. **互联匹配**：不同通信层次匹配不同并行维，避免慢互联拖累；
-6. **ZeRO 加成**：3D 切权重/激活/梯度，ZeRO 进一步切优化器状态，训万亿参数。
+单层矩阵放不下，先看 TP。层数多导致整段模型状态过大，考虑 PP 或在 DP 组内分片。长序列让激活占满显存，可考虑上下文并行（CP）或重计算。普通复制式 DP 让多份模型并行处理数据，增加 DP 副本不会缩小每份模型。每增加一种切分，也要为通信和调度付费。
 
 ## 3. 核心概念详解
 
 ### 3.1 三维度的正交组合
 
-模型参数 $P_{\text{total}}$、层 $L$、数据 batch $B$：
-- **TP（$T$ 卡）**：每层权重切 $T$ 份，每卡 $1/T$ 权重/层；
-- **PP（$P$ stage）**：层切 $P$ 段，每卡 $L/P$ 层；
-- **DP（$D$ 副本）**：模型复制 $D$ 份（每份是 TP+PP 的一个完整模型），各算不同数据。
+假设每个设备一个进程，使用独立的稠密模型并行轴，暂不考虑专家并行。若再把每条序列分成 $C$ 份，进程总数为 $N=DTP C$。一次更新每个 DP 副本累积 $m$ 个 microbatch、每个含 $b$ 条序列，则全局批量为 $Dbm$ 条。TP、PP、CP 协作处理这些序列，不能再拿它们的度数去除样本数。
 
-每卡显存：
-$$
-\text{mem}\approx\frac{P_{\text{total}}}{T\cdot P\cdot D}\text{（权重）}+\text{激活}+\frac{O_{\text{total}}}{T\cdot P\cdot D}\text{（优化器,无 ZeRO）}
-$$
-
-总并行度 $N=D\cdot T\cdot P$。
+CP 切上下文，参数通常在 CP 组内复制，梯度需汇总各段贡献。Megatron 的 sequence parallelism（SP）还可沿已有 TP 组分摊部分激活，此时不能再把 SP 当独立进程轴乘进去。见 [Megatron Core 并行策略](https://docs.nvidia.com/megatron/parallelism-guide)。
 
 ### 3.2 3D rank 网格
 
-rank 组织为 3D 网格 $(D, T, P)$：
-- 每卡有三个通信域：
-  - **TP 域**：同 DP/PP 坐标的 $T$ 卡（节点内）；
-  - **PP 域**：同 DP/TP 坐标的 $P$ 卡（跨节点）；
-  - **DP 域**：同 TP/PP 坐标的 $D$ 卡（跨节点）；
-- 三域集合通信互不干扰（不同 communicator）。
+以 $C=1$ 为例，进程坐标为 $(d,t,p)$。固定其中两项，只改变 $t$ 得 TP 组，只改变 $p$ 得 PP 组，只改变 $d$ 得 DP 组。若令 TP 最快变化，$\text{rank}=(dP+p)T+t$。同一 TP 组的编号连续，是否同机还要看启动器的设备映射。§5 用 512 个进程复算。
 
 ### 3.3 通信层次与互联映射
 
-各维通信类型、频率与互联要求的完整对比见下方解答的量化表。映射原则：**TP 节点内**（需最快互联，因每层通信）、**PP/DP 跨节点**（通信稀疏/中频，容忍 IB）。这使 3D 充分利用集群拓扑。
-
 > [!note] 解答：为什么 TP 每层都要通信，而且必须用最快的 NVLink？
->
-> 这是理解 3D 拓扑映射的核心问题，要分两层讲清：**为什么 TP 每层都通信** 和 **为什么这个通信对带宽/延迟最敏感、必须放节点内 NVLink**。
+> TP 往往优先放在低延迟、高带宽的互联域内。NVLink 是常见选择，跨机 TP 也能工作，如何放置要看实际拓扑和测量结果。
 >
 > ### 一、为什么 TP 每层都要通信
+> 以 [Megatron-LM 原论文第 4 页](https://arxiv.org/pdf/1909.08053#page=4) 的稠密 Transformer 为例。MLP 第一层按输出通道切，得到本地中间值 $h_i=\mathrm{GELU}(XA_i)$。第二层按输入通道切，各卡只能算出 $h_iB_i$。因为完整输出 $Y=\sum_i h_iB_i$，这时才需归约。注意力也可按头在本地做 QKV 投影和注意力，输出投影后再归约。
 >
-> [[Tensor Parallel|TP]] 把**单个层的权重**切开（如把一个 `nn.Linear` 的输出维度切到 $T$ 张卡，每卡只算输出的 $1/T$）。但前向的**下一层**需要的是**完整的、未切分的激活**，于是每卡算完自己那片后，必须立刻做一次 **AllGather**（或前向 AllReduce、反向对应 reduce-scatter）把分片拼回完整激活，下一层才能继续。这个"切→算→拼"发生在**每一个 TP 切分的层**上：
->
-> - 一个 Transformer 层里至少有：QKV 投影后的 AllReduce、attention 输出投影后的 AllReduce、MLP up-proj 后的 AllReduce、MLP down-proj 后的 AllReduce——**每个 TP 层 2~4 次集合通信**；
-> - 模型有 $L$ 层，一次前向+反向就是 $\mathcal{O}(L)$ 次 AllReduce，频率极高（"每层"字面意义）。
->
-> 对比另外两维：
-> - **PP** 只在 **stage 边界**（$P-1$ 个点）点对点传激活，频率 $\mathcal{O}(P)$，远低于 $\mathcal{O}(L)$；
-> - **DP** 只在**反向结束后**做一次梯度 AllReduce，频率 $\mathcal{O}(1)$/step。
-> - 所以三者的通信频率排序：**TP ≫ PP > DP**，TP 是"高频小消息"，PP/DP 是"低频大消息"。
+> 未开 SP 时，一个 block 前向通常有两次 AllReduce，反向在两处输入梯度上再做两次。QKV 和 MLP 的第一层后面都无需立刻拼齐。开启 SP 可把通信改排成 AllGather 与 ReduceScatter。
 >
 > ### 二、为什么 TP 通信对带宽/延迟最敏感（必须 NVLink）
->
-> 通信开销 = **延迟 × 次数 + 数据量 / 带宽**。对 TP：
->
-> 1. **次数多**：$\mathcal{O}(L)$ 次/step，每次都有 **launch 延迟**（NCCL kernel 启动 ~5-10µs）和 **同步延迟**（AllReduce 要等最慢的卡）。次数一多，延迟项被放大成 $L \times \text{latency}$，直接吃掉计算时间。低延迟互联（NVLink，~1-2µs 跳）能把这压到最小；跨节点 IB（~5-10µs 跳 + 协议栈开销）会让 $L \times$ latency 爆炸。
-> 2. **处于关键路径**：TP 的 AllReduce 在**前向/反向的计算流里串行**——算完这层等 AllReduce 完才能算下一层，**无法用别的工作填满**（不像 DP 梯度 AllReduce 可以和下一层计算 overlap）。所以 TP 通信的每一纳秒都直接变成 GPU 空闲气泡。
-> 3. **带宽要求也高**：每次传的是**整层激活** $B \cdot d$（如 GPT-3 175B 一层激活 ~$B\times12288$ 元素），量虽不算巨大，但乘以 $L$ 次后总流量 $2LBd$ 是三维里最大的。带宽不够会进一步拖慢。
+> 多次归约的启动延迟会累加，每次还要传输激活。后续算子若依赖合并结果，就必须等待未能重叠的那部分通信。张量小更容易受延迟影响，张量大更吃带宽。
 >
 > ### 三、为什么 PP/DP 能容忍跨节点 IB
->
-> - **PP** 点对点传激活，次数少（$\mathcal{O}(P)$），且可用 **1F1B/interleaved 调度** 把通信**藏进**其他 stage 的计算里（overlap），对延迟不敏感；
-> - **DP** 的梯度 AllReduce 虽然**数据量大**（$P_{\text{total}}/N$），但**每 step 只一次**，且标准做法是**梯度分桶 + backward overlap**：反向算完一个参数桶就 async AllReduce，和后续反向计算重叠，带宽够（IB ~50-100GB/s）即可，对延迟不敏感。
+> PP 在段边界交换数据，其他 microbatch 可提供重叠机会。DP 可在反向时逐桶发起归约。两者都可能受跨机链路限制，尤其是拖到最后的梯度桶。
 >
 > ### 四、量化对比
->
-> | 维度 | 通信频率 | 是否在关键路径 | 可否 overlap | 互联要求 |
-> |---|---|---|---|---|
-> | **TP** | $\mathcal{O}(L)$/step（极高） | 是（串行阻塞） | 几乎不可 | **NVLink（节点内）**，~300-900 GB/s、~1µs |
-> | **PP** | $\mathcal{O}(P)$/step（低） | 部分 | 可（1F1B） | IB 跨节点可，~50-100 GB/s |
-> | **DP** | $\mathcal{O}(1)$/step（最低） | 否（反向后） | 可（桶化 overlap） | IB 跨节点可 |
+> 均分 $L$ 个 block、关闭 SP 与重计算，单次更新中每个 TP 组做 $4mL/P$ 次归约，每条 PP 边界每个通道双向合计传 $2m$ 条消息。复制式 DP 若只在累积结束时同步，则每个梯度桶做一次归约。字节数见 §4.2。
 >
 > ### 五、结论
->
-> TP 的通信是"**高频 + 关键路径阻塞 + 不可 overlap**"三重最差组合，只有节点内 NVLink（带宽最高、延迟最低、还走 NVSwitch 不经 PCIe/IB 协议栈）能撑住；一旦 TP 跨节点走 IB，$L \times \text{latency}$ 会把训练 MFU 打到地板。所以 3D 的铁律是 **TP=节点内 GPU 数（≤8）**，把跨节点的工作交给对延迟不敏感的 PP/DP。这也是为什么 TP 几乎不超 8、而 PP/DP 可以铺到几百卡的原因。
+> 优先让高频、依赖紧的通信走快链路。TP 度数也受头数、矩阵形状和算子效率影响，不能直接等同于每台机器的设备数。
 
 ### 3.4 典型配置
 
-例：1024 卡训 175B 模型，8 卡/节点（128 节点）：
-- **TP=8**（节点内，NVLink）；
-- **PP=16**（跨 16 节点，IB）；
-- **DP=8**（跨 8 组，IB）；
-- 总 $8\times16\times8=1024$ 卡；
-- 每卡显存 $\sim175\text{B}/(8\times16\times8)\approx1.7\text{B}$ 参数（FP16 ~3.4GB，加激活+优化器可装）。
+假设 1750 亿个参数均匀分给 $T=8,P=16$，再复制 $D=8$ 份，共 1024 个进程。每份模型用 128 个进程，每个进程持有 $1750/128\approx13.67$ 亿个参数。每参数 2 字节时，复制式 DP 每卡权重约 **2.73 GB**，在这 8 个副本间做 ZeRO-3 后常驻权重约 **0.342 GB**。这里用十进制 GB，尚未计入梯度、优化器及激活。
 
 ### 3.5 ZeRO + 3D
 
-ZeRO（[[Fully Sharded Data Parallel]]）在 DP 维进一步切优化器状态/梯度/权重：
+[[ZeRO (DeepSpeed)]] 在已有的数据副本之间分摊模型状态。按 [DeepSpeed 的 ZeRO 分级](https://deepspeed.readthedocs.io/en/latest/zero3.html)，第一级分优化器状态，第二级再分梯度，第三级再分参数。每类状态只按相应分片组除一次。
 
 > [!note] 解答：ZeRO 就是 FSDP 吗？
-> **不完全是，但 ZeRO-3 ≈ FSDP**。两者关系是"算法思想 ↔ 工程实现"，需要分层看：
->
-> | 项 | ZeRO | FSDP |
-> |---|---|---|
-> | **是什么** | DeepSpeed 团队 2019 论文（*ZeRO: Memory Optimizations Toward Training Trillion Parameter Models*, arXiv:1910.02054）提出的**显存优化算法/阶段划分** | PyTorch 官方 2022 起原生实现的**分片数据并行类**（`torch.distributed.fsdp.FullyShardedDataParallel`） |
-> | **层级** | 算法/方法论（三档 ZeRO-1/2/3 的命名与思想） | 工程实现（一个具体的 `nn.Module` wrapper） |
-> | **分几档** | 三档渐进：<br>• ZeRO-1：只切**优化器状态**<br>• ZeRO-2：+切**梯度**<br>• ZeRO-3：+切**权重**（需 AllGather 算时聚合） | 默认实现的是 **ZeRO-3 档**（切权重+梯度+优化器状态三者全切），通过 `ShardingStrategy` 可退化到 ZeRO-2（`SHARD_GRAD_OP`） |
-> | **归属框架** | DeepSpeed（微软）库内算法 | PyTorch 原生 `torch.distributed` |
-> | **关系** | ZeRO-3 的**思想**（权重分片存、算时 all-gather 聚合、反向 reduce-scatter 分梯度） | FSDP 是 ZeRO-3 思想在 **PyTorch 原生**里的工程落地 |
->
 > ### 精确说法
-> - **"ZeRO 是 FSDP"** ❌ 错。ZeRO 是三档算法族（1/2/3），FSDP 只对应其中 **ZeRO-3 这一档**。
-> - **"ZeRO-3 就是 FSDP"** ✅ 基本对。FSDP = PyTorch 原生实现的 ZeRO-3 思路；DeepSpeed 也有自己实现 ZeRO-3 的 `ZeroStage3`，功能等价但实现不同。
-> - **"FSDP 是 ZeRO 的 PyTorch 原生版"** ✅ 最准确的说法。
+> [ZeRO](https://arxiv.org/abs/1910.02054) 描述分片策略，[[Fully Sharded Data Parallel|FSDP]] 是 PyTorch 的分片数据并行实现。经典 FSDP 的 `FULL_SHARD` 与 ZeRO-3 分片范围相似。
 >
 > ### 为什么会混
-> ZeRO 是 DeepSpeed 论文里提出的**算法命名**，FSDP 是 PyTorch 把 ZeRO-3 思路吸收进原生框架后起的**实现命名**。社区里"ZeRO-3""FSDP""ZeRO-3/FSDP"常混用指代同一件事——**参数全切分的数据并行**。但严格地：
-> - 谈**算法分档**（切到哪一级）→ 用 ZeRO（1/2/3）；
-> - 谈**PyTorch 原生那个类** → 用 FSDP；
-> - DeepSpeed 库里那个 → 叫 `DeepSpeed-ZeRO-3`，不叫 FSDP。
+> 两者都可在计算前按需收集参数，在反向后归约并分散梯度。参数何时重新分片取决于策略，例如 [PyTorch FSDP](https://docs.pytorch.org/docs/stable/fsdp.html) 的 `SHARD_GRAD_OP` 在前向后保留展开的参数直到反向结束。
 >
 > ### 与本节（3D + ZeRO）的关系
-> 本笔记说的"3D + ZeRO-3"是指在 3D 并行 $(D,T,P)$ 的 **DP 维**上再叠 ZeRO-3（即 FSDP 式参数分片，两者是同一招，社区习惯写 ZeRO），显存效果见 §3.5 末尾与 §8.4。
->
-> 详见 [[Fully Sharded Data Parallel]]（FSDP 实现详解）、[[ZeRO (DeepSpeed)]]（三档算法详解，待展开）。
-
-- **ZeRO-1**：切优化器状态（DP 域分片）；
-- **ZeRO-2**：+切梯度；
-- **ZeRO-3**：+切权重（需 AllGather 算时）；
-- 3D + ZeRO-3：每卡 $\sim1/(T\cdot P\cdot D^2)$ 权重（DP 维 ZeRO 再切），训万亿参数可行。
+> 先按 TP、PP 确定本地层和矩阵块，再查哪些 rank 共同保存这一块。混合分片可能只用一部分 DP 副本，某些配置也可能纳入 CP 组。用实际分片组大小核算。
 
 ### 3.6 前向/反向的通信流
 
-一次训练 step：
-1. **DP 各副本**：不同数据；
-2. **前向**：
-   - 每 stage 内：TP 域 AllReduce（激活，每层）；
-   - stage 间：PP 点对点 send/recv（激活，stage 边界）；
-3. **反向**：对称（TP AllReduce 梯度 + PP 点对点梯度）；
-4. **DP AllReduce**：各副本梯度聚合；
-5. **优化器更新**：各卡更新自己负责的参数片。
+每个 DP 副本拿到不同样本。前向时，TP 组协作算完一个 stage，PP 发送边界激活。反向时，PP 反向传递激活梯度，TP 合并层内梯度贡献。复制式 DP 在参数梯度就绪时按桶同步，再各自更新参数。全分片策略还需在相应计算前取回参数，更新时只负责自己的分片。
 
 ## 4. 数学原理 / 公式
 
 ### 4.1 总并行度与显存
 
-$$
-N=D\cdot T\cdot P,\quad \text{mem}_{\text{weights per GPU}}=\frac{P_{\text{total}}}{N}
-$$
+令 $W$ 为全模型参数个数，假设层和矩阵均分，忽略嵌入层、归一化参数等不均衡项。先取本段 $W/P$，再切张量得到本地参数数 $q=W/(TP)$。每个参数的权重、梯度、优化器状态分别占 $w,g,o$ 字节。分片组大小为 $F$，简单配置下 $F=D$。
 
-加 ZeRO-3：$\frac{P_{\text{total}}}{T\cdot P\cdot D^2}$（DP 维再切权重）。
+| 策略 | 每卡模型状态字节数（理想分片后） |
+|---|---|
+| 复制式 DP | $q(w+g+o)$ |
+| ZeRO-1 | $q(w+g+o/F)$ |
+| ZeRO-2 | $q(w+(g+o)/F)$ |
+| ZeRO-3 | $q(w+g+o)/F$ |
+
+例如混合精度 Adam 取 $w=g=2$，FP32 主权重和一、二阶矩共 $o=12$。§3.4 的例子每卡对应 $21.875$ GB 和全分片的 $2.734375$ GB。峰值还要加上 [[activation memory]]、展开的参数、通信缓冲区和算子临时空间，不能据此断言能装下。
 
 ### 4.2 通信量
 
-| 维度 | 每 step 通信量 |
-|---|---|
-| **TP** | $2L\cdot B\cdot d$（每层 AllReduce 激活，前向+反向） |
-| **PP** | $2(P-1)\cdot B\cdot d$（stage 边界，前向+反向） |
-| **DP** | $2\cdot P_{\text{total}}/N$（AllReduce 梯度，每卡） |
+以下按**每个 rank 每次更新发出的字节数**估算，不另加接收量。假设无 CP、SP、重计算或 ZeRO，PP 边界每个 TP 通道传完整激活。序列长 $S$、隐藏维 $H$、激活及其梯度每元素 $e$ 字节，一份激活大小 $A=bSHe$。对大小 $X$ 的张量，环形 AllReduce 的两个阶段各发送 $k-1$ 个大小为 $X/k$ 的块，记 $R(k,X)=2(k-1)X/k$。
 
-- TP 通信最大（每层），需 NVLink；
-- PP/DP 较稀疏，IB 可承。
+| 通信 | 发送量 | 计数理由 |
+|---|---|---|
+| TP | $4m(L/P)R(T,A)$ | 每个本地 block 每个 microbatch 前后向共四次 |
+| PP | 中间段 $2mA$，首尾各 $mA$，单段为 0 | 向后段发送激活，向前段发送激活梯度 |
+| 复制式 DP | $R(D,qg)$ | 每桶只同步一次，所有桶有效负载合计 $qg$ |
+
+分桶影响启动次数。若每次反向都同步 DP 梯度，还需乘 $m$。开启全分片后要另计参数 AllGather 和梯度 ReduceScatter。
 
 ### 4.3 计算通信比
 
-$$
-\text{ratio}=\frac{\text{FLOPS}}{\text{comm}}\approx\frac{6P_{\text{total}}\cdot B/N}{\text{comm}}
-$$
-
-- 大模型（$P_{\text{total}}$ 大）比值高，并行高效；
-- $N$ 大（过度切）则通信占比升，有最优 $N$。
+稠密线性层每个参数每个 token 前向约 2 FLOP，反向算输入和权重梯度各约 2 FLOP。全局有 $DbmS$ 个 token，均摊到 $N$ 个进程，单进程近似 $6WDbmS/N$ FLOP。除以 §4.2 三项之和得 FLOP/字节。该近似忽略注意力随长度平方增长的部分，也无法直接推算耗时。
 
 ### 4.4 气泡与吞吐
 
-- TP 无气泡（每层算完即通信）；
-- PP 气泡 $(P-1)/M$；
-- DP 无气泡（数据并行）；
-- 总吞吐受 PP 气泡限（最慢维度）：$\sim1-(P-1)/M$。
+均衡、非交错流水线，忽略通信和额外等待。以单段一次前后向为时间单位，处理 $m$ 个 microbatch 有 $m$ 份有效工作，填充与排空合计多花 $P-1$ 份。空闲占总时间 $(P-1)/(m+P-1)$，相对有效工作的开销才是 $(P-1)/m$。例如 $P=4,m=9$ 时两者分别为 25% 与 33.3%。
 
 ## 5. 代码示例
 
+Python 3 标准库，已在 CPU 复算编号、分片与通信字节数。此处把 §3.4 的 $D$ 改成 4，未启动分布式进程或测量链路。
+
 ```python
-import torch, torch.nn as nn, torch.distributed as dist
+D, T, P = 4, 8, 16
+def rank(d, t, p):
+    return (d * P + p) * T + t
 
-# ===== 3D rank 网格(概念,实际用 torch.distributed 3D communicator) =====
-class Config3D:
-    def __init__(self, D, T, P):
-        self.D, self.T, self.P = D, T, P
-        self.N = D * T * P
-    def rank_to_coords(self, rank):
-        """rank -> (dp, tp, pp) 坐标"""
-        dp = rank // (self.T * self.P)
-        rem = rank % (self.T * self.P)
-        tp = rem // self.P
-        pp = rem % self.P
-        return dp, tp, pp
-    def coords_to_rank(self, dp, tp, pp):
-        return dp * (self.T * self.P) + tp * self.P + pp
-    def tp_group(self, dp, pp):
-        """同 dp,pp 的 T 卡(TP 域)"""
-        return [self.coords_to_rank(dp, t, pp) for t in range(self.T)]
-    def pp_group(self, dp, tp):
-        """同 dp,tp 的 P 卡(PP 域)"""
-        return [self.coords_to_rank(dp, tp, p) for p in range(self.P)]
-    def dp_group(self, tp, pp):
-        """同 tp,pp 的 D 卡(DP 域)"""
-        return [self.coords_to_rank(d, tp, pp) for d in range(self.D)]
-
-cfg = Config3D(D=4, T=8, P=16)
-print(f"3D 配置: DP={cfg.D} x TP={cfg.T} x PP={cfg.P} = {cfg.N} 卡")
 r = 100
-dp, tp, pp = cfg.rank_to_coords(r)
-print(f"rank {r} -> (dp={dp}, tp={tp}, pp={pp})")
-print(f"  TP 域(NVLink,节点内): {cfg.tp_group(dp,pp)}")
-print(f"  PP 域(IB,跨节点): {cfg.pp_group(dp,tp)}")
-print(f"  DP 域(IB,跨节点): {cfg.dp_group(tp,pp)}")
+d, rem = divmod(r, P * T)
+p, t = divmod(rem, T)
+assert (d, t, p) == (0, 4, 12) and rank(d, t, p) == r
+tp = [rank(d, i, p) for i in range(T)]
+pp = [rank(d, t, i) for i in range(P)]
+dp = [rank(i, t, p) for i in range(D)]
+assert tp == list(range(96, 104)) and pp == list(range(4, 128, 8))
+assert dp == [100, 228, 356, 484]
 
-# ===== 显存估算 =====
-P_total = 175e9  # 175B 参数
-mem_per_gpu = P_total / cfg.N * 2  # FP16 2 bytes
-print(f"\n175B 模型, 3D={cfg.D}x{cfg.T}x{cfg.P}={cfg.N} 卡:")
-print(f"  每卡权重显存: {mem_per_gpu/1e9:.2f} GB(FP16)")
-print(f"  加激活+优化器(无 ZeRO): ~{mem_per_gpu*4/1e9:.1f} GB(需 80GB 卡)")
-print(f"  加 ZeRO-3(DP 切权重+优化器): 每卡 ~{P_total/(cfg.T*cfg.P*cfg.D**2)*2*4/1e9:.2f} GB(可训更大)")
+q = 175_000_000_000 // (T * P)
+weights_gb = 2 * q / 1e9
+assert (weights_gb, weights_gb / D) == (2.734375, 0.68359375)
 
-# ===== 通信量估算 =====
-L, B, d = 96, 2, 12288  # GPT-3 175B
-tp_comm = 2*L*B*d*4  # FP32 AllReduce 因子4
-pp_comm = 2*(cfg.P-1)*B*d*4
-dp_comm = 2*P_total/cfg.N*4
-print(f"\n每 step 通信(概念):")
-print(f"  TP(每层 AllReduce): {tp_comm/1e9:.1f} GB(需 NVLink)")
-print(f"  PP(stage 间): {pp_comm/1e9:.2f} GB(IB 可承)")
-print(f"  DP(梯度 AllReduce): {dp_comm/1e9:.2f} GB(IB 可承)")
-print(f"3D 充分利用: TP 节点内 NVLink, PP/DP 节点间 IB")
+def ring(k, size):
+    return 2 * (k - 1) * size / k
+
+L, b, S, H, e, g, m = 96, 2, 2048, 12288, 2, 2, 8
+A = b * S * H * e
+sent = (4 * m * (L // P) * ring(T, A), 2 * m * A, ring(D, q * g))
+assert 0 < p < P - 1     # rank 100 属于中间段
+print("TP、PP、DP 发送量（GB）", [round(x / 1e9, 3) for x in sent])
 ```
 
 > [!tip] 实际工程
-> - **Megatron-LM/DeepSpeed**：3D 默认架构，配置 `pipeline_model_parallel_size`/`tensor_model_parallel_size`/`data_parallel_size`；
-> - **rank 映射**：框架自动建 3D 通信域（TP/PP/DP 三个 process group）；
-> - **ZeRO**：`--zero-stage=3` 配合 3D；
-> - **调优**：TP=节点内 GPU 数（NVLink），PP 平衡层，DP 用剩余卡。
+> 先打印各 rank 的组成员，再对照节点位置和 profile 的实际通信量。编号只说明逻辑分组。
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: [[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]（三组件）、[[all-reduce]]/[[AllGather]]/点对点（通信原语）、[[NCCL通信拓扑]]、[[rank与world size]]/[[process group]]/[[torch.distributed]]。
-- **下游（应用）**: [[policy training (PT)]]（PT 的并行底座）、Megatron-LM/DeepSpeed 训练框架、大模型预训练/RLHF、[[Fully Sharded Data Parallel|ZeRO]]（与 3D 组合）。
-- **对比 / 易混**:
-  - **3D vs 单一并行**：3D 组合三者，覆盖所有显存维度 + 互联层次；单一并行有局限（TP 受 NVLink、PP 无层内切、DP 单卡装不下）。
-  - **3D vs ZeRO-3**：3D 是 DP+TP+PP（切权重/激活/数据），ZeRO-3 是 DP 维内切权重/梯度/优化器。可叠加（3D+ZeRO-3）。
-  - **3D vs 2D（DP+TP）**：2D 适合单节点/小模型（无跨节点 PP），3D 适合多节点/大模型（加 PP 切层）。
-  - **维度顺序**：DP/TP/PP 正交但映射到拓扑有讲究（TP 节点内、PP/DP 跨节点）。
+- 用 [[rank与world size]]、[[process group]] 和 [[torch.distributed]] 区分进程编号与通信组。
+- 用 [[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]] 解释发送量与实际耗时的差异。
+- 只有 DP 与 TP 时令 $P=1$。是否再切流水线，取决于单段显存、通信成本和可用 microbatch 数。
 
 ## 7. 常见误区与易错点
 
 > [!warning] 误区清单
-> 1. **"3D 总是最优"**：错。小模型过度切增通信开销，2D/单 DP 更优。3D 适合超大模型 + 多节点。
-> 2. **"维度顺序随意"**：错。TP 必须节点内（NVLink），PP/DP 跨节点（IB），乱映射则慢互联拖累。
-> 3. **"TP/PP/DP 通信冲突"**：错。三者用不同通信域（process group），互不干扰。
-> 4. **"3D 显存 1/N"**：对权重，但激活显存非简单 1/N（PP 存 P 个，TP 存部分激活）。
-> 5. **"ZeRO 替代 3D"**：错。ZeRO 是 DP 维内分片，3D 是三维组合。叠加用。
-> 6. **"PP 气泡在 3D 中消失"**：错。PP 气泡仍在，3D 不消除（需调度减）。
-> 7. **"DP 域 AllReduce 梯度是全模型"**：错。3D 中每卡只算自己 TP+PP 片的梯度，DP AllReduce 是该片在 DP 域聚合（量 $P_{\text{total}}/N$）。
-> 8. **"3D 配置固定"**：错。按模型大小/集群拓扑调（小模型 2D，大模型 3D，超大 +ZeRO）。
-> 9. **"TP 可跨节点"**：低效。TP 每层通信，跨节点慢互联成瓶颈，应节点内。
+> - 将 $W/N$ 当成每卡复制式 DP 的参数数。可做反例检查，固定 $T,P$ 只把副本翻倍，单个副本负责的层和矩阵都没变。
+> - 将 $D$ 与分片组大小重复相乘。先确定每块数据在哪些 rank 上复制，再对确实分片的状态除以 $F$。
+> - 由 world size 推断取数次数。每个副本可能由一个 rank 读后分发，也可能由多进程协作读，需核实数据加载路径。
 
 ## 8. 延伸细节
 
 ### 8.1 Megatron-LM 的 3D 实现
 
-- 配置：`TP=p`（节点内）、`PP=pipeline_stage`（跨节点）、`DP=world_size/(TP*PP)`；
-- 自动建三通信域：`tp_group`/`pp_group`/`dp_group`；
-- 调度：1F1B/interleaved PP + TP 层内 + DP 数据；
-- ZeRO：`--zero-stage` 配合；
-- 是开源大模型训练的事实标准。
+在 [[Megatron-LM]] 中先核对张量、流水线和上下文并行配置，再按稠密布局求 $D=N/(TPC)$。实际层划分与 1F1B 或交错调度另行核对。
 
 ### 8.2 配置调优原则
 
-1. **TP = 节点内 GPU 数**（NVLink，如 8）；
-2. **PP = 跨节点层数**（按层均衡，如 16）；
-3. **DP = 剩余卡**（提吞吐，如 8）；
-4. **ZeRO**：若显存还紧，加 ZeRO-1/2/3；
-5. **global batch** = DP × micro_batch × accumulation；
-6. 调优目标：显存装下 + 通信开销小 + 吞吐高。
+固定全局有效 token 数，比较最大显存、最慢 stage 时间和未能覆盖的通信。若单卡可容纳模型，先测简单配置。若需 PP，应按实际耗时和显存分段，首尾的嵌入层或输出层也有成本。
 
 ### 8.3 3D 的通信域隔离
 
-- `torch.distributed.new_group()` 建三域；
-- TP 域 AllReduce 不影响 PP/DP 域；
-- 各域独立 NCCL communicator；
-- 避免死锁：注意通信顺序（如 PP 先于 DP）。
+不同进程组可以有独立的 communicator，却共享显存带宽、链路与计算资源。建组和跨组集合通信要遵守框架的顺序约束，点对点收发也要正确配对。
 
 ### 8.4 3D + ZeRO-3 的显存
 
-无 ZeRO：每卡 $\frac{P_{\text{total}}}{TP\cdot PP\cdot DP}$ 权重 + $\frac{O_{\text{total}}}{TP\cdot PP\cdot DP}$ 优化器（DP 域内复制优化器）；
-ZeRO-1：优化器切 DP 域，每卡 $\frac{O_{\text{total}}}{TP\cdot PP\cdot DP}$（优化器分片）；
-ZeRO-3：权重+梯度+优化器切 DP 域，每卡 $\frac{P_{\text{total}}}{TP\cdot PP\cdot DP^2}$（权重再切）。
-训万亿参数：$TP=8,PP=64,DP=128$，ZeRO-3 → 每卡 $\sim10^9$ 参数级，可装。
+再算一例，$W=10^{12},T=8,P=64,D=F=128$。本地模型块有 $10^{12}/512\approx19.53$ 亿个参数，全分片后平均常驻约 1526 万个，计算时还要临时收集当前模块所需的参数。
 
 ### 8.5 3D 的气泡与重叠
 
-- PP 气泡 $(P-1)/M$；
-- 可在气泡时做 DP 通信（overlap）减空闲（[[overlap strategy]]）；
-- interleaved PP 减气泡；
-- 详见 [[overlap strategy]]/[[compute vs communication bottleneck]]。
+加大 $m$ 或交错调度可减少流水线空闲占比，也可能增加消息次数。结合 [[overlap strategy]] 与 [[compute vs communication bottleneck]] 看未重叠的时长，不能把发送字节数直接当作空闲时间。
 
 ### 8.6 3D 的历史与生态
 
-- **Megatron-LM**（NVIDIA）：3D 标准实现；
-- **DeepSpeed**：3D + ZeRO 组合；
-- **Megatron-Deepspeed**：开源大模型栈；
-- **Alpa/Unity**：自动并行搜索（选 DP/TP/PP 配比）；
-- 3D 是当前大模型训练的主流架构，未来可能演进（如 auto-parallelism）。
+Megatron-LM 展示了如何配对层内矩阵切分，DeepSpeed ZeRO 解决数据副本间模型状态冗余。组合前需查当前框架对流水线调度与分片策略的兼容性。
 
 ### 8.7 3D 在 RLHF（PT）
 
-- PT 训练用 3D（[[policy training (PT)]] §3.1）；
-- rollout/PD 用 TP（推理，[[inference worker]]）；
-- 两者 $\theta$ 同步用 [[weight sync mechanism]]；
-- PT 的 3D 与 rollout 的 TP 配置可不同（训练重吞吐，推理重延迟）。
+设 [[policy training (PT)]] 采用 $D=T=P=C=2$，共 16 个进程。一个采样窗口有 32 个 prompt，每题 4 条回答，每次训练小批含 8 个 prompt。假设整组均分、每个 DP 副本独立取一份，固定 microbatch 大小，不留尾批。
+
+1. 窗口含 $32\times4=128$ 条回答，按 $32/8=4$ 个小批处理。实际优化器步数还取决于复用轮数和更新逻辑。
+2. 全局小批有 $8\times4=32$ 条，每个 DP 副本拿 $32/2=16$ 条，即 4 个完整组。若误除以 16 个进程，会算成 2 条，连一组都不够。
+3. 若每个副本每个 microbatch 处理 $b=4$ 条，则 $m=16/4=4$。回代 $Dbm=2\times4\times4=32$。按 token 动态打包时，需要实际长度才能确定 $m$。
+
+再想一步，若把 DP 提到 16 而训练小批仍为 8 个 prompt，每份仅分到半组。先调整整组分配或全局小批，缩小 microbatch 无法补齐组。推理端 [[inference worker]] 可采用不同布局，同步参数时要核对 [[weight sync mechanism]] 如何转换分片。
+
 
 ---
 相关: [[整体目录#22. 并行范式（3D Parallelism）|并行范式]]、[[Data Parallel]]、[[Tensor Parallel]]、[[Pipeline Parallel]]、[[Fully Sharded Data Parallel]]、[[all-reduce]]、[[AllGather]]、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]、[[policy training (PT)]]、[[overlap strategy]]、[[compute vs communication bottleneck]]、[[activation memory]]

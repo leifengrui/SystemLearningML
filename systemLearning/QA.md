@@ -103,14 +103,14 @@
 
 ### [[KV cache]]
 
-- [[KV cache]] — KV cache 占多少显存？推理时有 KV cache 吗？（推理默认开 `use_cache=True`，不开则 $O(n^2)$ 不可行；公式 $M=2BLn_{kv}n_{seq}d_h b$；Llama-2-7B 2GB@4k、Llama-3-70B 40GB@128k；GQA 省 4 倍）
+- [[KV cache]] — KV cache 占多少显存？推理时有 KV cache 吗？（生成时常用 KV cache。每条序列每多缓存一个位置，各层分别保存 K 和 V，原始字节数为 $2 L n_{kv} d_h b$。按实际缓存位置累加，再核对分块、共享和并行布局）
 - [[PD分离]] — pd分离 展开一下 新建一个章节（预填充与解码分池部署，含 KV 交接与容量计算）
 - [[KV cache]] — 很多论文可以有选择的保存kvcache的驻留，依据什么判断？怎么控制要留要删哪些？（H2O/StreamingLLM/sink+滑窗/学习式稀疏；依据 attention score 累积/recency/sink；控制预算 k、窗口 w、sink 数 s、驱逐触发）
-- [[KV cache]] — 训练时有 kvcache 吗？（训练无 KV cache：并行前向 + 权重每步变 + K/V 是中间激活用完即丢；推理才有，因逐词生成 + 权重冻结 + 历史 K/V 不变可复用）
+- [[KV cache]] — 训练时有 kvcache 吗？（常规整段训练保留反向所需激活，通常不跨步复用生成缓存。在线采样、分段前向等场景另看权重版本、位置和梯度边界）
 
 ### [[autoregressive decoding]]
 
-- [[autoregressive decoding]] — 为什么要"采样一个词 + append 回输入"循环？（因果性→必须逐词；概率分布→采样而非 argmax；下一步要完整前文→append；串成 前向→logits→采样→append 闭环直到 eos）
+- [[autoregressive decoding]] — 为什么要"采样一个词 + append 回输入"循环？（每次根据已有前缀算下一个 token，采样或贪心选择后追加到逻辑前缀。有缓存时通常只输入尚未计算的位置，达到停止条件即可结束）
 
 ---
 
@@ -144,11 +144,11 @@
 
 ### [[trajectory generation]]
 
-- [[trajectory generation]] — 回答就回答呗 为什么要叫轨迹（trajectory 词源 MDP 形式化 τ=(s,a,r) 时序路径，时空比喻"agent 在状态空间随时间走出的一条带训练信息的路径"；为什么不叫 sample/output——trajectory 容器要装 logp/value/reward 全套 PPO 才能用；trajectory=episode=rollout 同义辨析；LLM 里 token=action、prompt=s_0、整条 response 即一条轨迹）
+- [[trajectory generation]] — 回答就回答呗 为什么要叫轨迹（轨迹记录按时间排列的状态、动作和反馈。episode 表示一个回合，rollout 是采集过程，也可只取片段。LLM 训练按目标补齐有效 token、概率、奖励及可选的价值估计）
 
 ### [[batching strategy]]
 
-- [[batching strategy]] — 为什么要 padding 到桶长（padding 是为批处理凑等长张量；pad 到桶长而非全局/batch 最长，是为了让同 batch 长度接近、把浪费率 `1-ḹ/L_max` 压到最低，顺带换静态 shape 利于编译；vLLM 靠 PagedAttention 物理消除 padding 故不用桶，传统框架靠分桶）
+- [[batching strategy]] — 为什么要 padding 到桶长（分桶让相近长度的样本同批。固定桶上界便于复用形状，同一批按实际最长补齐更省位置。分页管理 KV 和训练时去填充是独立选择）
 
 ---
 
@@ -166,7 +166,7 @@
 ### [[forward与backward]]
 
 - [[forward与backward]] — 输出 $\hat y$ 与损失 $\mathcal{L}$ 是什么？（$\hat y$=预测 y-hat；$\mathcal{L}$=损失标量；forward 数据流 $x\to f_\theta\to\hat y\to\ell\to\mathcal{L}$；$\mathcal{L}$ 是 backward 唯一入口）
-- [[forward与backward]] — 训推一致性为什么比 forward logp？为什么不管 backward？Pearson？（logp 标量可比/PPO 直接用；forward 一致是 backward 一致充分条件；Pearson>0.99 且 max_abs_diff<1e-3）
+- [[forward与backward]] — 训推一致性为什么比 forward logp？为什么不管 backward？Pearson？（逐 token 对照同口径的 logprob 可以检查 PPO 所用的数值。前向相等不能保证梯度相等。Pearson 对整体偏移不敏感，另看绝对误差，反向单独验梯度）
 
 ### [[optimizer state管理]]
 
@@ -263,25 +263,25 @@
 
 ### [[MDP]]
 
-- [[Actor-Critic]] — 什么是 [[Actor-Critic]]？（**新建型**：A-C=策略梯度两网络联合学习架构，actor 学 $\pi_\theta$、critic 学 $V_\phi$，critic 给 actor 低方差 advantage 权重 $\hat A_t$；把 REINFORCE 的"用实际 return 当权重、无偏高方差"升级为"用 critic 估 $V$ 减底色、有偏低方差、可在线"；是 A2C/A3C/PPO/RLHF-PPO 的统一骨架；含策略梯度定理→advantage 形式推导、双时间尺度收敛、GAE 标配、可跑代码、LLM-RL 映射表、与 REINFORCE/DQN/DDPG/SAC 对比、12 条误区）
-- [[Actor-Critic]] — 什么是 advantage 什么是 reward？（**行内型**：reward=环境每步即时标量分 $r_t$、advantage=$A=Q-V$ 衡量动作相对平均好坏；RL 价值链条 reward→return→V/Q→advantage；A-C 用 advantage 而非 reward/return 因减状态底色降方差（baseline 无偏降方差）；reward 喂 critic、advantage 喂 actor 作策略梯度权重；4 误区含"advantage 期望为 0 非原始分""优化 return 非 reward""混淆 advantage 与 return"）
+- [[Actor-Critic]] — 什么是 [[Actor-Critic]]？（actor 学习策略，critic 估计状态或动作价值。合适的基线能降方差，自举则可能引入偏差。见 A2C、PPO 和连续控制的 TD3、SAC 算例）
+- [[Actor-Critic]] — 什么是 advantage 什么是 reward？（执行 $a_t$ 后获得即时奖励 $r_{t+1}$，优势 $A^\pi=Q^\pi-V^\pi$ 衡量这个动作的期望回报比按策略选择高多少。对固定状态按同一策略取平均，真实优势为零）
 
 ## 四、强化学习基础 / Policy Gradient体系
 
 ### [[REINFORCE]]
 
-- [[REINFORCE]] — 策略梯度用 $\log\pi$ 而不是 $\pi$ 的好处在哪里？（**行内型**：五大好处——①连乘变连加求导 $O(2^T)\to O(T)$ ②干净分离策略与环境→model-free 数学根基 ③数值防下溢长序列必须 ④梯度量级归一化 $\nabla\pi/\pi$ 训练稳 ⑤与 SFT 交叉熵同构工程可复用；附五维对比表与"取 log 是等价变换不改最优 $\theta^*$"误区）
+- [[REINFORCE]] — 策略梯度用 $\log\pi$ 而不是 $\pi$ 的好处在哪里？（用 $\nabla P=P\nabla\log P$ 把期望的导数改写成可采样的量。沿轨迹的概率连乘变为对数求和，环境项与策略参数无关时可从对数导数中消去）
 
 ### [[variance reduction]] / [[baseline]]
 
-- [[variance reduction]] — "方差"意味着什么？（**行内型**：方差=梯度估计量 $\hat g$ 的随机波动 $\text{Var}[\hat g]=\text{Var}[X]/N$，非 reward/参数方差；方差大→学习率必须小→训不动；PG 蒙特卡洛天然大方差，variance reduction 全套技巧都在压 $\text{Var}[\hat g]$；含方差来源拆解/偏差-方差 trade-off/GAE 插值。同一问题另现于 [[baseline]] §4.2）
+- [[variance reduction]] — "方差"意味着什么？（这里指梯度估计量的随机波动。若各行独立同分布且方差有限，均值的方差等于单行方差除以行数。组内相关性会改变这一结论。另见 [[baseline]] §4.2）
 - [[baseline]] — 梯度样本的方差怎样受基线影响？状态价值在什么条件下是最优基线？
 
 ## 四、强化学习基础 / Actor-Critic
 
 ### [[advantage estimation]]
 
-- [[advantage estimation]] — §3 核心估计法对比表里的 MC / TD(0) / n-step / GAE 都是什么的缩写？什么意思？（**行内型**：MC=Monte Carlo 蒙特卡洛跑完轨迹用实际 return；TD(0)=Temporal Difference 0 步自举走一步看一步靠 critic 补尾；n-step=前 n 步真 reward+第 n 步后 critic 收尾的插值；GAE(λ)=Generalized Advantage Estimation 对所有 n-step 做 λ 指数加权平均、λ=0 退化 TD(0) λ=1 退化 MC，Schulman et al. 2015，PPO/A3C 标配；另注 $\hat A$ hat=估计量、$\delta_t$=TD 误差、$G_t$=累积 return、$V_\phi$=critic 网络）
+- [[advantage estimation]] — §3 核心估计法对比表里的 MC / TD(0) / n-step / GAE 都是什么的缩写？什么意思？（MC（Monte Carlo）用蒙特卡洛回报。TD(0)（Temporal Difference）是一步时序差分自举，0 表示迹衰减参数。n-step 用前 n 步奖励和尾部估值，GAE（Generalized Advantage Estimation）用 $\lambda$ 加权串联 TD 误差。外部截断还要检查末观测）
 
 ---
 
@@ -299,10 +299,10 @@
 
 - [[learner worker split]] — 训练就是 trainer？推理就是 worker？这是训推分离？（**行内型**：learner=trainer=训练器✓；worker 做的是"为采数据的前向"≠"为用户服务的前向"，后者叫 inference worker；split 是 PT 内部采训分离，[[训推分离]] 是 PT↔PD 分离，口诀"split 拆采与训，训推分离拆训与用"）
 - [[learner worker split]] — Megatron 也属于这里？DeepSpeed/FSDP/ZeRO 四个差别？（**行内型**：Megatron 属 learner 框架✓；但"四个"是误会——ZeRO 是 DeepSpeed 内的算法非独立框架，FSDP 是 PyTorch 原生版 ZeRO-3；真正三个框架 DeepSpeed/FSDP/Megatron-LM+一个算法 ZeRO；附四维对照表与"何时用哪个"选型经验）
-- [[learner worker split]] — 吞吐里的 trajectory 是什么？新起一章（**行内型**：trajectory=一次完整 rollout 采的全量数据(prompt,response,logp,v,reward)；LLM-RL 里默认一条 prompt→response=一条 trajectory；$T_w$ 用 trajectory/秒衡量产样本速度，=tokens/sec÷平均长度；专章见 [[trajectory generation]]）
-- [[learner worker split]] — IMPALA V-trace 细说一下（**行内型**：V-trace=截断 IS 修正×多步 TD 回溯；$\rho_s=\min(\bar\rho,\pi_\theta/\pi_{\theta_{old}})$ 截断防 IS 爆炸、$c_s$ 截断控回溯深度；vs PPO clip 同思想不同位置；LLM-RL 多用 PPO clip+target_kl，V-trace 主流在传统 RL）
+- [[learner worker split]] — 吞吐里的 trajectory 是什么？新起一章（明确统计完整回合、片段还是单条回答。同一窗口内以同一集合统计，生成 token/s 除以平均生成长度才等于回答数/s。训练实际消费量还要扣除缺组、过滤及积压的影响，见 [[trajectory generation]] 和 [[sampling throughput]]）
+- [[learner worker split]] — IMPALA V-trace 细说一下（用目标策略和行为策略之比构造两个截断系数。$\rho$ 修正当前 TD 误差，$c$ 控制后续误差传回的权重。PPO clip 作用在策略代理目标上）
 - [[训推分离]] — 新开一章节专门讲训推分离（**新建型**：[[训推分离]] 已建为第六章 §20 总览笔记——PT-PD 训练-部署分离，⊃ split；weight sync 版本级低频；撞名 [[PD分离]](Prefill-Decode)；整体目录 §20 已加双链）
-- [[learner worker split]] — 吞吐指的就是吐字的量吗？（**行内型**：throughput=单位时间单位工作量，非"吐字量"；分三层——生成 tokens/sec、采样 trajectory/秒、训练 batch/秒；token 只是①，靠平均长度÷换算成②；split 总吞吐=瓶颈侧 min；vs 延迟辨析）
+- [[learner worker split]] — 吞吐指的就是吐字的量吗？（按同一窗口分别数生成 token、返回的轨迹和实际训练量。统一单位后，串行耗时相加，充分重叠的稳态吞吐上界取较慢的一端）
 - [[learner worker split]] — split 与训推分离展开细说（**行内型**：两层嵌套训推分离⊃split；同=都分离+都 weight sync+都 stale；不同=分离两端/使用方/频率/产物；两条 weight sync 叠加内层 step 级外层版本级；图示+对比表；完整版见 [[训推分离]]）
 - [[learner worker split]] — 联网调研负载均衡业界进展（**行内型+联网**：四主线——AReaL 全异步主动均衡+staleness PPO 2.77×(arXiv:2505.24298)、HybridFlow 3D-HybridEngine reshard+自动设备映射 1.53-20.57×(arXiv:2409.19256)、vLLM continuous batching+length bucketing 解变长短板、Ray autoscaler+colocate 弹性调度；附对比表与来源）
 

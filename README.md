@@ -8,6 +8,9 @@
 
 | 入口 | 用途 |
 |---|---|
+| [从网格世界到异步 RL](systemLearning/04-强化学习基础/强化学习实践/从网格世界到异步RL.md) | 从手算价值和优势，到排查训练等待 |
+| [强化学习 CPU 实验](systemLearning/04-强化学习基础/强化学习实践/强化学习CPU实验.md) 和 [GRPO 组采样与梯度实验](systemLearning/17-RL训推一体框架/GRPO体系/GRPO组采样与梯度实验.md) | 本地练习 Q-Learning、PPO 和一题多答 |
+| [AsyncFlow 一题多答与训练排障](systemLearning/17-RL训推一体框架/数据流转与TQ/AsyncFlow一题多答与训练排障.md) | 追踪哪些回答已经可用、哪个消费者还在等 |
 | [训推加速工程师学习路径](systemLearning/10-性能分析与优化/bottleneck分析/训推加速工程师学习路径.md) | 按工程问题选框架和实验 |
 | [PD 与 RL 流水线性能排查](systemLearning/10-性能分析与优化/bottleneck分析/PD与RL流水线性能排查.md) | 回放训练等待，定位首 token 延迟 |
 | [verl V1 架构与训练流程](systemLearning/17-RL训推一体框架/trainer与rollout/verl%20V1架构与训练流程.md) | 从 v0.10.0 的入口追到权重发布 |

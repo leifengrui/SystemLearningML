@@ -30,6 +30,8 @@ $\hat y$ 是张量（如 logits），不能直接 backward；$\mathcal{L}$ 是 $
 ### 3.1 forward：建图
 
 ```python
+import torch
+
 x = torch.randn(8, requires_grad=True)
 w = torch.randn(8, requires_grad=True)
 y = x * w            # 节点 MulBackward0, 输入 x,w
@@ -39,6 +41,8 @@ loss = y.sum()       # 节点 SumBackward0, 输入 y
 每个非叶子张量带 `grad_fn`；`requires_grad=True` 的叶子（用户建的 x/w 或 `nn.Parameter`）会累积 `.grad`。forward 同时算数值 + 建反向图。
 
 ### 3.2 backward：用图
+
+沿用上一段的 `loss`，执行反向传播。
 
 ```python
 loss.backward()      # 反向遍历 grad_fn 链
@@ -62,17 +66,17 @@ loss.backward()      # 反向遍历 grad_fn 链
 
 ### 3.4 backward 的入口维度
 
-`loss.backward()` 要求 `loss` 标量。若 `y` 是向量要直接 `.backward()`，必须传 `gradient=torch.ones_like(y)`（JVP 的向量）。
+单个实数损失可以直接调用 `loss.backward()`。若输出 $y$ 有多个元素，传入同形状的上游梯度 $v$，计算向量与雅可比矩阵的乘积（VJP）。按列向量写作 $J^\top v$。取 `gradient=torch.ones_like(y)` 等价于对 `y.sum()` 反向。
 
 ### 3.5 模型的 forward / `__call__`
 
-层重写 `forward`，调用写 `model(x)`：`nn.Module.__call__` 触发 [[hooks机制]] 后调 `forward`。backward 无需手写——只要 forward 用了可导算子，autograd 自动给所有 `Parameter` 填 `.grad`。所以**模型没有 `backward` 方法要重写**。
+层重写 `forward`，调用写 `model(x)`：`nn.Module.__call__` 触发 [[hooks机制]] 后调 `forward`。backward 无需手写——只要 forward 用了可导算子，autograd 会为参与损失且需要梯度的叶子参数累积 `.grad`。所以**模型没有 `backward` 方法要重写**。
 
 ## 4. 数学原理
 
 链式法则（标量对向量），设计算图 $x \xrightarrow{f_1} u \xrightarrow{f_2} v \xrightarrow{f_3} \mathcal{L}$：
 
-$$\frac{\partial \mathcal{L}}{\partial x} = \frac{\partial \mathcal{L}}{\partial v}\cdot\frac{\partial v}{\partial u}\cdot\frac{\partial u}{\partial x} = J_{f_3}^\top J_{f_2}^\top J_{f_1}^\top \cdot 1$$
+$$\nabla_x\mathcal{L}=J_{f_1}^\top \big(J_{f_2}^\top (J_{f_3}^\top \cdot 1)\big)$$
 
 autograd 本质是**反向模式自动微分（reverse-mode AD）**：从 $\partial\mathcal{L}/\partial\mathcal{L}=1$ 出发，对每算子用局部雅可比转置 $J_f^\top$ 左乘上游梯度逐节点传到叶子。一次反向得**全部参数**梯度，复杂度 $O(1)$ 倍 forward（输出少参数多时远优于前向模式或数值差分）。
 
@@ -80,21 +84,26 @@ autograd 本质是**反向模式自动微分（reverse-mode AD）**：从 $\part
 
 ## 5. 代码示例
 
-最小片段（建图 → 填 grad → 标量入口）：
+下面这段 PyTorch CPU 示例可独立运行。先从一个标量损失反向并更新参数，再重新前向，用全 1 向量作为反向入口。
 
 ```python
-x = torch.tensor([1.,2.,3.]); y = torch.tensor([2.,4.,6.])   # y=2x
+import torch
+
+x = torch.tensor([1., 2., 3.])
+y = 2 * x
 w = torch.tensor(0.5, requires_grad=True)
 
 y_hat = w * x                          # forward 建图 MulBackward0
 loss = ((y_hat - y)**2).mean()         # forward 到标量 loss
 loss.backward()                        # 填 w.grad
+assert torch.isclose(w.grad, torch.tensor(-14.0))
 with torch.no_grad():                  # 更新关图，否则被记进图
     w -= 0.1 * w.grad
 
-# y_hat.backward()  # 报错：向量非标量
+w.grad = None
+y_hat = w * x  # 重建计算图，避免再次使用上一轮已释放的中间结果
 y_hat.backward(gradient=torch.ones_like(y_hat))  # 等价 sum(y_hat).backward()
-print(w.is_leaf, w.grad_fn)             # True, None
+assert w.grad == x.sum() and w.is_leaf and w.grad_fn is None
 ```
 
 模型写法等价循环：`opt.zero_grad() → logits=model(batch) → loss=loss_fn(logits,labels) → loss.backward() → opt.step()`。这就是 [[nn.Module]]+[[forward与backward]]+[[optimizer state管理]] 标准三段式。
@@ -108,7 +117,7 @@ print(w.is_leaf, w.grad_fn)             # True, None
 ## 7. 常见误区与易错点
 
 1. 用 `model.forward(x)` 而非 `model(x)` → 跳过 forward hooks。
-2. 更新参数不开 `torch.no_grad()` → `w -= lr*w.grad` 被记进图，图变乱、显存涨。
+2. 在梯度跟踪开启时对需要梯度的叶子张量直接做 `w -= lr*w.grad` 会报错。手写更新时用 `torch.no_grad()`。
 3. 忘 `zero_grad` → `.grad` 累加，梯度越滚越大，参数飞掉。
 4. 向量 loss 直接 `.backward()` → 报错；`.sum()`/`.mean()` 或传 `gradient=`。
 5. `loss.backward()` 两次 → 默认图已释放报错，要 `retain_graph=True`。
@@ -121,13 +130,12 @@ print(w.is_leaf, w.grad_fn)             # True, None
 - `torch.no_grad()`：上下文内不建图省显存，推理/参数更新用；`inference_mode()` 更快更省但产出张量不能进后续需 grad 图；`enable_grad()` 在 no_grad 区局部开梯度。
 - 二阶导（HVP/MAML/gradient penalty）：`loss.backward(create_graph=True)` 让梯度本身可导，再 `second.backward()`，代价是显存显著上升。
 - CUDA Graph：把前向+反向的 GPU kernel 序列捕获成静态图重放，跳过 Python 调度；与 autograd 计算图不是同一概念，见 [[计算图]]。
-- PPO loss = policy loss + value loss + entropy，三段可导共用一次 `loss.backward()`；clip 处靠 mask 处理，`torch.where` 不会自动断梯度需 `detach`/`clamp`，见 [[PPO clipped objective]]。
+- 一种 PPO 最小化目标为策略损失加权合并价值误差，再减去熵奖励。旧概率和优势通常固定，当前策略概率保留梯度。裁剪只影响部分分支，见 [[PPO clipped objective]]。
 
 > [!note] 解答（批注）：训推一致性为何只比 forward 的 logp
-> 训推一致性 = 同模型同输入，训练框架（Megatron/DeepSpeed）与推理框架（vLLM/TRT-LLM）算出的 logp 数值一致（误差 < 阈值），RLHF/PPO 的 reward、advantage、importance sampling 都依赖它。
-> - **比 logp 而非 logits/loss**：logits 词表大范围宽逐点噪声大且推理常 kernel 融合不暴露；loss 把 target 混进去更间接；logp = `log_softmax(logits)[token]` 单 token 一标量逐点可比，是 PPO 直接消费的 $\log\pi_\theta(a\mid s)$，log_softmax 数值稳定。
-> - **为何不管 backward**：forward 一致 + 链式法则 + 局部雅可比数学确定 → backward 必然一致（充分条件）；且 backward 校验要构造 loss、跑反向、逐参数比 `.grad`，大模型上 grad 巨大昂贵。只有改了反向 kernel 才需额外验。
-> - **指标**：逐 token 取训练 logp $a$ 与推理 logp $b$ 算 Pearson $r\in[-1,1]$（衡量共线，对 scale/常数偏移不敏感，贴合 advantage 只看相对序），但 Pearson 高绝对差也可能大，故**双指标**：`Pearson>0.99` 且 `max_abs_diff<1e-3`（[待核实] 阈值为常见工程经验值，非硬标准）。不一致来源：bf16/fp8 舍入路径、RMSNorm eps、RoPE/KV cache 量化、kernel 融合改累加顺序。见 [[数值类型与精度]]、[[mixed precision training]]、[[logits generation]]、KL散度、[[整体目录#15. PPO（核心）|PPO]]。
+> 对于 PPO，先核对同一组权重、前缀、位置、目标 token 和采样处理。两个引擎都可以返回所选 token 的对数概率，每个有效位置只比较一个数，直接对应概率比的输入。只看聚合后的 loss 容易掩盖错位。
+> - **前向能验证什么**。假设当前对数概率为 $x$。`exp(x - x.detach())` 与 `exp(x - x)` 的前向值都为 1，对 $x$ 求导却分别为 1 和 0。推理侧通常没有训练反向。要验证训练代码，另用小批次比较梯度和一次参数更新。见 [[rollout train reference logprob一致性]] 与 [[GRPO组采样与梯度实验]]。
+> - **怎样读 Pearson**。非恒定的两列 logp 若相差同一常数 $c$，相关系数仍为 1，概率比却是 $e^c$。同时检查有符号偏差、绝对误差分位数与最大值，再按 dtype 和负载建立容差。差异可来自计算精度、归约顺序、位置编码或 KV 量化。参见 [[数值类型与精度]]、[[mixed precision training]]、[[logits generation]] 和 [[整体目录#15. PPO（核心）|PPO]]。
 
 ---
 相关: [[整体目录#9. PyTorch核心|PyTorch核心]]、[[autograd机制]]、[[计算图]]、[[nn.Module]]、[[optimizer state管理]]

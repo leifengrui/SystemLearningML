@@ -13,13 +13,7 @@
 
 ## 2. 为什么需要它（动机与背景）
 
-[[SFT]] 教模型"听指令"，[[Reward Model]] 学会"判好坏"，但还差一步——**用 RM 的分数把 SFT 模型进一步优化成对齐偏好的**。这一步用 RL 的原因：
-
-1. **RM 是判别器，不是生成器**：RM 能给已有回答打分，但不能直接生成更好回答。要把"判别信号"变成"生成能力提升"，需 RL（策略梯度用 reward 优化 $\pi_\theta$）。
-2. **目标带 KL 约束**：RLHF 目标是 $\max_\theta\mathbb{E}[r_{\text{RM}}]-\beta\,\text{KL}(\pi_\theta\|\pi_{\text{ref}})$，既有 reward 最大化又有 KL 约束——监督学习（SFT）没有"约束在 $\pi_{\text{ref}}$ 附近"的机制，需 RL 的 KL-constrained PO 框架。
-3. **PPO 是工业验证过的稳定 PG**：[[REINFORCE]] 方差太大，TRPO 慢，[[PPO clipped objective]] 用 clip 软约束 + 多 epoch 复用，在 LLM 生成昂贵的场景样本效率够用。InstructGPT 选 PPO 后成事实标准。
-
-故 RLHF 第三阶段 = "用 PPO 解 KL-constrained reward maximization"。这阶段最复杂：要同时跑 actor（生成）、critic（估 $V$）、reference（算 KL）、reward model（算 reward）四个模型，还要 rollout 与多 epoch 训练 loop 协同。是 RLHF 工程的瓶颈与核心。
+[[RLHF (PPO)]] 介绍反馈来源。这里以 [[SFT]] 权重初始化 actor 和 reference，冻结参考模型和奖励模型，用在线采样反馈更新 actor 与 critic。奖励模型评价完整回答，critic 预测从当前前缀继续生成的期望回报。策略则根据每个位置所选 token 的条件概率求梯度。
 
 ## 3. 核心概念详解
 
@@ -31,7 +25,7 @@ $$
 
 - $r_\phi$：[[Reward Model]]（冻结）；
 - $\pi_{\text{ref}}=\pi_{\text{SFT}}$：reference model（冻结）；
-- $\beta$：KL 系数（adaptive，[[KL penalty与KL control]] §3.6）；
+- $\beta$：KL 系数（可固定或自适应，[[KL penalty与KL control]] §3.6）；
 - 第一项：reward 最大化（学人类偏好）；第二项：KL 约束（保 SFT 语言能力）。
 - 这是 [[DPO]] 推导的出发点——DPO 证明此目标有闭式解，从而绕过 PPO（[[DPO]] §4）。
 
@@ -46,20 +40,20 @@ $$
 
 - actor 与 critic 可**共享 body**（省显存）或**分离**（更稳，主流）；
 - reference 与 reward model 全程冻结，只前向；
-- 四个模型同时在显存里 → RLHF 显存是 SFT 的 ~4 倍（详见 [[activation memory]]），是显存瓶颈。
+- 四个逻辑角色可以分时驻留或分开部署。分别核算权重、梯度、优化器、[[activation memory]] 和生成缓存。
 
 ### 3.3 一条 PPO 迭代的完整流程
 
 ```
 1. Rollout(生成)
-   - 用 actor π_θ 采 N 条 prompt,每条生成 response y
+   - 从数据集取 N 条 prompt,用 actor π_old 分别生成 response y
    - 同时算:旧 actor 的 token 级 logp_old(采样快照)
    - 用 reference π_ref 算每 token 的 logp_ref(用于 KL)
    - 用 reward model 算每条 response 的标量 r_φ(x,y)
    - 存 buffer:(s_t, a_t, logp_old, logp_ref, r_φ)
 
 2. Reward 组装
-   - per-token reward:r_t = (末尾 r_φ 分摊) - β·(logp_θ - logp_ref)
+   - per-token reward:r_t = (仅末尾加 r_φ) - β·(logp_old - logp_ref)
      · 末尾 token 加 r_φ;中间 token 只扣 KL
    - (或:序列级 r_φ 在末尾,中间 r=0,GAE 倒推)
 
@@ -104,15 +98,12 @@ $$
 critic $V_\phi$ 学"从状态 $s_t$（prompt+前缀）平均能拿多少 reward"：
 - target：$V_\phi(s_t)+\hat A_t$（GAE return，[[GAE]] §3.5）；
 - loss：$(V_\phi(s_t)-\text{target})^2$；
-- critic 准度直接决定 advantage 质量 → critic 常用更大网络 + 多 step 预训练 + 更大 lr；
-- 监控：explained variance（critic 解释了多少 return 方差），>0.5 算可用。
+- 价值预测影响优势估计，应比较不同容量、初始化和学习率；
+- 监控：explained variance（critic 解释了多少 return 方差），与任务基线和价值误差一起判断。
 
 ### 3.7 多 epoch 复用与 target_kl 早停
 
-- 一个 rollout batch 做 $K=2\sim4$ epoch（LLM 生成贵，复用样本提效率）；
-- 每 epoch 后算 `approx_kl`，超 `target_kl`（如 6 nats/token）则 break（[[KL penalty与KL control]] §3.7）；
-- clip_fraction 监控 0.1~0.3 健康；
-- $K$ 太大 → 样本失真；太小 → 利用率低。
+同一批样本可做多次更新，但固定旧概率和优势。每轮更新后重算与旧策略的漂移，结合有效 token 数、优势符号、裁剪占比和独立评测决定是否早停。参考 KL 与更新 KL 分开记录，见 [[rollout train reference logprob一致性]]。
 
 ### 3.8 RLHF-PPO 的工程框架
 
@@ -155,7 +146,7 @@ $$
 r_t = \begin{cases}-\beta\,\log\dfrac{\pi_\theta(a_t|s_t)}{\pi_{\text{ref}}(a_t|s_t)} & t<T-1\\ r_\phi(x,y)-\beta\,\log\dfrac{\pi_\theta(a_t|s_t)}{\pi_{\text{ref}}(a_t|s_t)} & t=T-1\end{cases}
 $$
 
-（per-token log-ratio 是 $\text{KL}(\pi_\theta\|\pi_{\text{ref}})$ 的无偏估计，[[KL penalty与KL control]] §4.3）。然后 $r_t$ 进 GAE。
+这里 $\theta$ 指采样时固定的参数。仅在动作来自对应策略时，给定前缀的对数比期望才等于该方向的参考 KL。固定样本奖励后再计算 GAE。
 
 ### 4.4 GAE 倒推（γ=1 简化）
 
@@ -170,6 +161,8 @@ $$
 DPO 证明 §4.1 目标最优解 $r(x,y)=\beta\log\frac{\pi^*(y|x)}{\pi_{\text{ref}}(y|x)}+\beta\log Z(x)$，代入 BT 损失得 DPO loss（无需 rollout/RM/critic）。PPO 是"显式跑 RL 求 $\pi^*$"，DPO 是"闭式直接训 $\pi^*$"。等价目标，不同路径（[[DPO]] §4）。
 
 ## 5. 代码示例
+
+PyTorch 2.8.0 CPU 小例子。随机初始化四个角色，每条输入只有一个起始 token，固定生成 8 个动作后终止。它检查概率移位、价值目标和参数更新，奖励模型未训练，不用于评估学习效果。
 
 ```python
 import torch, torch.nn as nn, torch.nn.functional as F, copy
@@ -199,9 +192,10 @@ class RM(nn.Module):
         h,_=s.lstm(s.emb(x)); return s.s(h[:,-1]).squeeze(-1)
 
 V,D=50,32
+torch.manual_seed(7)
 actor=LM(V,D); critic=Critic(V,D)
 ref=copy.deepcopy(actor); [p.requires_grad_(False) for p in ref.parameters()]   # reference 冻结
-rm=RM(); [p.requires_grad_(False) for p in rm.parameters()]    # RM 冻结(已预训练好)
+rm=RM(V,D); [p.requires_grad_(False) for p in rm.parameters()]    # 合成 RM，冻结
 
 opt=torch.optim.Adam(actor.parameters(),1e-6)   # PPO lr 很小
 opt_c=torch.optim.Adam(critic.parameters(),1e-5)
@@ -209,12 +203,18 @@ gamma,lam,eps,K,beta,cv,ce=1.0,0.95,0.2,4,0.05,0.5,0.0
 
 # ========= 一条 PPO 迭代 =========
 B,T=4,8
-x=torch.randint(0,V,(B,T))                      # prompt(简化:整段当 prompt+response)
-# 1) Rollout:actor 采样(这里简化用 x 当生成结果)
+prefix = torch.randint(0, V, (B, 1))
+before = actor.head.weight.detach().clone()
 with torch.no_grad():
-    a=x; logp_old=actor.logp(x,a)
-    logp_ref=ref.logp(x,a)
-    r_rm=rm(x)                                  # (B,) 序列级 RM 分
+    seq = prefix
+    for _ in range(T):
+        probs = actor(seq)[:, -1].softmax(-1)
+        seq = torch.cat([seq, torch.multinomial(probs, 1)], dim=1)
+    x, a = seq[:, :-1], seq[:, 1:]   # 每行前缀预测下一动作
+    logp_old = actor.logp(x, a)
+    logp_ref = ref.logp(x, a)
+    r_rm = rm(seq)
+
 # 2) per-token reward:中间 -β·KL,末尾 +r_rm
 with torch.no_grad():
     kl_per_tok=logp_old-logp_ref                # log(π_θ/π_ref) 近似
@@ -223,7 +223,7 @@ with torch.no_grad():
     r[:,-1]=r_rm-beta*kl_per_tok[:,-1]
 # 3) GAE(γ=1)
 with torch.no_grad():
-    V=critic(x).squeeze(-1)                     # (B,T)
+    V=critic(x)                     # (B,T)
     Vn=torch.zeros_like(V); Vn[:,:-1]=V[:,1:]   # V(s_{t+1})
     deltas=r+gamma*Vn-V
     A=torch.zeros_like(deltas); A[:,-1]=deltas[:,-1]
@@ -236,14 +236,17 @@ for _ in range(K):
     ratio=(logp-logp_old).exp()
     surr1=ratio*A; surr2=torch.clamp(ratio,1-eps,1+eps)*A
     actor_loss=-torch.min(surr1,surr2).mean()
-    v=critic(x).squeeze(-1)
+    v=critic(x)
     critic_loss=((v-ret)**2).mean()
-    ent=F.log_softmax(actor(x),-1).exp().mul(F.log_softmax(actor(x),-1)).neg().mean()
+    lp = actor(x).log_softmax(-1)
+    ent = -(lp.exp() * lp).sum(-1).mean()
     loss=actor_loss+cv*critic_loss-ce*ent
     opt.zero_grad(); opt_c.zero_grad(); loss.backward(); opt.step(); opt_c.step()
     with torch.no_grad():
-        approx_kl=((ratio-1)-torch.log(ratio+1e-8)).mean()
+        delta = actor.logp(x, a) - logp_old
+        approx_kl = (delta.expm1() - delta).mean()
         if approx_kl>0.02: break              # target_kl 早停
+assert torch.isfinite(loss) and not torch.equal(before, actor.head.weight)
 print(f"reward={r_rm.mean():.2f} actor_loss={actor_loss:.3f} critic_loss={critic_loss:.3f} kl={approx_kl:.4f}")
 ```
 
@@ -251,7 +254,7 @@ print(f"reward={r_rm.mean():.2f} actor_loss={actor_loss:.3f} critic_loss={critic
 > - actor 用 `AutoModelForCausalLM`，critic 单独建模（加 value head）；
 > - rollout 用 vLLM/SGLang 加速生成（生成是瓶颈）；
 - reference/RM 前向用 `torch.no_grad` + 半精度省显存；
-- Ray 做训推分离（rollout worker 与 trainer 分离，见 [[rollout worker]] 待展开）；
+- Ray 做训推分离（rollout worker 与 trainer 分离，见 [[rollout worker]]）；
 - 大模型用 FSDP/ZeRO 切分四模型显存。
 
 ## 6. 与其他知识点的关系
@@ -285,16 +288,11 @@ print(f"reward={r_rm.mean():.2f} actor_loss={actor_loss:.3f} critic_loss={critic
 
 ### 8.1 InstructGPT 的三阶段确立
 
-OpenAI InstructGPT（2022）确立 SFT → RM → PPO 三阶段：
-- SFT：13k 示范；
-- RM：33k 偏好对；
-- PPO：31k prompt 做强化；
-- $\beta=0.01$（fixed 早期，后 adaptive），K=2，PPO clip ε=0.2。
-- 这是现代 RLHF 的标准范式，所有开源框架遵循。
+[InstructGPT 表 6 与训练附录](https://arxiv.org/pdf/2203.02155#page=33) 分别给出 SFT、RM、PPO 训练用的约 1.3、3.3、3.1 万条 prompt。附录给出的 KL 惩罚系数为 0.02。数据条数、候选对数和实际采样 episode 数要分开读，见 [[RLHF (PPO)]]。
 
 ### 8.2 LLM-PPO 的显存账（4P）
 
-四模型同显存：actor $P$ + critic $P$ + reference $P$ + RM $P$ = $4P$ 参数；加 optimizer state（actor+critic）+ activation + KV cache（rollout）→ RLHF 显存约 SFT 的 4 倍以上。是大模型 RLHF 的核心瓶颈，需 FSDP/ZeRO-3 切分 + offload + 重算（[[activation memory]]、[[gradient checkpointing]]）。
+只有四个等规模模型同时驻留且不共享时，权重总参数量才是 $4P$。优化器状态和梯度主要来自可训练角色，生成端还有 [[KV cache]]。结合运行时的分片、卸载、重叠与 [[gradient checkpointing]] 后再估峰值，不能将这个权重倍数套到整机显存。
 
 ### 8.3 训推分离与 rollout 加速
 
@@ -302,21 +300,12 @@ rollout 生成是 LLM-PPO 的瓶颈（自回归生成慢）：
 - 用 vLLM/SGLang 做 rollout（连续批处理、PagedAttention 加速）；
 - rollout worker 与 trainer 分离（[[训推分离]]），生成与训练重叠；
 - weight sync：actor 更新后同步给 rollout worker（[[weight sync mechanism]]，stale policy 问题）；
-- Ray 调度（[[整体目录#28. Ray基础|Ray基础]] 待展开）。
+- Ray 调度（[[整体目录#28. Ray基础|Ray基础]]）。
 verl 是此架构的代表。
 
 ### 8.4 RLHF-PPO vs DPO 的工程权衡
 
-| 维度 | RLHF-PPO | DPO |
-|---|---|---|
-| 工程 | 4 模型 + rollout + critic，重 | 1 模型 + 偏好数据，轻 |
-| 算力 | 高（生成贵） | 低（无生成） |
-| 灵活性 | 在线 RM 可不断标新数据 | 离线，固定偏好数据 |
-| 探索 | 能学偏好数据外行为 | 不能 |
-| 稳定性 | 易 KL 爆/reward hacking | 较稳但易过拟合偏好 |
-| 适用 | 在线对齐、持续优化 | 离线对齐、快速出模型 |
-
-现代实践：DPO 快速打底，PPO 在线精修；或 GRPO（PPO 变体，去 critic，组内相对 advantage）在数学推理场景崛起。
+在线 PPO 要协调新样本、评分和价值估计。经典离线 DPO 可以预计算参考概率，但需要检查偏好数据对实际请求的覆盖。完整对比见 [[RLHF (PPO)]] 和 [[DPO]]。
 
 ### 8.5 reward hacking 与 KL explosion 的 PPO 视角
 
@@ -327,18 +316,11 @@ verl 是此架构的代表。
 
 ### 8.6 GRPO：PPO 在 LLM 的演进
 
-GRPO（Group Relative Policy Optimization，DeepSeek 2024）：去掉 critic，用"同一 prompt 生成 G 条 response 的组内相对 advantage"（$\hat A_i=(r_i-\text{mean})/\text{std}$）。省 critic 显存，数学推理场景效果好（DeepSeekMath/R1）。是 PPO 在 LLM 的精简变体。详见 [[GRPO]]（待展开）。
+GRPO（Group Relative Policy Optimization，DeepSeek 2024）：去掉 critic，用"同一 prompt 生成 G 条 response 的组内相对 advantage"（$\hat A_i=(r_i-\text{mean})/\text{std}$）。省 critic 显存，数学推理场景效果好（DeepSeekMath/R1）。是 PPO 在 LLM 的精简变体。详见 [[GRPO]]。
 
 ### 8.7 监控仪表盘（PPO 调参核心）
 
-- **reward**：应缓慢上升；
-- **KL（to ref）**：维持 target 附近（adaptive β）；
-- **clip_fraction**：0.1~0.3 健康；
-- **response length**：稳定，若猛涨可能 length bias；
-- **critic loss / explained variance**：critic 准度；
-- **entropy**：缓降但不到 0；
-- **KL（actor vs old）**：每 epoch 漂移，超 target 早停。
-这些是 RLHF 调参的诊断信号，缺一不可。
+固定评测集和采样设置，联合查看奖励、独立正确率、回答长度、熵、参考 KL、当轮策略漂移、裁剪比例和价值误差。首轮比值偏离 1 时，用同一 UID 和同一有效 token 逐项核对前缀、移位、温度、采样过滤和 old 的来源。出现零梯度时，先查冻结、掩码、优势分布和裁剪分支，再判断是否收敛。参见 [[RLHF训练监控指标详解]]。
 
 ---
 相关: [[整体目录#16. RLHF流程|RLHF流程]]、[[SFT]]、[[Reward Model]]、[[PPO clipped objective]]、[[GAE]]、[[KL penalty与KL control]]、[[entropy bonus]]、[[value network]]、[[reward hacking]]、[[KL explosion]]、[[policy collapse]]、[[DPO]]、[[MDP]]、[[reward normalization]]、[[activation memory]]

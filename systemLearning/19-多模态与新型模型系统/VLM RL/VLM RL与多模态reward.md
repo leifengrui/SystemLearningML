@@ -8,19 +8,9 @@
 
 ## 1. 一句话定义
 
-**VLM RL 与多模态 reward** 是视觉语言模型（VLM / MLLM）用强化学习做对齐的范式——VLM 也跑 [[GRPO]] / PPO / DPO，但比纯文本 RLHF **多了一个视觉维度**：reward 信号不再只来自文本偏好，还要核实"模型说的和图里真有的"是否一致。reward 来源分三大类：① **多模态 RM（图文对打分模型）**；② **rule-based vision ground truth（视觉真值 reward）**——用 OCR / 物体检测 / VQA 答案匹配等**可验证的视觉事实**判对错，比文本 reward 更可验证；③ **多模态 verifier**——专门检测 **object hallucination**（模型说图里有但实际没有的物体），如 POPE、CHAIR。多模态 reward 的核心难点是**视觉理解主观性强、object hallucination 普遍、reward 噪声大**，而 vision ground truth 是治 object hallucination 的关键抓手（三类来源详见 §2.4、§3.1–3.4）。代表：LLaVA-RLHF（arXiv:2309.14525）、RLHF-V（arXiv:2312.00849）、RLAIF-V（arXiv:2405.17220）。
+**VLM RL** 在图像和文本共同构成的条件上采样回答，再用图文偏好、可验证的视觉标签或专门的幻觉检测信号进行优化。[[GRPO]] 和 PPO 可以在线使用这些分数，[[DPO]] 则可离线使用已标注的图文偏好对。
 
-> [!note] 三句话定位
-> - **是什么**：VLM 跑 GRPO/PPO/DPO 对齐，reward 三来源——多模态 RM（图文对打分网络）、rule-based vision ground truth（OCR/检测/VQA 答案匹配，可验证视觉事实）、多模态 verifier（object hallucination 检测，POPE/CHAIR）。
-> - **为什么**：VLM 头号病是 **object hallucination**（说图里有但实际没有），文本 RLHF 的偏好 RM 治不了"视觉事实错"；vision ground truth 是**图里客观可验证的事实**（几个物体、什么颜色），比文本 reward 噪声小、可精确判对错，是治幻觉的根本抓手。
-> - **与 [[verifier与function reward]]/[[GRPO]]/[[reward hacking]] 关系**：reward 三来源是 [[verifier与function reward]] 的多模态版（RM ↔ rule-based verifier ↔ function reward 的多模态映射）；GRPO 的 group-mean baseline 在多模态 reward 下同样要防全对/全错组（见 [[sequence packing与动态采样]]）；多模态 RM 同样易 reward hacking（Goodhart），vision ground truth 是防 hack 的根本手段（程序判对错，actor 难钻空子）。
-
-> [!note] 别名辨析
-> - **多模态 reward**：泛指 VLM RL 的 reward 信号（含三类来源）。
-> - **vision ground truth reward**：特指"用图像客观事实判对错"的 rule-based reward（第二类）。
-> - **object hallucination 治理**：特指用 reward / verifier 减少"模型说图里有但实际没有"的幻觉行为（VLM RL 的核心应用之一）。
-> 三者重叠但有侧重，本条统一讲。
-
+**视觉真值**指任务定义下可信的标注。OCR 和检测模型的输出可辅助打分，也可能漏检。要减少物体幻觉（object hallucination，即回答声称存在图里没有的物体），需要分别检查标注覆盖、图文是否配对，以及模型是否真正依赖图像。图像错配会同时改变生成条件、[[verifier与function reward]] 所用标签和训练端的策略概率。代表方法及论文见 §8。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -83,7 +73,7 @@ VLM RL 的 reward 来源分三大类（与 [[verifier与function reward]] 的三
 - vision ground truth：0/1 或部分分，可比（VQA 对错、检测物体数）；
 - verifier：POPE 准确率、CHAIR 分数，可比。
 
-但 GRPO 的**全对/全错组问题**（见 §4.5 与 [[sequence packing与动态采样]] §2.2）在 VLM 同样存在，需 dynamic sampling 过滤。多模态 RL 的 rollout 同样要做 [[多模态sequence packing]] + 动态采样。
+仅当所有奖励分量合成后仍同分时，组内相对信号才全部消失。可以用 [[sequence packing与动态采样]] 讨论的过滤与重采策略，也要记录额外开销。
 
 
 ## 3. 核心概念详解
@@ -172,7 +162,61 @@ VLM RL（GRPO 范式）：
 4. **advantage**：GRPO group-mean baseline $\hat A_i = (r_i - \bar r)/\sigma_r$（[[GRPO]]）；
 5. **update**：PPO clip + KL to reference policy（同 [[GRPO]]）。
 
-与文本 GRPO 唯一区别：rollout 输入含图、reward 含视觉事实核实。但 [[多模态sequence packing]]、dynamic sampling、reward 三来源组合是 VLM RL 独有工程。
+动态采样和组合奖励也可用于文本。视觉任务还要把图像内容、占位顺序、预处理结果与每个回答绑定，批量重排后仍须保持 [[多模态sequence packing]] 的边界。
+
+#### 同一张图，四个回答
+
+图甲有 5 个圆点。题 A 要求“数出第一张图里的圆点，只返回一个整数”。四个采样槽位依次返回 `4`、`有五个`、`5`、`5`。按 [[verifier与function reward]] 的严格格式与数值联合评分，奖励为 `[0, 0, 1, 1]`，按总体标准差归一化，优势为 `[-1, -1, 1, 1]`。后两条文本相同，但属于两次独立采样，不能按文本去重。
+
+题 B 的文字完全相同，按顺序给出图乙（8 个圆点）和图甲（5 个圆点），正确答案变成 8。若先返回 B 的结果，直接按到达顺序与输入列表配对，会使 A 的正确答案变成错误标签。
+
+#### 按什么回填
+
+| 范围 | 需要绑定的内容 | 验收条件 |
+|---|---|---|
+| 题目 | 唯一 UID、文本、按占位符顺序排列的图像内容标识、标签与判题版本 | 同名文件被覆盖、图像换序都能检出 |
+| 预处理 | processor、tokenizer、对话模板的版本，缩放和裁剪参数、逐图网格 | 随机变换需保存实际结果或可重放参数，重算时核对输入一致 |
+| 回答 | UID、槽位、尝试 ID、策略版本、回答 token、真实长度与概率 | 同一槽位只接收有效尝试，缺一条时按重试约定补齐或丢弃整组 |
+
+图像内容标识可用不可变对象版本或内容摘要。若缓存的是视觉编码器输出，缓存键还要包含相应模型权重版本。重排批次时，图像数据、逐图网格、位置索引和回答行必须一起重排。
+
+#### 只用 Python 容器检查乱序与错图
+
+```python
+# 每份记录按图像顺序保留 (内容标识, 预处理网格)，p1 代指固定的预处理配置
+a = ("img-a", (1, 16, 16))
+b = ("img-b", (1, 16, 24))
+inputs = {"A": ("p1", (a,)), "B": ("p1", (b, a))}
+rows = {}
+
+def accept(uid, slot, context, text):
+    if context != inputs[uid] or slot not in range(4):
+        return False
+    return rows.setdefault((uid, slot), text) == text
+
+assert not accept("B", 0, ("p1", (a, b)), "5")  # 图序颠倒
+assert not accept("A", 1, ("p2", (a,)), "5")    # 预处理版本不同
+assert accept("B", 0, inputs["B"], "8")
+for slot, reply in [(3, "5"), (1, "有五个"), (2, "5"), (0, "4")]:
+    assert accept("A", slot, inputs["A"], reply)
+assert not accept("A", 2, inputs["A"], "4")     # 同槽位冲突
+assert [int(rows["A", i] == "5") for i in range(4)] == [0, 0, 1, 1]
+assert len(rows) == 5 and ("B", 1) not in rows
+```
+
+该示例使用 Python 3.9 标准库和合成记录，已在 CPU 验证，不加载图像或视觉模型。假设上游已选定有效尝试，按字符串精确匹配本例答案。此时 A 可送去算优势，B 还缺三条。实际队列还要满足 [[TransferQueue源码导读|队列]] 的必需列与版本条件。
+
+#### 视觉位置也要参与训练损失吗
+
+[Qwen2-VL 的输入接口](https://huggingface.co/docs/transformers/en/model_doc/qwen2_vl) 用 `image_grid_thw` 逐图记录时间、高、宽三个网格维度。[Transformers v4.57.1 的处理器实现](https://github.com/huggingface/transformers/blob/v4.57.1/src/transformers/models/qwen2_vl/processing_qwen2_vl.py) 按图片出现顺序，以网格维度乘积除以 `merge_size²` 展开图像占位符。
+
+假设 `merge_size=2`，两张不同分辨率的图处理后网格如上。甲占 $1\times16\times16/4=64$ 个视觉位置，乙占 $96$ 个。B 应先有乙的 96 个位置，再有甲的 64 个，起止标记另计。调换两图后总数仍是 160，只查总长度发现不了错误。
+
+本例只训练文字回答。图片和题干作为可见上下文，目标位置的 `loss_mask` 取 0。回答和实际生成且纳入训练的 EOS 取 1，PAD 取 0。若展开后前缀长 $P$，从 0 计数，第一个回答 token 在位置 $P$，要取第 $P-1$ 行 logits。按 [[rollout train reference logprob一致性]] 检查移位。图像位置没有直接预测损失，若视觉编码器未冻结，回答的梯度仍可能经上下文传回。
+
+#### 吞吐怎么报
+
+假设 2 秒内仅 A 被训练器完整接收，A 的四条回答共 12 个有效目标 token。则有效吞吐为 **0.5 题组/秒、2 条回答/秒、6 个有效目标 token/秒**。B 的一条回包只计入服务返回量。A 展开为四行时逻辑上包含 $4\times64=256$ 个视觉位置，实际编码次数取决于复用方式。比较性能时同时报告图像网格分布、缓存命中率与端到端时间，避免把视觉输入量计入生成吞吐。
 
 ### 3.7 object hallucination 治理的 reward 组合
 
@@ -262,7 +306,7 @@ $$
 \boxed{\hat A_i = \frac{r_i - \bar r}{\sigma_r + \epsilon}, \quad \bar r = \frac{1}{G}\sum_j r_j, \quad \sigma_r = \sqrt{\frac{1}{G}\sum_j (r_j - \bar r)^2}}
 $$
 
-与文本 GRPO 同形。**全对/全错组问题**（[[sequence packing与动态采样]] §2.2）同样存在：若 $G$ 条 response 全答对（VQA 全对，$r_i$ 全 1）或全答错（全 0），$\sigma_r=0$，$\hat A_i=0$，无梯度。需 dynamic sampling 过滤。
+与文本 GRPO 同形。**全对/全错组问题**（[[sequence packing与动态采样]] §2.2）同样存在：若 $G$ 条 response 全答对（VQA 全对，$r_i$ 全 1）或全答错（全 0），$\sigma_r=0$，$\hat A_i=0$，来自组内相对奖励的策略梯度为零。参考 KL 或其他损失仍可产生梯度。
 
 ### 4.6 reward 期望与方差（多模态噪声分析）
 
@@ -442,7 +486,7 @@ VLM RL 的 reward 与这些评估指标同源（POPE 既评估也 reward），re
 
 ### 8.6 与多模态 MoE / packing 的协同
 
-VLM RL 的完整栈：[[多模态MoE路由]] 提 policy 视觉 grounding（降幻觉根源）、[[多模态sequence packing]] 提 rollout 吞吐 + per-trajectory 隔离、vision ground truth reward 治幻觉行为。
+按 [[多模态MoE路由]] 记录视觉与文本 token 的负载，按 [[多模态sequence packing]] 检查样本边界。对照相同题集的独立视觉评测，吞吐变化和幻觉率需要分别验收。
 
 ### 8.7 内容来源
 

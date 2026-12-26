@@ -5,19 +5,11 @@
 
 ## 1. 一句话定义
 
-**variance reduction（方差缩减）** 是策略梯度方法里**一切让梯度估计方差变小、从而能用更大学习率更快收敛的技术统称**——核心包括减 [[baseline]]、用 [[advantage function]] 替代 return、[[GAE]] 的偏差-方差插值、advantage/reward 归一化、reward clipping、并行多环境采样、entropy 正则等。[[REINFORCE]] 方差极大几乎不可训；现代 PG（[[Actor-Critic]]/[[PPO clipped objective]]）可用，正靠一整套方差缩减叠加。
-
-**"方差"指什么**：指**梯度估计量** $\hat g$ 作为随机变量的方差 $\text{Var}[\hat g]$，不是 reward 或 $\theta$ 的方差。$\hat g=\frac1N\sum_i X_i$，$X_i=\sum_t\nabla\log\pi\,c_t$，$\text{Var}[\hat g]=\text{Var}[X]/N$。$\text{Var}$ 大 → 不同 batch 算出的 $\hat g$ 抖得厉害 → 学习率必须极小才不发散 → 训不动。**方差 = 梯度估计的噪声水平**。
+**方差缩减**关注重复采样时梯度估计会波动多少。增加独立样本、减去合适的 [[baseline]] 和使用 [[GAE]] 都可能改善估计，但作用机制不同。
 
 ## 2. 为什么需要它
 
-[[REINFORCE]] 证明策略梯度可解，但实测：
-
-- 一条轨迹的 $G_t$ 动辄差几个数量级（赢 +100 vs 输 -10）；
-- 学习率 $\eta>10^{-3}$ 就发散，$\eta\le10^{-4}$ 才稳但慢到不可用；
-- 不同 seed 结果差异巨大。
-
-根因是**蒙特卡洛方差**：每条轨迹是高维随机过程，return 累积了所有随机性。要让 PG 实用必须系统降噪。LLM-RL（PPO-RLHF）尤其依赖：reward 只在序列末尾、return 单点、方差本就巨大，不靠 GAE + critic + KL 几乎训不动。
+即使固定策略，同一状态也可能采到不同动作和后续轨迹，最终回报可能相差很大。[[REINFORCE]] 用整段实际回报加权，长回合中晚发生的随机事件会一起影响早期动作的梯度。先明确估计量的期望，再比较波动大小，避免把信号整体缩小误当成精度提高。
 
 ## 3. 核心概念
 
@@ -37,38 +29,36 @@ $\hat g=\frac1N\sum_\tau\sum_t\nabla\log\pi\,c_t$ 的方差来自：
 
 | 技术 | 原理 | 效果 | 代价 |
 |---|---|---|---|
-| **[[baseline]] $V^\pi(s)$** | 从 $G$ 减状态底色 | 大降、无偏 | 需学 critic |
+| **[[baseline]] $V^\pi(s)$** | 减状态平均回报 | 保留梯度期望，可降方差 | 需估计价值 |
 | **[[advantage function]] $A=Q-V$** | 用相对量代绝对 | 同上 | 同上 |
-| **[[GAE]] ($\lambda$)** | MC 与 TD 插值 | 调偏差-方差 | 引入小偏差 |
-| **advantage 归一化** | batch 内标准化 | 降尺度方差 | 微小偏差 |
+| **[[GAE]] ($\lambda$)** | 组合多步回报 | 调节偏差和方差 | 依赖估值质量 |
+| **advantage 归一化** | batch 内标准化 | 控制样本尺度 | 可能改变符号或引入偏差 |
 | **reward 归一化/clipping** | 控 reward 尺度 | 防梯度爆炸 | 改 reward 语义（需谨慎） |
-| **多环境并行** | 增大 N | $\propto1/\sqrt N$ | 算力 |
-| **entropy 正则** | 防策略过早确定 | 稳探索 | 微小偏差 |
-| **ratio clipping（PPO）** | 限 off-policy 偏差 | 防发散 | 限步长 |
+| **多环境并行** | 增大独立样本数 $N$ | 均值方差按 $1/N$ 缩小 | 额外采样 |
+| **entropy 正则** | 鼓励探索 | 减少过早确定的风险 | 改变优化目标 |
+| **ratio clipping（PPO）** | 截平有利越界分支 | 减少继续越界的激励 | 改变代理目标 |
 | **状态表征标准化** | 输入归一化 | 降输入方差 | - |
 | **梯度裁剪** | 限梯度范数 | 防爆炸 | 截断真梯度 |
 
 ### 3.3 偏差-方差权衡
 
-- **无偏高方差**：MC（$G_t$）。
-- **有偏低方差**：TD（依赖 $V_\phi$ 估准，未准则有偏差）。
-- **插值**：GAE 的 $\lambda$ 在二者间连续过渡，$\lambda\to0$ 偏差大/方差小，$\lambda\to1$ 偏差小/方差大。
-
-PG 实践常接受小偏差换大方差下降（TD/GAE），因为**方差才是收敛瓶颈**——梯度方向偏一点但稳，比方向准但抖到训不动强得多。
+完整的同策略回报可无偏估计动作价值，通常需要等待更久。TD 用后继估值替代未来随机回报，能提前更新，也可能引入偏差。两种方法谁更准确取决于环境噪声和价值估计误差。
 
 ### 3.4 baseline 与归一化的叠加
 
-合法 baseline 不含 $a_t$ 即无偏，多个独立 baseline 可叠加：$V_\phi$（状态）+ batch mean（全局）+ reward running std。三者正交，叠加降方差。注意 reward 归一化若改变 reward 的相对尺度会改最优策略，用 std 线性归一化安全。
+减当前状态的估值是在做控制变量，除以标准差是在改尺度。把奖励统一乘固定正数可保留纯回报目标的最优策略。动态缩放、裁剪或同时保留原权重的熵正则时，需要重新检查目标。
 
 ### 3.5 GAE 的核心地位
 
-$$\hat A_t^{GAE(\lambda)}=\sum_{k\ge0}(\gamma\lambda)^k\delta_{t+k}$$
+$$
+\hat A_t^{GAE(\lambda)}=\sum_{k\ge0}(\gamma\lambda)^k\delta_{t+k}
+$$
 
-$\lambda\in[0,1]$：0=纯 TD、1=纯 MC。LLM 常用 0.95~1.0。详见 [[GAE]]。
+$\lambda=0$ 取一步 TD，$\lambda=1$ 取整段回报减估值。外部截断仍需自举。详见 [[GAE]]。
 
 ### 3.6 ratio clipping 的方差控制
 
-off-policy 用旧样本训当前 $\pi$，importance ratio $\rho=\pi_\theta/\pi_{old}$ 方差随 $\pi$ 漂移爆炸。PPO 的 `clip(ρ,1±ε)` 把极端 ratio 截断，虽引入偏差但防发散，是 [[PPO clipped objective]] 能多 epoch 复用样本的关键。
+[[PPO clipped objective]] 对有利方向上越过阈值的单样本停止增加收益，反向偏离仍可产生梯度。实际比率不受硬约束，仍需监控分布漂移。
 
 ## 4. 数学原理
 
@@ -78,34 +68,38 @@ $\hat g=\frac1N\sum_i X_i$，$X_i$ 独立同分布。$\text{Var}[\hat g]=\text{V
 
 ### 4.2 baseline 降方差的机制（降的是二阶矩）
 
-$$\text{Var}[\nabla\log\pi\,(G-b)]=\underbrace{\mathbb{E}[(\nabla\log\pi)^2(G-b)^2]}_{\text{二阶矩}}-\underbrace{\mathbb{E}[\nabla\log\pi(G-b)]^2}_{\text{期望项，baseline 不改}}$$
+$$
+\text{Var}[\nabla\log\pi\,(G-b)]=\underbrace{\mathbb{E}[(\nabla\log\pi)^2(G-b)^2]}_{\text{二阶矩}}-\underbrace{\mathbb{E}[\nabla\log\pi(G-b)]^2}_{\text{期望项，baseline 不改}}
+$$
 
-期望项不变（[[baseline]] 无偏证明），第一项在 $b=V^\pi$ 时最小化（$G-V$ 是残差）。方差下降量 $\approx\text{Var}[V]$（状态底色部分被扣掉）。**降方差 = 压二阶矩，期望不变故无偏**。
+固定状态看一个梯度分量，记 $u=\partial_{\theta_j}\log\pi$。期望项不变，对二阶矩求导得到 $2\mathbb E[u^2(b-G)]$。分母为正时最优基线为 $\mathbb E[u^2G]/\mathbb E[u^2]$。只有权重与回报条件不相关等条件满足时，才退化为 $V^\pi$。
 
 ### 4.3 GAE 的偏差-方差
 
-$\hat A^{GAE(\lambda)}$ 是 $\lambda$-return 的 advantage，偏差来自 $V_\phi$ 估不准，方差来自 $\gamma\lambda$ 的折扣长度。$\lambda\to0$ 偏差大（依赖 $V_\phi$ 当前值）、方差小（只看一步）；$\lambda\to1$ 偏差小（回到 MC）、方差大。数学上 GAE 是 n-step advantage 的指数加权平均。
+增大 $\lambda$ 通常减少对中间估值的依赖，同时纳入更多随机奖励。偏差和方差不保证随 $\lambda$ 单调变化。
 
 ### 4.4 归一化的无偏性
 
-`A' = (A - mean)/std` 在 batch 内是**仿射变换**。若 mean/std 视为常数（detach），则 $\mathbb{E}[\nabla\log\pi\,A']=\mathbb{E}[\nabla\log\pi\,A]/\text{std}$（只改学习率尺度），方向不变；若不 detach 会有微小耦合。实践中 detach 处理，近似无偏。
+若均值与正标准差来自采样前固定的统计量，对优势做仿射变换只会把期望梯度按标准差缩放。同批统计量包含当前样本时，这个前提失效。`detach()` 只影响求导过程，不能消除样本间依赖，留一法推导见 [[baseline]]。
 
 ## 5. 代码示例
 
+以下为伪代码，未运行训练。每条记录含状态、动作、奖励、重置前后继状态、终止、外部截断六项。假设价值与缩放后奖励单位一致，单轨迹按时间排序且无 padding。
+
 ```python
-# 工业级 PG 标配：GAE + reward 归一化 + advantage 归一化 + entropy + 梯度裁剪
 with torch.no_grad():
     Vs = torch.stack([ac.v(t[0]) for t in buf]); Vn = torch.stack([ac.v(t[3]) for t in buf])
     rs = torch.tensor([t[2] for t in buf], dtype=torch.float32)
-    dones = torch.tensor([t[4] for t in buf], dtype=torch.float32)
+    term = torch.tensor([t[4] for t in buf], dtype=torch.bool)
+    stop = term | torch.tensor([t[5] for t in buf], dtype=torch.bool)
     rs = rs / (running_std + 1e-8)            # reward 归一化
-    deltas = rs + gamma*Vn*(1-dones) - Vs
+    deltas = rs + gamma*Vn*(~term) - Vs
     A = torch.zeros_like(deltas); Gt = torch.zeros_like(deltas)
     A[-1] = deltas[-1]; Gt[-1] = deltas[-1] + Vs[-1]
     for t in reversed(range(len(buf)-1)):
-        A[t] = deltas[t] + gamma*lam*A[t+1]*(1-dones[t])   # GAE
+        A[t] = deltas[t] + gamma*lam*A[t+1]*(~stop[t])   # GAE
         Gt[t] = A[t] + Vs[t]                                # critic target
-A_norm = (A - A.mean())/(A.std()+1e-8)         # advantage 归一化
+A_norm = (A - A.mean())/(A.std(unbiased=False)+1e-8)         # advantage 归一化
 states = torch.stack([t[0] for t in buf]); logps = torch.stack([ac.pi(t[0]).log_prob(t[1]) for t in buf])
 actor_loss = -(logps * A_norm).mean()
 critic_loss = ((ac.v(states) - Gt)**2).mean()
@@ -121,31 +115,24 @@ opt.step()
 - **上游**: [[REINFORCE]]（待减方差的原型）、[[baseline]]、[[advantage function]]、[[return与reward]]、概率论（蒙特卡洛方差、bias-variance）。
 - **下游**: [[Actor-Critic]]、[[GAE]]、[[advantage estimation]]、[[PPO clipped objective]]、[[reward normalization]]、[[梯度裁剪]]、[[entropy regularization]]。
 - **对比**：
-  - **方差缩减 vs 偏差引入**：baseline 无偏、GAE/归一化有小偏差；权衡取舍。
+  - **方差缩减与偏差**。独立于当前动作的基线可保留梯度期望，自举或同批归一化则要额外检查偏差。
   - **reward 归一化 vs advantage 归一化**：前者控 reward 尺度，后者控梯度权重尺度，互补。
-  - **方差缩减 vs 探索**：降方差别降过头成确定性策略，需 entropy 正则平衡。
+  - **方差缩减与探索**。策略熵描述动作分布，梯度方差描述估计噪声。策略仍可在降低估计噪声时保留探索。
   - **baseline（无偏降方差）vs ratio clipping（用偏差换稳定性）**：两种不同思路。
 
 ## 7. 常见误区与易错点
 
-1. **裸 REINFORCE 不加任何方差缩减** → 几乎不可训。至少 batch 归一化 + baseline。
-2. **reward 归一化当万能**：非线性归一化（tanh/clamp 极端值）会改最优策略；用 std 线性归一化安全。
-3. **advantage 归一化不 detach mean/std**：会有耦合梯度；detach 处理。
-4. **GAE λ 调到 0** → 纯 TD 偏差大，critic 没学好时梯度方向错；LLM 用 0.95+。
-5. **梯度裁剪阈值太小**：截断真梯度方向，学不动；0.5~1.0 是经验值 [待核实]。
-6. **过度降方差到策略熵塌缩**：方差压太狠 + entropy bonus 不够 → 策略变确定性 → 陷局部最优。
-7. **reward 归一化与 reward shaping 混**：归一化线性不改最优，shaping 可能改最优（见 [[reward hacking]]）。
-8. **LLM-RL 不用 critic 裸跑**：return 单点方差爆，必上 critic + GAE。
+1. **忽略样本相关性**。同一回合的相邻 token、共享均值的一组回答可能相关，要把协方差计入均值的方差。
+2. **用一个开关处理所有终点**。外部截断仍可用最后状态自举，但不能把下一个回合的 TD 误差接进来。
+3. **忽略奖励的单位**。裁剪或动态缩放可能改变动作排序和策略目标。改动后重新检查 [[reward hacking]] 风险。
+4. **混淆梯度与探索**。梯度裁剪控制更新范数，熵正则鼓励探索，二者都不能保证梯度估计的方差下降。
 
 ## 8. 延伸细节
 
-**与样本效率**：降方差 = 同样 N 下估更准 = 可用更大学习率 = 样本效率高。这是 on-policy PG（样本利用率本低）能实用的关键。off-policy 靠重加权复用旧样本，但重加权本身增方差，需 ratio clipping 兜底。
+**并行采样**。$N$ 条独立同分布轨迹的均值方差按 $1/N$ 缩小，标准差才按 $1/\sqrt N$ 缩小。若样本数从 4 变为 16，在独立假设下，方差变成原先的四分之一，标准差减半。
 
-**entropy 正则双重作用**：$+\beta H(\pi)$ 既鼓励探索（防确定性塌缩）也平滑策略、间接降梯度方差。$\beta$ 太大策略过于随机不收敛，太小方差/探索不足。LLM-RL 中 $\beta$ 常由 KL 约束隐式承担（见 [[entropy regularization]]/[[KL penalty与KL control]]）。
+**LLM-RL**。可用独立 critic 做状态基线，也可以在同一 prompt 的多个回答之间构造相对权重。后者需检查整组同分、组大小与归一化口径。[[KL penalty与KL control]] 管理策略漂移，和降低采样噪声是两个问题。
 
-**LLM-RL 的方差挑战**：RLHF reward 只在序列末尾、单条轨迹 reward 单点 → return 方差天然极大。靠 GAE 倒推到每个 token、critic 减状态底色、KL 约束限制漂移，三者合力才把方差压到可训。这也是 RLHF 比 Atari RL 更"娇气"的根因。
-
-**并行采样的方差收益**：N 个并行环境采的样本近似 i.i.d，方差 $\propto1/\sqrt N$。A3C/A2C/PPO 的多 env 并行既是吞吐也是方差缩减。
 
 ---
 相关: [[整体目录#13. Policy Gradient体系|Policy Gradient体系]]、[[REINFORCE]]、[[baseline]]、[[advantage function]]、[[GAE]]、[[Actor-Critic]]、[[PPO clipped objective]]、[[reward normalization]]、[[梯度裁剪]]、[[entropy regularization]]

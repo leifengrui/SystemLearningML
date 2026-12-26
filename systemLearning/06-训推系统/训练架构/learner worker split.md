@@ -108,7 +108,7 @@ worker(采样)  ──trajectory──>  buffer  ──batch──>  learner(训
 | 模式 | 流程 | 优劣 |
 |---|---|---|
 | **同步 split** | worker 采完 batch → 等 learner 训完 → learner 同步新 θ → worker 再采 | 简单、无 stale data，但 GPU 互相等、利用率低 |
-| **异步 split** | worker 持续采进 buffer，learner 持续从 buffer 取训，两者并行 | 吞吐高，但有 stale data（worker 用旧 θ 采的数据，learner 已更新 N 步） |
+| **异步 split** | worker 持续采进 buffer，learner 持续从 buffer 取训，两者并行 | 有机会提升吞吐，但可能有 stale data（worker 用旧 θ 采的数据，learner 已更新 N 步） |
 
 异步的 stale data 是 [[stale policy problem]] 的根源，需 [[weight sync mechanism]] 定期同步新 θ 给 worker。详见 [[asynchronous training]]。
 
@@ -133,105 +133,59 @@ verl/OpenRLHF 是此架构的代表，用 Ray 调度多 worker 与 learner。
 
 ### 4.1 吞吐模型
 
-记 worker 采样吞吐 $T_w$（trajectory/秒），learner 训练吞吐 $T_l$（batch/秒）。
+统一按每秒处理多少条**同口径的轨迹**计量。设采样端速率为 $T_w$，训练端速率为 $T_l$。若训练端报每秒两批，每批十条，先换成每秒 20 条。下面假设每批 $B$ 条，一条只用一次，没有过滤、通信开销或资源争用。
 
-- **同步 split**：每轮时间 $= \max(1/T_w, 1/T_l)$（互相等），吞吐 $=\min(T_w, T_l)$，**利用率 < 1**（快的等慢的）；
-- **异步 split**：吞吐趋近 $\max(T_w, T_l)$（流水线），利用率高，但需 buffer 容量够大平滑波峰。
+- **严格串行**。先采完再训练，一轮耗时 $B/T_w+B/T_l$。用 $B$ 除以轮时，吞吐为 $1/(1/T_w+1/T_l)$。
+- **两段充分重叠**。训练第 $i$ 批时采集下一批。填满流水线后，每完成一批至少要等 $\max(B/T_w,B/T_l)$，长期吞吐上界为 $\min(T_w,T_l)$。第一批仍须先生成再训练。
+- **数值对照**。每批 20 条，采样每秒 20 条，训练每秒 10 条。串行每 3 秒完成一批，约 6.67 条/秒。重叠时首批仍需 3 秒，之后理想情况下每 2 秒完成一批。采样比训练快，多出来的样本会积压，最终需要背压、限流或丢弃。
 
-异步的吞吐提升来自**重叠**采样与训练的时间。
 > [!note] 解答：吞吐里的 "trajectory" 是什么？——一条完整 rollout = 一条轨迹 = 一个训练样本单位
-> §4.1 公式里 $T_w$ 的单位是 **trajectory/秒**（每秒采几条轨迹），所以得先搞清"一条 trajectory"是什么。
+> 这里按**单轮、一问一答、完整生成**计数。一条记录含输入、回答及各动作对应的生成概率，训练前按算法补齐奖励、价值或优势。见 [[forward与backward]] 和 [[trajectory generation]]。同一 prompt 采样四次时，有四条候选轨迹。其他任务还可能按完整回合或固定长度片段计数。
 >
-> **trajectory（轨迹）** = 一次完整 rollout 采到的**全部数据**，在 LLM-RL 里就是**一个 prompt 对应的一次完整生成 + 它的全部训练副产物**，打包成一个样本单元：
-> $$\text{trajectory} = \big(\,x,\ y,\ \log\pi_\theta(y|x),\ v_\phi(x,y),\ r\,\big)$$
-> - $x$ = prompt；
-> - $y$ = rollout worker 自回归生成的 response（一串 token）；
-> - $\log\pi_\theta(y|x)$ = 生成时每个 token 的对数概率（PPO 算 ratio 用，见 [[forward与backward]] §logp）；
-> - $v_\phi(x,y)$ = critic 估的价值（可选，PPO 用）；
-> - $r$ = reward（RM 前向或规则算）。
->
-> **"一条 trajectory" 的粒度**：在 LLM-RL 中**默认 = 一次 prompt→response**（不是每个 token，也不是整个 batch）。RLHF 里的一个 batch = $B$ 条 trajectory（$B$ 个 prompt 各采一条）。在传统 RL（Atari/MuJoCo）里一条 trajectory = 一个 episode（一局游戏从开始到结束的 (s,a,r) 序列），LLM 把"生成一条 response"类比为"跑一局 episode"。
->
-> **为什么 $T_w$ 用 trajectory/秒 而不用 token/秒**：因为 learner 消费的单位是 trajectory（一条喂一次 PPO update 的样本），不是 token——token 是生成内部的开销，trajectory 才是"产出训练数据"的单位。$T_w$ 衡量"每秒产几条可用样本"。若要衡量生成效率本身，用 [[sampling throughput]] 的 tokens/sec。
->
-> **trajectory/秒 ↔ tokens/秒 的换算**：$T_w = \frac{\text{tokens/sec}}{\bar L}$，$\bar L$ = 平均每条 response 长度。例：vLLM 生成 10000 tokens/sec、每条 response 平均 500 token → $T_w = 20$ trajectory/秒。
->
-> **延伸**：trajectory 的生成、采样策略、打包回传详见已展开的专章 [[trajectory generation]]（§21 Rollout系统），它与本条 §4.1 的 $T_w$ 是"产物 vs 产速"的关系。另见 [[batching strategy]]（trajectory 如何组 batch 喂 learner）。
+> 若同一统计窗口内同一批已完成回答共生成 10,000 token，平均每条 500 token，窗口长 1 秒，产出便是每秒 20 条。把尚未结束的请求也计入分子时，这个换算就不成立。缺组、超时、过滤和重复投递会进一步影响能用多少条。见 [[sampling throughput]] 与 [[batching strategy]]。
 
 ### 4.2 stale data 的 lag
 
-异步 split 中，worker 在时刻 $t$ 用 $\theta_t$ 采数据 $D_t$，learner 已训练到 $\theta_{t+k}$ 才消费 $D_t$。**staleness = $k$ 步**。
-
-PPO 的 importance sampling ratio $\rho=\pi_{\theta_{t+k}}(a)/\pi_{\theta_t}(a)$ 随 $k$ 增大偏离 1，clip 限制此偏离。$k$ 太大 → ratio 失真 → 训练不稳（[[stale policy problem]]）。故需 [[weight sync mechanism]] 定期同步，限制 $k$。
+若生产和消费用同一版本计数，采样 v97、消费 v100，差为 3。它衡量发布间隔，无法直接确定概率比。要用相同前缀和动作的概率来计算比值，并核对行为策略与优化分母是否一致。[[PPO clipped objective]] 只改变特定分支的收益，实际比值仍能越界。对照 [[stale policy problem]]、[[weight sync mechanism]] 与 [[AsyncFlow一题多答与训练排障]] 确认样本是否准入。
 
 ### 4.3 IMPALA 的 V-trace（异步 split 的代表算法）
 
-IMPALA 用 V-trace 修正异步 split 的 stale data：用 $\rho_{\bar\theta}=\min(\bar\rho, \pi_{\theta}/\pi_{\theta_{old}})$ 截断 ratio，对 $V$ 做多步 return 估计，容忍一定 staleness。这是异步 learner/worker 架构的理论基础。
+[IMPALA 论文第 4 节](https://proceedings.mlr.press/v80/espeholt18a/espeholt18a.pdf#page=3) 用行为策略 $\mu$ 采到的片段估计目标策略 $\pi$ 的价值。以下采用执行 $a_i$ 后收到 $r_{i+1}$ 的时间下标。
+
 > [!note] 解答：IMPALA 的 V-trace 细说——异步 split 的"截断重要性采样 + 多步价值回溯"
-> IMPALA（Espeholt 2018）是异步 learner/worker split 的里程碑，难点是 **worker 用 $\theta_{\text{old}}$ 采、learner 已到 $\theta_{\text{new}}$**，直接用旧数据训会偏。V-trace 是它的修正手段。下面拆三步。
+> **先看单步**。当前估值与一步自举目标的差为 $\delta_i=r_{i+1}+\gamma V(s_{i+1})-V(s_i)$，真正终止时令后继价值为零。采样策略改变了各种动作出现的频率。对采到的动作计算 $w_i=\pi(a_i\mid s_i)/\mu(a_i\mid s_i)$。若 $\mu$ 没有覆盖目标动作，单靠样本加权无法恢复完整期望。
 >
-> **第 1 步：问题——朴素 n-step return 在异步下有偏**
-> 朴素多步价值估计：$V_{\text{target}} = V_\theta(s_t) + \sum_{i=t}^{t+n-1}\gamma^{i-t}\big(r_i+\gamma V_\theta(s_{i+1})-V_\theta(s_i)\big)$。这要求**采样策略 = 当前策略**（on-policy）。但异步 split 里 worker 用 $\theta_{\text{old}}$ 采，$\pi_{\theta_{\text{old}}}\ne\pi_\theta$，直接用 → 偏。
+> **再分开两个系数**。令 $\rho_i=\min(\bar\rho,w_i)$，$c_i=\min(\bar c,w_i)$，其中 $0<\bar c\le\bar\rho$。前者缩放当前误差，截断能限制极端权重，但可能改变价值估计对应的策略。后者决定后续误差往前传多少。
 >
-> **第 2 步：截断重要性采样系数 $\rho_s$**
-> 经典重要性采样用 $\rho_s=\frac{\pi_\theta(a_s|s_s)}{\pi_{\theta_{\text{old}}}(a_s|s_s)}$ 修正分布差异。但 $\rho_s$ 方差大、可能爆炸。**V-trace 截断成 $\bar\rho$ 和 $\rho$ 两个上界**：
-> $$\rho_s = \min\big(\bar\rho,\ \frac{\pi_\theta(a_s|s_s)}{\pi_{\theta_{\text{old}}}(a_s|s_s)}\big),\quad c_s = \min\big(\bar c,\ \frac{\pi_\theta(a_s|s_s)}{\pi_{\theta_{\text{old}}}(a_s|s_s)}\big)$$
-> - $\rho_s$（截断到 $\bar\rho$，常取 1）控制 **value target 的偏差**——截断让修正不爆炸，代价是引入轻微偏差；
-> - $c_s$（截断到 $\bar c$，常取 1）控制 **trace 系数**（多步回溯的衰减权重），$\bar c$ 决定回溯多远。
-> 这与 PPO 的 ratio clip 是**同一思想的不同实现**：PPO 在 loss 端 clip ratio（$\text{clip}(\rho,1-\epsilon,1+\epsilon)$），V-trace 在 value 估计端 clip。都为压方差防爆炸。
+> **把 n 步接起来**。每往后走一步，后续修正多乘一个 $\gamma c_j$。第一个误差前的空乘积取 1，于是从 $t$ 开始的目标为
+> $$
+> v_t=V(s_t)+\sum_{i=t}^{t+n-1}\gamma^{i-t}
+> \left(\prod_{j=t}^{i-1}c_j\right)\rho_i\,\delta_i .
+> $$
+> 两步时展开为 $V(s_t)+\rho_t\delta_t+\gamma c_t\rho_{t+1}\delta_{t+1}$。若同策略且两个上界均为 1，各项系数等于 1，中间的价值项相消，得到普通 n 步自举目标。单独设 $\bar c=1$ 并不能保证这一点。
 >
-> **第 3 步：V-trace target 公式**
-> $$v_s = V_\theta(s_t) + \sum_{i=t}^{s-1}\gamma^{i-t}\Big(\prod_{j=t}^{i-1} c_j\Big)\Big(\rho_i\,\delta_i\Big),\quad \delta_i = r_i + \gamma V_\theta(s_{i+1}) - V_\theta(s_i)$$
-> - $\delta_i$ = TD 误差；
-> - $\rho_i$ 截断修正 $\delta_i$ 的偏差（on-policy 时 $\rho_i=1$）；
-> - $\prod c_j$ = trace 衰减，控制回溯距离（$\bar c=1$ 时退化为 n-step，$\bar c<1$ 时指数衰减）。
-> learner 最小化 $(V_\theta(s)-v_s)^2$。
->
-> **直觉记忆**：V-trace = "**截断 IS 修正 × 多步 TD 回溯**"。$\rho$ 截断防 IS 爆炸，$c$ 截断控回溯深度。两者分离，比 PPO 单一 clip 更细粒度（value 与 policy 不同力度），适合异步的轻度 stale。
->
-> **在 LLM-RL 里的现状**：RLHF-PPO 多用 **PPO ratio clip + target_kl 早停**（比 V-trace 简单、社区熟），V-trace 在传统 RL（IMPALA/A3C 系）更主流。但思想一致——异步 split 必须修正 $\pi_{\theta_{\text{old}}}\to\pi_\theta$ 的分布偏移。AReaL（蚂蚁 2025，见 [[synchronous与asynchronous rollout]]）用 "staleness-enhanced PPO" 也是同一脉络。详见 [[stale policy problem]]、[[PPO clipped objective]]、[[variance reduction]]。
+> 回归价值时把 $v_t$ 当作固定目标。V-trace 在价值回溯里处理分布差异，PPO clip 在策略目标里抑制特定方向的更新。两者的作用位置可分别对照 [[variance reduction]]、[[PPO clipped objective]] 和 [[synchronous与asynchronous rollout]]。
 
 ## 5. 代码示例
 
+用 Python 3 标准库模拟两个独立阶段的完成时刻。这里允许采样端把结果暂存在队列中，不模拟真实线程、设备或模型。第 $i$ 批训练要同时等到本批数据就绪和上一批训练结束。
+
 ```python
-import torch, threading, queue, time
+def timeline(n, sample_s, train_s, overlap):
+    sampled = trained = 0
+    finishes = []
+    for _ in range(n):
+        sampled = (sampled if overlap else trained) + sample_s
+        trained = max(sampled, trained) + train_s
+        finishes.append(trained)
+    return finishes
 
-class Policy:
-    def __init__(self):
-        self.theta = torch.zeros(4)          # 简化参数
-    def generate(self, n):
-        return torch.randn(n, 4) * self.theta # 模拟 rollout
-    def train_step(self, batch):
-        self.theta += 0.01 * batch.mean(0)    # 模拟梯度更新
-
-policy = Policy()
-buffer = queue.Queue(maxsize=10)              # worker→learner 管道
-
-# ===== worker(采样器,独立线程) =====
-def worker():
-    while True:
-        traj = policy.generate(8)             # 用当前 θ 生成
-        buffer.put(traj)                      # 进 buffer
-        time.sleep(0.1)                       # 模拟生成耗时
-
-# ===== learner(训练器,独立线程) =====
-def learner():
-    while True:
-        batch = buffer.get()                  # 从 buffer 取
-        policy.train_step(batch)              # 训练更新 θ
-        time.sleep(0.2)                       # 模拟训练耗时
-
-# 启动(异步 split:采样与训练并行)
-threading.Thread(target=worker, daemon=True).start()
-threading.Thread(target=learner, daemon=True).start()
-time.sleep(2)
-print(f"异步 split 训练后 θ = {policy.theta}")
-print("worker 持续采进 buffer,learner 持续取训,两者并行提吞吐")
-print("实际:worker=vLLM 生成,learner=FSDP 训练,buffer=Ray object store")
+assert timeline(4, 1, 2, False) == [3, 6, 9, 12]
+assert timeline(4, 1, 2, True) == [3, 5, 7, 9]
+assert timeline(4, 2, 1, True) == [3, 5, 7, 9]
 ```
 
-> [!tip] 实际工程（verl）
-> verl 用 Ray 调度：rollout worker（vLLM 生成）→ Ray object store（buffer）→ learner（FSDP 训练），weight sync 用 Ray actor 的参数同步。这是 RLHF 大规模 split 的标准实现。
+前四批共 80 条，串行用了 12 秒，重叠用了 9 秒。后者平均每秒约 8.89 条，仍低于稳态上界 10 条。实际作业可按 [[PD与RL流水线性能排查]] 加入权重同步和可用题组限制。队列实现要看具体版本，参见 [[verl V1架构与训练流程]] 和 [[TransferQueue源码导读]]。
 
 ## 6. 与其他知识点的关系
 
@@ -242,7 +196,7 @@ print("实际:worker=vLLM 生成,learner=FSDP 训练,buffer=Ray object store")
   - **learner/worker split vs [[训推分离]]**：前者是**训练内部**的采训分离（worker 采数据给 learner 训），后者是**训练与部署**的分离（PT 训练 vs PD 部署）。不同层次，split 是 PT 内部的架构。详见 [[训推分离]] §3.2——已展开为独立专章。
   > [!note] 已展开为独立笔记
   > 训推分离已单独成章，见 [[训推分离]]（§20）。速记：**训推分离 ⊃ split**——split 是 PT 内部"采 vs 训"（step 级高频 sync），训推分离是 PT↔PD"训 vs 用"（版本级低频 sync）；另注意 [[PD分离]]（Prefill-Decode 分离）与 Policy Deployment 的"PD"撞名。完整动机/角色表/weight sync 形态/版本管理/误区见该章。
-  - **同步 split vs 异步 split**：见 §3.3。异步提吞吐但引入 stale data。
+  - **同步 split vs 异步 split**：见 §3.3。异步允许阶段重叠，也可能引入 stale data。
   - **worker vs [[rollout worker]] vs [[inference worker]]**：worker 是泛称，rollout worker 专跑 RL 生成，inference worker 专跑部署服务。详见各自专篇。
 
 ## 7. 常见误区与易错点
@@ -261,32 +215,17 @@ print("实际:worker=vLLM 生成,learner=FSDP 训练,buffer=Ray object store")
 
 ### 8.1 IMPALA：经典 learner/worker 架构
 
-IMPALA（Importance Weighted Actor-Learner Architecture，DeepMind 2018）是 learner/worker split 的里程碑：
-- 多 actor（worker）并行采 trajectory，单 learner 训练；
-- V-trace 修正异步 stale data；
-- throughput 大超同步 A3C。
-RLHF 的 verl/OpenRLHF 架构是其在大模型时代的延续。
+IMPALA（Importance Weighted Actor-Learner Architecture）将采集和训练分开。多个 actor 并行生成片段，learner 批量学习。采样时的策略可能落后，因此要同时关心系统吞吐与 §4.3 的分布修正。
 
 ### 8.2 split 的分布式扩展
 
-- **多 worker**：N 个 rollout worker 并行采样，吞吐 N×；buffer 汇集；
-- **多 learner**：M 个 learner 数据并行训练（梯度 all-reduce）；或模型并行（TP/PP）；
-- **混合**：多 worker + 多 learner，用 Ray/RLlib 调度。
-扩展瓶颈在 buffer 带宽与 weight sync 延迟。
+增加采样 worker 时，比较每个 worker 的有效产出、队列等待和共享资源利用率。训练端可用数据并行聚合梯度，或用 TP、PP 拆分模型。Ray 等运行时可用于调度这些角色，队列带宽、权重同步和最慢副本都会影响扩展效率。
+
 > [!note] 解答：吞吐 ≠ "吐字的量"——它是"单位时间产出量"，且分三个层次，别只盯 token
-> "吞吐"字面像"吐出多少字"，但工程上 **throughput = 单位时间完成的单位工作量**，"吐字"只是其中一种。在本章 split 语境里"吞吐"分**三个层次**，单位不同、对应不同瓶颈，必须分清：
+> 生成端统计真实输出 token/s，采样端统计完成的轨迹/s，训练端统计批次/s 和实际消费的有效 token/s。先固定时间窗和去重规则。按同一组已完成的回答计算，生成速率除以平均回答长度可换算成回答数/s。训练批次乘以每批真实回答数，才能与采样端按行比较。
 >
-> | 层次 | 吞吐单位 | 衡量谁 | 公式 | 优化对象 |
-> |---|---|---|---|---|
-> | **① 生成吞吐**（[[sampling throughput]]） | **tokens/sec** | rollout worker 生成 | $\frac{B\cdot T}{T_{\text{gen}}}$ | KV cache / continuous batching / speculative decoding |
-> | **② 采样吞吐**（$T_w$，§4.1） | **trajectory/秒** | worker 产训练样本 | $\frac{\text{tokens/sec}}{\bar L}$ | 多 worker 并行、采样策略 |
-> | **③ 训练吞吐**（$T_l$，§4.1） | **batch/秒** 或 **samples/秒** | learner 训练 | $\frac{1}{t_{\text{fwd}}+t_{\text{bwd}}+t_{\text{step}}}$ | FSDP/DeepSpeed 显存通信、批大小 |
->
-> **为什么"吐字量"只是 ①**：token 是生成的最小单位，"每秒吐几个 token"=①生成吞吐。但 learner 关心的不是 token，是"每秒能消费几条 trajectory / 几个 batch"=③。中间 ② 把 token 换算成 trajectory（除以平均长度 $\bar L$）。三者通过 $\bar L$ 和 batch size 串起来。
->
-> **split 的总吞吐 = min($T_w$, $T_l$)（同步）或趋近 max（异步）**——瓶颈在慢的那侧。RLHF 里 ①生成慢（占 60~80% 时间），故 **rollout 侧（①→②）是瓶颈**，优化重心在生成侧；若 learner 慢（大模型 + 大 batch），瓶颈转到 ③。
->
-> **与延迟的区别**（常混）：吞吐 = "总产出/总时间"（重批量），延迟 = "单请求从进到出多久"（重单体）。rollout worker 重吞吐（大批并行），[[inference worker]] 重延迟（单请求快）。详见 [[sampling throughput]]、本文件 §4.1、[[rollout worker]] §4.2。
+> 按 §4.1 的串行假设，耗时相加。分离并充分重叠时，稳态产出受较慢的一端限制。多轮重放、过滤和积压可能使两端处理不同的集合，按 UID 核对。单请求延迟另看从发出到返回的时间。参见 [[sampling throughput]]、[[inference worker]] 与 [[rollout worker]]。
+
 ### 8.3 split 与训推分离的关系
 
 split 是**训练内部**（PT 侧）的架构：worker 采数据给 learner 训；**[[训推分离]]** 是 PT↔PD 之间的分离（训出的 θ 给 PD 的 inference worker 部署服务）。两者都涉及 weight sync，但层次不同。同与不同、层次嵌套图、两条 weight sync 的完整对比见下方解答。
