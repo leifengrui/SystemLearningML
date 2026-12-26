@@ -72,7 +72,15 @@ assert sum(D * s / N for s in sums) / D == tok
 
 **CPU 对照实验**。分别从 [v0.10.0](https://github.com/verl-project/verl/blob/v0.10.0/verl/trainer/ppo/core_algos.py#L1140-L1204) 与 `8fcf000b` 的源码提取 `compute_policy_loss_vanilla`、`agg_loss` 和依赖函数，使用 PyTorch 2.8、float64、线性层和 Gloo DDP。固定四条回答，有效长度为 1、2、4、5。分别用 1 或 2 个 rank，每次每个 rank 算 1 或 2 条。对 token 均值、逐条均值、固定长度归一化三种目标，逐一比较各自整批与分块的权重和偏置梯度。每个版本各 12 组，最大绝对误差低于 $1.4\times10^{-17}$。故意将各局部均值等权平均后，token 目标误差约 0.0445。另传全零 mask 和全局 token 数 0，发布版 `token-mean` 返回 NaN，主分支返回 0。数值只描述这组输入。未启动 Ray、FSDP 或完整 trainer。
 
-[Dr.GRPO 论文 `3](https://arxiv.org/html/2503.20783v1) · [DAPO 论文 `3](https://arxiv.org/html/2503.14476v1)
+## 8. 梯度对齐后，参数是否也对齐？
+
+对一个更新窗口，先累加各 micro-batch 的梯度、完成 DP 规约，再按全局范数裁剪一次并更新。设梯度为 $g$，范数上限为 $c$，裁剪后的梯度为 $g \min(1,c/\lVert g\rVert_2)$（忽略数值稳定项，零梯度原样保留）。每块先裁剪会分别引入不同的系数，累加后可能改变方向。[verl 的训练调用顺序](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/workers/engine/base.py#L112-L129)
+
+沿用上节的四条回答、三种目标与切分方式。参考组对整批梯度裁剪一次后执行 SGD。实验组用 CPU DDP 累加梯度，提取并执行同一提交的 `FSDPEngine.optimizer_step`，走普通 PyTorch 模块的裁剪分支。裁剪上限 0.001，学习率 0.2。12 组均触发裁剪，权重和偏置均按整批基准检查，参数增量的最大绝对差为 0。把单进程 token 均值实验改成每条先裁剪再累加，保持全窗分母与学习率，更新增量的最大绝对差约为 $2.37\times10^{-4}$。[verl 的裁剪与更新实现](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/workers/engine/fsdp/transformer_impl.py#L749-L789)
+
+以上固定切分由测试脚本指定，验证的是一次 SGD 更新。真实 trainer 的动态切批、激活重算、FSDP 分片裁剪和混合精度仍需在相应运行环境复核。
+
+[Dr.GRPO 论文](https://arxiv.org/html/2503.20783v1) · [DAPO 论文](https://arxiv.org/html/2503.14476v1)
 
 ---
 相关: [[整体目录#79. GRPO 体系|GRPO体系]] | [[GRPO]] | [[DrGRPO]] | [[DAPO]] | [[REINFORCE]] | [[整体目录#13. Policy Gradient体系|policy gradient]] | [[advantage function]] | [[整体目录#86. reward 工程|reward工程]] | [[value network]] | [[baseline]] | [[variance reduction]] | [[PPO clipped objective]] | [[RLHF (PPO)]] | [[importance sampling与off-policy correction]] | [[rollout train reference logprob一致性]]
