@@ -6,192 +6,48 @@
 
 ## 1. 一句话定义
 
-**batch（批）** 是一次前向 + 反向所用的**样本子集**；**mini-batch（小批）** 指用"几十~几千样本"的小批做 [[SGD]] 更新，介于全量（BGD）和单样本（纯 SGD）之间，是深度学习标准训练单元；batch size 就是这一批的样本数 $|B|$。
-[[扩展阅读  verl中的batch]]
+训练时先确定**一次参数更新用哪些样本**，再看这些样本怎样分给各个数据并行副本、分几次前反向。框架会把不同层次都叫 batch，读日志时要写清单位。
 
-简单说：
+| 名称 | 数什么 |
+|---|---|
+| mini-batch | 随机梯度下降中，一次更新用的样本子集。相对全量梯度下降，只采一部分样本 |
+| micro-batch | 单个副本一次前反向处理的样本。流水线中也是可独立调度的一块 |
+| global batch | 跨数据副本合计。要注明指优化窗口还是采样批次 |
+| token batch | token 数。输入计算量通常包含 prompt，损失分母则可能只统计有效回答位置 |
 
-- **Global batch size**：一次训练总共使用多少条样本，verl 中常见是 `data.train_batch_size`。
-- **Mini-batch**：把 global batch 再切小，PPO 每次更新用多少条，配置是 `ppo_mini_batch_size`。
-- **Micro-batch**：为了省显存，把 mini-batch 再切小；每张 GPU 一次处理多少条，配置是 `ppo_micro_batch_size_per_gpu`，多次累积梯度后才 `optimizer.step()`。
-
-例如：
-
-```
-train_batch_size=1024
-ppo_mini_batch_size=256
-ppo_micro_batch_size_per_gpu=8
-```
-
-含义是：一轮有 1024 条数据，每次 PPO 更新 256 条，每张 GPU 一次只算 8 条，算完多个 micro-batch 后再更新参数。
-## 2. 为什么需要它（动机与背景）
-
-三个极端都不好用：
-
-- **全量（BGD, batch=全部数据）**：梯度准但一次更新要算百万样本，几小时一步，还易陷尖锐极小值。
-- **单样本（batch=1）**：更新快但梯度噪声极大、且无法利用 GPU 并行（一个样本填不满算力）。
-- **GPU 需要"吃饱"**：现代 GPU 算力远超单样本需求，batch 太小 = 算力浪费。
-
-**mini-batch 是三者的甜点**：batch 足够大让 GPU 吃饱 + 梯度噪声可控 + 更新频率够高。同时噪声还有正则化效果（逃离尖锐极小值，见 [[SGD]]）。
-
-## 3. 核心概念详解
-
-### 3.1 三种梯度下降
-
-| 名称 | batch size | 梯度 | 特点 |
-|---|---|---|---|
-| BGD | 全部数据 | 精确 | 准但慢、易陷鞍点 |
-| SGD（严格） | 1 | 噪声极大 | 快但抖、GPU 浪费 |
-| **mini-batch SGD** | $|B|$（几十~几千） | 近似 | **主流**，速度/精度/GPU 利用率平衡 |
-
-### 3.2 batch size 的三个影响
-
-1. **梯度方差**：$\text{Var}(\hat g)\propto 1/|B|$，batch 越大方差越小、越接近真梯度。
-2. **GPU 利用率**：batch 太小吃不饱 GPU（compute-bound 算子如 matmul 利用率低）；到一定大小后饱和。
-3. **泛化**：小 batch 噪声大 → 平坦极小值 → 泛化好；大 batch 噪声小 → 尖锐极小值 → 泛化有时差（但可用更大 lr + warmup 缓解）。
-
-### 3.3 gradient accumulation（梯度累积）
-
-显存放不下大 batch 时，**分多次小前向+反向，梯度累加到 `.grad`，凑够目标 batch 再 step**：
-
-```
-for i, (x,y) in enumerate(loader):
-    loss = model(x, y) / accum_steps      # 缩放
-    loss.backward()                       # 梯度累加
-    if (i+1) % accum_steps == 0:
-        opt.step(); opt.zero_grad()       # 凑够才更新
-```
-
-效果：等效 batch = micro_batch × accum_steps。显存只够 micro_batch=8 时，accum=8 可等效 batch=64。
+## 2. 一个更新窗口
 
 > [!note] 解答：accum 是什么？
-> **accum 就是"梯度累积步数"（accumulation steps / accum_steps），代码里常简写成 `accum`。** 它的意思是：**连续做 accum 次小前向+小反向、把梯度累加进 `.grad`，然后才调用一次 `opt.step()` 更新参数。** 目的是在显存放不下大 batch 时，用多次小批"拼"出一个等效大 batch。
+> `accum` 是一次优化前累积的 micro-batch 数。4 个独立 DP 副本，各做 3 次前反向，每次 8 条，合计 $4\times3\times8=96$ 条。各次反向把梯度加进同一缓冲，最后同步、按需裁剪再更新。TP、PP 参与同一份计算，不能再把卡数乘进去。
 >
-> - **等效关系**：`等效 batch = micro_batch × accum`。例如显存只够 micro_batch=8，设 accum=8，等效就是 batch=64 的一次更新。
-> - **为什么 loss 要除以 accum**：`loss = loss_fn(...) / accum`。因为 `.grad` 是**累加**的（见 [[autograd机制]] §3.4），accum 次累加会让梯度放大 accum 倍；除以 accum 后累加 = 这 accum 个小批梯度的**平均**，量级才和真大 batch 的一次平均梯度一致。不除的话等效 lr 被放大 accum 倍，训练会发散。
-> - **为什么能等效**：mini-batch 梯度是样本梯度的平均，把 64 个样本拆成 8 组×8 个分别反向再相加（除以 8 后）= 64 个样本的平均梯度，数学期望和真 batch=64 一次反向一致（见本节 §4 的方差公式）。
-> - **代价**（见下面 warning）：多次反向更慢；[[layer norm]] / BN 的统计仍按 micro batch 算；噪声结构和真大 batch 不同；是显存受限的**妥协**，不是完美等价。
->
-> ```python
-> micro_bs, accum = 8, 8            # 等效 batch = 64
-> opt.zero_grad()
-> for i, (x, y) in enumerate(loader_micro):
->     loss = loss_fn(model(x), y) / accum   # 必须缩放！
->     loss.backward()                        # 梯度累加进 .grad
->     if (i+1) % accum == 0:                 # 攒够 accum 次
->         opt.step()                         # 才真正更新一次参数
->         opt.zero_grad()
-> ```
->
-> 一句话：**accum = 凑一次参数更新所需的小反向次数**，`等效 batch = micro_batch × accum`，是"显存不够、batch 来凑"的标准手段。详见本节 §3.3、[[epoch与step]] §3.1 的 micro-step。
+> 若局部 loss 是均值且各批分母相等，每次除以实际累积次数即可。长短回答混合或最后一批较小时，要按真实分母加权，见 [[梯度累积与有效batch]]。
 
-> [!warning] grad accum ≠ 真大 batch
-> 数学上梯度期望一致，但：(1) [[layer norm]] 的运行统计、dropout 模式仍按 micro batch 算；(2) 与真大 batch 的噪声结构不同；(3) 多次反向更慢。是显存受限的妥协，不是完美等价。
+在 PPO 中，一轮生成的轨迹可以分给多个优化窗口。同一批样本还可能重复训练多个 epoch。例子见 [[扩展阅读  verl中的batch]]。
 
-当各 micro-batch 的有效样本或 token 数不同，按全窗口分母加权。变长样本、短窗口和 DDP 的推导见 [[梯度累积与有效batch]]。
+## 3. 增大 batch 会怎样
 
-### 3.4 token batch（LLM 特有）
+对固定参数和独立同分布的单样本梯度分量 $g_i$，令方差为 $\sigma^2$。平均梯度的方差为 $\mathrm{Var}(\sum_i g_i/B)=B\sigma^2/B^2=\sigma^2/B$。同一 prompt 的多条回答可能相关，需要计入协方差。
 
-LLM 不按"样本条数"算 batch，而按 **token 数** 算（一条样本是变长序列）。常见 `batch_size × seq_len` = 总 token 数，如 32 × 4096 = 131072 tokens/step。大模型训练常把"每 step 处理的 token 数"作为关键指标（如 0.5M tokens/step）。
+增大 batch 可以减少每个 epoch 的更新次数。对普通 [[SGD]]，若相邻 $k$ 步平均梯度几乎不变，把它们合成一步并将学习率乘 $k$，可近似原总位移。梯度变化快、使用动量或自适应优化器时，需重新验证。统计上的收益递减点和硬件吞吐饱和点要分别测。
 
-### 3.5 micro-batch（流水线并行）
+## 4. 尾批怎么处理
 
-[[Pipeline Parallel]] 里把一个 mini-batch 再切成多个 **micro-batch**，让流水线各级交替处理，填满气泡。这是与"训练 batch"不同的工程概念。
-
-## 4. 数学原理 / 公式
-
-### 梯度方差与 batch
-
-设单样本梯度 $g_i$ 独立同分布，方差 $\sigma^2$。mini-batch 平均 $\hat g=\frac1{|B|}\sum g_i$ 的方差：
-
-$$
-\text{Var}(\hat g)=\frac{\sigma^2}{|B|}
-$$
-
-batch 翻倍，梯度方差减半 → 更稳，但收益递减。
-
-### 线性缩放法则（linear scaling rule）
-
-大 batch 训练经验：batch 放大 $k$ 倍，lr 也放大 $k$ 倍，可保持"单样本对参数的等效移动"不变：
-
-$$
-\eta_{\text{new}} = k\,\eta_{\text{old}}
-$$
-
-因为 step 量 $\Delta\theta=-\eta\hat g$，batch 大 $k$ 倍时 $\hat g$ 方差小、量级相近，lr 放 $k$ 倍让 $\|\Delta\theta\|$ 量级匹配。但 lr 不能无限放大（有上限），故有 **critical batch size**（收益开始递减的 batch）。
-
-### 临界 batch size
-
-收益曲线：batch 从小增大，吞吐先线性涨（GPU 吃饱前），到 critical batch 后饱和。超过它再增大 batch 不再加速（compute-bound），只省步数但每步更贵。
-
-## 5. 代码示例
+Python 3 示例。每次前反向最多 4 条，计划累积 3 次。下例同时包含一个不满的窗口和一个不满的 micro-batch。
 
 ```python
-import torch
-import torch.nn as nn
-from torch.utils.data import DataLoader, TensorDataset
-
-X = torch.randn(1000, 10); Y = torch.randn(1000, 2)
-loader = DataLoader(TensorDataset(X, Y), batch_size=32, shuffle=True,
-                    pin_memory=True, drop_last=True)   # drop_last 防最后不满 batch
-model = nn.Linear(10, 2)
-opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
-loss_fn = nn.MSELoss()
-
-# 标准 mini-batch 训练
-for x, y in loader:                # 每个_batch 32 条
-    opt.zero_grad(set_to_none=True)
-    loss = loss_fn(model(x), y)
-    loss.backward()
-    opt.step()
-
-# gradient accumulation（显存放不下大 batch 时等效大 batch）
-micro_bs, accum = 8, 8             # 等效 batch=64
-loader_micro = DataLoader(TensorDataset(X, Y), batch_size=micro_bs)
-opt.zero_grad(set_to_none=True)
-for i, (x, y) in enumerate(loader_micro):
-    loss = loss_fn(model(x), y) / accum    # 缩放，使累加后量级=全 batch 平均
-    loss.backward()                        # 梯度累加进 .grad
-    if (i+1) % accum == 0:
-        opt.step()
-        opt.zero_grad(set_to_none=True)
+sizes = [4, 4, 4, 4, 1]
+windows = [sizes[i:i + 3] for i in range(0, len(sizes), 3)]
+assert [sum(w) for w in windows] == [12, 5]
+assert [b / sum(windows[-1]) for b in windows[-1]] == [0.8, 0.2]
 ```
 
-## 6. 与其他知识点的关系
+末窗按样本平均时，两个局部均值分别乘 $4/5$ 和 $1/5$。若只在每第 3 次反向后更新，最后 5 条没有被消费或会跨轮累积。
 
-- **上游（依赖）**: [[SGD]]（mini-batch 是 SGD 的批大小）、[[backward过程]]（每批一次反向）。
-- **下游（应用）**: [[epoch与step]]（batch 决定 steps_per_epoch）、[[学习率调度]]（线性缩放、total_steps）、[[mixed precision training]]（batch 影响显存决定能否开 AMP）、[[Pipeline Parallel]]（micro-batch）。
-- **对比 / 易混**:
-  - **batch vs mini-batch vs micro-batch**：batch 泛指一批；mini-batch 是训练用小批；micro-batch 是流水线切分的更小单元。
-  - **batch size vs sequence length（LLM）**：LLM 按 token 数算，增大 seq_len 也能"喂更多 token"但显存涨得更快（attention $O(n^2)$）。
+## 5. 工程边界
 
-## 7. 常见误区与易错点
-
-> [!warning] 误区清单
-> 1. **batch 越大越好**：超过 critical batch 后不再加速，且泛化可能变差、lr 要重调。
-> 2. **gradient accumulation 当真大 batch**：BN/layernorm 统计、dropout、噪声结构都不同，不完美等价。
-> 3. **drop_last 忘开**：最后不满 batch 的一批样本少，梯度噪声不同，尤其带 BN 时影响大。
-> 4. **batch 改了不改 lr**：违反线性缩放，大 batch 配小 lr 收敛慢、小 batch 配大 lr 发散。
-> 5. **把 token batch 当样本 batch**：LLM 里 32×4096 是 32 条样本但 131072 token，比"32"大得多。
-> 6. **pin_memory 不开**：CPU→GPU 拷贝慢，DataLoader 默认该开 `pin_memory=True`。
-
-## 8. 延伸细节
-
-### 8.1 大 batch 训练的代价
-
-大 batch 噪声小，需更大 lr + warmup + 更长训练才能收敛到好解（LARS/LAMB 等大 batch 优化器专为超大批设计）。LLM 用百万 token batch，lr 峰值 3e-4~6e-4 + 长预热。
-
-### 8.2 动态 batch / padding
-
-变长序列（NLP）要 padding 到等长，或按长度分桶（bucketing）减少 padding 浪费。LLM 训练常用 packing（把多条短序列拼进一个长序列）提升 token 密度。
-
-### 8.3 batch 与 BatchNorm
-
-[[layer norm]] 之外的 BatchNorm 对 batch size 极敏感（小 batch 统计不稳），故 LLM 几乎不用 BN 而用 LayerNorm/RMSNorm（统计沿特征维，不依赖 batch）。
-
-### 8.4 显存随 batch 线性增长
-
-激活显存 $\propto$ batch × seq_len × hidden，这是 [[activation memory]] 的主项，也是 gradient checkpointing 要优化的对象。
+- **显存**。缩小 micro-batch 通常减少激活峰值，常驻权重与优化器状态仍在。流水线还要计入同时在途的激活。
+- **数值**。BatchNorm 看到的是每次前向的统计量。随机性和浮点求和顺序也可能随切分改变。
+- **调度**。从日志确认 [[epoch与step]] 和 [[学习率调度]] 的计数单位，尤其是优化器跳步、短窗口和动态切分。
 
 ---
 相关: [[整体目录#3. 训练工程基础|训练工程基础]]、[[SGD]]、[[epoch与step]]、[[学习率调度]]、[[mixed precision training]]

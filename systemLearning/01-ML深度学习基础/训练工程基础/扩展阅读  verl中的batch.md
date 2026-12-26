@@ -1,268 +1,52 @@
 # verl 中的 batch 粒度
 
-> 本文对照 verl 同步 PPO 的 `RayPPOTrainer`，源码版本 `20f3539`。示例假设固定每题生成数、无过滤、固定 micro-batch，且批次可整除。其他 trainer 和配置应单独核对。
+> **所属章节**：[[整体目录#3. 训练工程基础|训练工程基础]]
+> **所属模块**：[[整体目录#一、机器学习 / 深度学习基础|01-ML深度学习基础]]
 
-先记住一句：
+## 1. 先问一次更新里有什么
 
-> `train_batch_size` 决定“一轮收集多少数据”；  
-> `mini batch` 决定“一次 PPO 优化用其中多少数据”；  
-> `micro batch` 决定“一次前向/反向实际塞进一张 GPU 多少数据”。
+以 verl `8fcf000b`、V1 PPO actor 为例。一个 prompt 可以生成多条轨迹，一次 rollout 可以触发多次优化，一次优化又可以拆成多次前反向。**采到的 prompt 数、训练的轨迹数、对 loss 有贡献的 token 数是三个计数。**
 
-以 `rollout.n=1`、数据并行度 **8** 为例：`train_batch_size=1024` 一轮先收集 1024 条样本；`ppo_mini_batch_size=256` 把它分成 4 个 mini-batch，每个 mini-batch 在 8 张 GPU 上分摊为 32 条/GPU；`ppo_micro_batch_size_per_gpu=8` 再把每张 GPU 的 32 条切成 4 个 micro-batch。因此一个 step 大致是：1024 样本 → 4 个 mini-batch × 4 个 micro-batch → 每个 mini-batch 完成 1 次参数更新，共 4 次 `optimizer.step()`。
-
-## 1. verl 中的完整数据流
-
-```
-Dataset
-  ↓
-gen_batch_size              # DataLoader 每次取多少 prompt
-  ↓
-train_batch_size            # 一轮 rollout 收集多少 prompt
-  ↓ rollout.n
-trajectory batch             # 实际得到的 response 数
-  ↓
-ppo_mini_batch_size          # PPO 每次优化使用多少 trajectory
-  ↓
-ppo_micro_batch_size_per_gpu # 每张 GPU 一次前向/反向处理多少样本
-  ↓
-梯度累积
-  ↓
-optimizer.step()
-```
-
-对应代码：
-
-- DataLoader 使用 `gen_batch_size`，未设置时退回 `train_batch_size`：[ray_trainer.py (line 407)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/ppo/ray_trainer.py#L407)
-- PPO mini-batch 切分：[engine_workers.py (line 242)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/workers/engine_workers.py#L242)
-- micro-batch 前向、反向和梯度累积：[fsdp/transformer_impl.py (line 700)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/workers/engine/fsdp/transformer_impl.py#L700)
-
-## 2. 三个核心概念
-
-|名称|verl 配置|含义|
+| 看哪个问题 | 读哪些变量 | 单位 |
 |---|---|---|
-|Global batch size|`data.train_batch_size` 或元数据中的 `global_batch_size`|所有 GPU 合起来看到的数据量|
-|Mini-batch|`actor.ppo_mini_batch_size`|此路径的配置按 prompt 计，乘以 `rollout.n` 后成为一次更新的 trajectory 数|
-|Micro-batch|`actor.ppo_micro_batch_size_per_gpu`|单张 GPU 一次 forward/backward 的数据量|
+| 一轮向采样端要多少数据 | `data.train_batch_size`、采样模式和过滤规则 | 常见为 prompt 数，核对实际入队与出队数量 |
+| 一个 prompt 生成多少回答 | `rollout.n`、各 UID 的实际返回数 | 轨迹 / prompt |
+| 一次更新包含哪些轨迹 | `trainer.v1.mini_batch_mode` 和 actor 的 `ppo_mini_batch_size` | 见下表 |
+| 每个 DP 副本一次算多少 | `ppo_micro_batch_size_per_gpu` 或动态 token 预算 | 固定行数或动态分块 |
+| 每个 token 在目标里占多少 | `loss_agg_mode`、`response_mask` 与全局分母 | 权重 |
 
-### Global batch size
+## 2. 先确认版本
 
-传统深度学习中，global batch size 通常是 `每个 DP 副本的 micro-batch × DP size × 梯度累积步数`。但在 verl PPO 中，`data.train_batch_size` 有特殊含义：它表示一轮 rollout 采样多少个 prompt。代码文档明确说明：[ppo.md (line 32)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/docs/algo/ppo.md#L32)
+[发布版 v0.10.0](https://github.com/verl-project/verl/blob/v0.10.0/verl/trainer/ppo/v1/trainer_base.py#L1980-L2023) 的 `_update_actor` 直接把 `ppo_mini_batch_size × rollout.n` 作为全局 mini-batch 行数传给 worker。[worker](https://github.com/verl-project/verl/blob/v0.10.0/verl/workers/engine_workers.py#L283-L354) 再除以 DP。使用分离异步时，控制器还在外层按 `parameter_sync_step` 拆分取样。先读 [[verl V1架构与训练流程]] 的 64 题算例。
 
-如 `train_batch_size = 1024`、`rollout.n = 4`，实际得到 `trajectory 数 = 1024 × 4 = 4096`。所以不要简单把 PPO 的 `train_batch_size` 当成“一次 optimizer.step 的 batch”。
+以下切分模式按后续主分支 `8fcf000b`。
 
-### Mini-batch
+设 `ppo_mini_batch_size=2`、`rollout.n=2`。构造一个已经收齐的训练批，三个 UID 的实际轨迹数分别为 1、3、4。假设无 shuffle，DP 为 2，静态 micro-batch 为 1，无额外分组或流水线约束，`ppo_epochs=1`。
 
-`actor.ppo_mini_batch_size`（如 256）表示 PPO 每次拿一部分 trajectory 做优化。verl 会把它乘以 `rollout.n`：
+| [切分模式](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/trainer/config/ppo_trainer.yaml#L280-L283) | 切分过程 | 真实轨迹数 | 更新窗口 |
+|---|---|---|---:|
+| `fixed_trajectory`（该版本默认） | 每 $2\times2=4$ 条轨迹切一次 | 4、4 | 2 |
+| `fixed_sample` | 每 2 个 UID 切一次 | 1+3、4 | 2 |
 
-```
-ppo_mini_batch_size = config.actor.ppo_mini_batch_size
-ppo_mini_batch_size = ppo_mini_batch_size * config.rollout.n
-```
+把第三个 UID 的轨迹数改成 **5**，其他不变。按轨迹切得到 4、4、1 三个窗口，按 UID 切仍是 4、5 两个窗口。前者末窗会补到 4 行，后者末窗按 DP 对齐到 6 行。执行补行不应计入真实样本数。按 UID 保持同一更新窗口，也不代表同组一定在同一个 rank。
 
-见：[ray_trainer.py (line 1327)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/ppo/ray_trainer.py#L1327)
+固定每题都返回 2 条、无筛选且可以整除时，两种模式的更新次数相同。若 1024 个 prompt、`ppo_mini_batch_size=256`，每窗 512 条轨迹，DP=8 时每个副本分到 64 条。静态 micro-batch=8，每窗每副本做 8 次前反向，一轮共 4 次优化。`ppo_epochs` 再决定这批数据使用几遍。
 
-例子：`train_batch_size = 1024` prompts、`rollout.n = 4`、总 trajectory = 4096；`ppo_mini_batch_size = 256` prompts → 实际 mini-batch = 256 × 4 = 1024 trajectories，mini-batch 数 = 4096 / 1024 = 4。
+## 3. 按主分支源码追一次更新
 
-verl 会为每个 mini-batch 执行一次 `train_batch()`，最终调用一次 `optimizer.step()`。
+1. [V1 trainer](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/trainer/ppo/v1/trainer_base.py#L1751-L1810) 先按轨迹或 UID 建窗口，再补齐、分给 DP。序列负载均衡调整每个副本拿哪些行。[窗口构造](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/utils/tensor/seqlen_balancing.py#L732-L749) 保留最后一个短窗口。
+2. [Worker](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/workers/engine_workers.py#L291-L371) 以补齐行数除以 DP 得到本地切片长度，以补齐行数减补行数得到 `global_batch_size`。这项统计真实轨迹行数，其中仍可能有被完全 mask 的真实行。
+3. [FSDP 引擎](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/workers/engine/fsdp/transformer_impl.py#L685-L730) 先在 DP 组汇总 `loss_mask` 得到 `batch_num_tokens`，再切 micro-batch 并反向。[动态切分](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/workers/engine/utils.py#L50-L91) 使用长度预算，受序列并行、对齐与组约束影响，不能只用总 token 数除预算推断精确批数。
+4. [基础引擎](https://github.com/verl-project/verl/blob/8fcf000b375835c3e759da8135e1cad11de7f29e/verl/workers/engine/base.py#L112-L126) 在整个窗口前反向之后调用一次优化器。若发生溢出跳步，实际更新数还要看优化器。学习率调度另看 worker 的 `update_lr_scheduler` 标记。
 
-### Micro-batch
+## 4. 排查更新不一致
 
-`actor.ppo_micro_batch_size_per_gpu`（如 8）表示每张 GPU 一次 forward/backward 只处理 8 条样本，避免显存溢出。
+先固定样本、顺序、旧 logprob 和优势，只改变一次更新内部的切分。对照 UID、真实行数、补行数、各 rank 有效 token 数，再逐参数比较裁剪前的梯度。若连窗口成员都变了，后面几步的参数轨迹也会变。
 
-TP、PP 等组内的 rank 共同处理同一份数据。示例只按 DP 副本分摊：代码中 global mini-batch 会先除以 data parallel size 得到 local mini-batch（[engine_workers.py (line 266)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/workers/engine_workers.py#L266)）。如 DP size = 8、global mini-batch = 1024 trajectories，每张 GPU 得到 128 条，每次处理 8 条，即梯度累积步数 = 128 / 8 = 16——16 次 forward/backward 后才进行一次 `optimizer.step()`。
+`gen_batch_size` 要看具体采样器是否读取。`log_prob_micro_batch_size_per_gpu` 控制重算 logprob 的分块，不能用它计算 actor 的优化步数。旧版同步 RayPPOTrainer 的配置只适用于相应版本。
 
-## 3. 一个完整数字例子
+旧版同步 `RayPPOTrainer` 对照（`20f3539`） · [读取批次](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/ppo/ray_trainer.py#L407) · [优化窗口](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/workers/engine_workers.py#L242) · [长度均衡](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/utils/seqlen_balancing.py#L394) · [配置说明](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/docs/algo/ppo.md#L26)
 
-配置：
-
-```
-data:
-  train_batch_size: 1024
-
-actor_rollout_ref:
-  rollout:
-    n: 4
-  actor:
-    ppo_mini_batch_size: 256
-    ppo_micro_batch_size_per_gpu: 8
-    ppo_epochs: 2
-```
-
-假设数据并行度为 8：
-
-```
-一轮 prompt 数                 = 1024
-一轮 trajectory 数             = 1024 × 4 = 4096
-
-每个 PPO mini-batch             = 256 × 4 = 1024 trajectory
-mini-batch 数                  = 4096 / 1024 = 4
-
-每张 GPU 的 mini-batch          = 1024 / 8 = 128
-每张 GPU 的 micro-batch         = 8
-每个 mini-batch 的累积步数      = 128 / 8 = 16
-
-ppo_epochs = 2
-总 optimizer step              = 4 × 2 = 8
-```
-
-关系可以写成：
-
-```
-global mini-batch
-    = micro_batch_per_gpu
-      × data_parallel_size
-      × gradient_accumulation_steps
-```
-
-也就是：
-
-```
-1024 = 8 × 8 × 16
-```
-
-## 4. `ppo_micro_batch_size` 和 `per_gpu` 的区别
-
-旧配置：
-
-```
-ppo_micro_batch_size: 64
-```
-
-这是 global micro-batch，已经被标记为 deprecated。
-
-新配置：
-
-```
-ppo_micro_batch_size_per_gpu: 8
-```
-
-这是每张 GPU 的 micro-batch，推荐使用。
-
-配置类中明确标注了旧字段已废弃：[actor.py (line 153)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/workers/config/actor.py#L153)
-
-## 5. Dynamic batch：不再按样本数切，而按 token 数切
-
-当：
-
-```
-actor:
-  use_dynamic_bsz: true
-  ppo_max_token_len_per_gpu: 16384
-```
-
-micro-batch 不再固定为“每次 N 条样本”，而是根据 token 总量动态切分：
-
-```
-num_micro_batches = min(num_groups, ceil(total_seqlen / max_token_len))
-# 之后还可能按最小批数、DP 对齐及整除要求调整
-```
-
-见：[seqlen_balancing.py (line 394)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/utils/seqlen_balancing.py#L394)
-
-例如：
-
-```
-样本 A：1000 tokens
-样本 B：8000 tokens
-样本 C：2000 tokens
-样本 D：7000 tokens
-```
-
-虽然都是 4 条样本，但计算量差异很大。动态 batch 可能切成：
-
-```
-micro-batch 1：A + B = 9000 tokens
-micro-batch 2：C + D = 9000 tokens
-```
-
-此时每个 micro-batch 的样本数可能不同，但 token 预算接近。
-
-verl 文档也说明，micro-batch 配置主要用于控制单次 forward/backward 的显存，不应改变算法本身的收敛行为：[ppo.md (line 26)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/docs/algo/ppo.md#L26)
-
-## 6. 其他常见 batch 描述
-
-### `gen_batch_size`
-
-```
-data:
-  gen_batch_size: 32
-```
-
-DataLoader 每次取 32 个 prompt，用于 rollout 生成。
-
-它只是“生成侧取数据的粒度”，不等于 PPO 优化 batch。
-
-代码：[ray_trainer.py (line 407)](https://github.com/verl-project/verl/blob/20f3539139b00f0b81da8c30b7021ac6874d6174/verl/trainer/ppo/ray_trainer.py#L407)
-
-### `log_prob_micro_batch_size_per_gpu`
-
-```
-actor_rollout_ref:
-  rollout:
-    log_prob_micro_batch_size_per_gpu: 8
-```
-
-计算 rollout response 的 log probability 时，每张 GPU 一次处理多少样本。
-
-这是推理/打分阶段的 micro-batch，不是训练阶段的 micro-batch。
-
-### `forward_micro_batch_size_per_gpu`
-
-只做 forward、不反向传播时使用，例如 validation、critic 推理等。
-
-### `local batch size`
-
-某个 GPU 或某个 DP rank 实际收到的 batch：
-
-```
-local batch = global batch / data_parallel_size
-```
-
-### `effective batch size`
-
-真正用于一次参数更新的数据量。静态训练中通常是：
-
-```
-effective batch
-= micro-batch per GPU
-  × DP size
-  × 梯度累积步数
-```
-
-在 PPO 中，通常对应一个 global `ppo_mini_batch_size`，而不是整个 `train_batch_size`。
-
-### `token batch size`
-
-以 token 数而不是样本数描述 batch：
-
-```
-token batch = 所有样本有效 token 数之和
-```
-
-大模型训练中，token batch 往往比 sample batch 更能反映真实显存和计算量。
-
-### `gradient accumulation steps`
-
-梯度累积次数：
-
-```
-gradient_accumulation_steps
-= local_mini_batch_size / micro_batch_size_per_gpu
-```
-
-它让小显存 GPU 模拟更大的 batch，但参数不会在每个 micro-batch 后立即更新。
-
-## 7. 最容易混淆的地方
-
-开头三句之外的常见配置：
-
-1. `gen_batch_size`：rollout DataLoader 一次取多少 prompt。
-2. `log_prob_micro_batch_size_per_gpu`：计算 logprob 时一次处理多少样本。
-3. `max_token_len_per_gpu`：动态 batch 模式下，每张 GPU 的 token 上限。
-
-可以用这句话判断：
-
-> 看它位于数据流的哪一层：采样层是 `gen/train batch`，算法更新层是 `mini-batch`，显存执行层是 `micro-batch`。
 ---
 
 相关：[[batch与mini-batch]] · [[梯度累积与有效batch]] · [[sequence packing与动态采样]] · [[EP TP DP CP组合规则]]

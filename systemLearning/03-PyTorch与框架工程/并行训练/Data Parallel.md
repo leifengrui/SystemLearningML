@@ -134,7 +134,7 @@ batch (N, ...) ──scatter(dim=0)──> [GPU0: (N/8,...), GPU1: ..., ..., GPU
 >
 > - **batch = 一组样本**，每条样本在 LLM 里 ≈ 一条 prompt（+ 配套 response/label，视训练范式）；
 > - **数据并行切 batch 维（dim 0）**，每卡拿 `batch_size/N` 条完整样本；
-> - effective batch = `micro_batch × N(卡) × accum`，这是大 batch 训练的基础，见 [[batch与mini-batch]] §8.4；
+> - effective batch = `micro_batch × DP 副本数 × accum`，这是大 batch 训练的基础，见 [[batch与mini-batch]] §8.4；
 > - RLHF 的 rollout 阶段 batch 装的是纯 prompt（response 还没生成），训练阶段 batch 装的是 prompt+生成的 response，见 [[trajectory generation]]。
 ### 3.2 API
 

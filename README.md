@@ -8,6 +8,9 @@
 
 | 入口 | 用途 |
 |---|---|
+| [训推加速工程师学习路径](systemLearning/10-性能分析与优化/bottleneck分析/训推加速工程师学习路径.md) | 按工程问题选框架和实验 |
+| [PD 与 RL 流水线性能排查](systemLearning/10-性能分析与优化/bottleneck分析/PD与RL流水线性能排查.md) | 回放训练等待，定位首 token 延迟 |
+| [verl V1 架构与训练流程](systemLearning/17-RL训推一体框架/trainer与rollout/verl%20V1架构与训练流程.md) | 从 v0.10.0 的入口追到权重发布 |
 | [整体目录](systemLearning/整体目录.md) | 按章节和小节浏览主题 |
 | [路径地图](systemLearning/路径地图.md) | 按主题词查找笔记的目录和文件名 |
 | [QA](systemLearning/QA.md) | 回看已回答的用户批注 |

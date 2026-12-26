@@ -65,19 +65,13 @@ def dynamic_sampling_batch(prompts, g_size, target_n, rollout_fn, verifier):
 
 ## 4. verl 主库 V1 ReplayBuffer 的实现（组边界、补采、容量释放、版本混用）
 
-verl 主库的 V1 trainer 路径（`verl/trainer/ppo/v1/replay_buffer.py`，commit `1ec15fed` 静态核对）把动态采样实现为 ReplayBuffer 对 TransferQueue 的**终态组逐出 + 补采**，四类边界都有代码落点：
+按 [verl v0.10.0 的实际写入路径](https://github.com/verl-project/verl/blob/v0.10.0/verl/trainer/ppo/v1/agent_loop_tq.py#L182-L234)，prompt 键是 UID，轨迹键由 UID、session_id、输出索引三段组成。一个会话可以写多行，按组过滤前需明确指标粒度。之前的 1ec15fed 快照只作历史参考。
 
-| 边界 | 实现观察 | 出处 |
-|---|---|---|
-| **组边界** | prompt 以 `{uid}` 存 raw prompt，轨迹以 `{uid}_{i}` 存；组状态 tag：pending / running / finished / failure，仅 finished / failure 进终态处理 | `replay_buffer.py` 类 docstring "[GRPO group sampling control]" |
-| **过滤条件** | 开启 `algorithm.filter_groups` 后，对 finished 组按配置 metric 收集每条轨迹的值，`len>1 且 np.std==0` 判为无信号组剔除；**单轨迹组不剔除**（`len==1` 直接保留）——实现特例，不等于论文的二元正确率条件 | `_dapo_filtered_keys` |
-| **补采** | 过滤开启时必须注入 `refill_fn`（否则 ValueError）。**同步模式**：每剔除 k 组记 `2k` 逻辑补采额度，实际派发受 `max_inflight_gen_batches × train_batch_size` 在途上限约束、按 `gen_batch_size` 取整；凑够可采样组后停止投机派发、**drain 在途请求并丢弃 surplus**（`discarded_surplus_samples` 指标）。**异步模式**：剔除 k 补 k（`num_warmup_batches` 吸收重试成本） | `ReplayBuffer.sample`（sync 模式用基类）/ `ReplayBufferAsync.sample`；类 docstring 的 eviction/refill 矩阵 |
-| **容量释放** | 选中组 materialize 时 `tq.kv_clear` 清掉选中 uid 的 TQ 行；surplus 组同样 clear；失败组默认保留可采样、缺轨迹由下游 padding，`sync_refill_failed_groups=True` 可选补采（要求 `gen_batch_size=1`） | `_materialize_batch`、`_clear_groups` |
-| **版本混用** | `max_off_policy_threshold` = 轨迹可跨的最大**模型版本数**，策略 `drop`（丢弃超限终态组，选样时 assert 版本跨度 ≤ 阈值）或 `wait`（阻塞等在途组完成再训）；仅 async trainer 生效，同步采样 on-policy 视为 NO-OP | `_stale_terminal_keys`、`_has_enough_samples`、`ReplayBufferAsync.sample` |
+- 指标为 reward 时对每行 rm_scores 求和，acc 等则读 reward_extra_info。多条指标全部相同才过滤，单轨迹组不会仅因标准差为零被剔除。
+- 同步模式在尚未凑齐时对每个同分组增加两个补采额度，受在途上限约束。异步模式按过期、同分、失败组的并集补采。一次过滤不等于原题重试一次。
+- [内置 V1 配置解析](https://github.com/verl-project/verl/blob/v0.10.0/verl/trainer/ppo/v1/trainer_base.py#L202-L227) 会忽略 max_num_gen_batches 并告警。完整调用链与同一组跨步示例见 [[verl V1样本队列与版本追踪]]，传输与存储排查见 [[TransferQueue源码导读]]。
 
-过滤 metric 的配置（`verl/trainer/config/algorithm.py` 的 `FilterGroupsConfig`）：`enable`、`metric`（`"reward"` = canonical pre-KL reward，取每条轨迹 `rm_scores` 之和；`"acc"`/`"score"` 等 = `reward_extra_info` 字段）、`max_num_gen_batches`（V1 ReplayBuffer 忽略并 warn）、`max_inflight_gen_batches`（同步在途生成上限）。诊断指标：`filter_groups/evicted_samples` 及"无信号组坍缩到的 metric 值分布"计数。
-
-注意：这是 V1 trainer 的 ReplayBuffer 路径，与下节 verl-recipe 的 `dapo_ray_trainer.py` 是**不同代码入口**；两者都实现了"组内指标无差异即剔除"，但配置面、补采额度与容量管理各自独立。
+下面的 verl-recipe 路径有独立的训练入口，不能直接套用 V1 的补采额度和释放时机。
 
 ## 5. verl-recipe：DAPO 路径与 AsyncFlow 设计的对应关系
 

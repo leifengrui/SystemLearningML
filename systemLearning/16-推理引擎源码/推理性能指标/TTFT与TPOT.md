@@ -3,403 +3,50 @@
 > **所属章节**: [[整体目录#78. 推理性能指标|推理性能指标]]
 > **所属模块**: [[整体目录#十六、推理引擎源码|16-推理引擎源码]]
 > **别名**: TTFT / TPOT / time to first token / time per output token / 首 token 延迟 / 每 token 生成时间 / 首 token 时延 / 单 token 时延
-> **难度**: 中（需懂 [[autoregressive decoding]] 的 prefill/decode 两阶段、[[batching tradeoff]]、[[KV cache]]、[[prefix caching]]、[[PD分离]]）
 
+**TTFT（首 token 延迟）**回答“从发出请求到首次输出等了多久”。**TPOT（后续每个输出 token 的平均耗时）**回答“开始输出后平均多久多出一个 token”。同一条请求可以启动快、中途却卡顿。
 
-## 1. 一句话定义
+## 1. 从时间戳算起
 
-**TTFT（Time To First Token，首 token 延迟）** = 从请求提交到**第一个输出 token 产出**的墙钟时间，主要由 **prefill 阶段**决定，是 **compute-bound**（算力受限）的延迟；**TPOT（Time Per Output Token，每输出 token 时间）** = decode 阶段**每生成一个新 token 的平均耗时**，主要由 **KV cache 读取带宽**决定，是 **memory-bound**（带宽受限）的延迟。两者必须分开度量、分开优化，是 [[PD分离]] 把两类负载拆到不同 GPU 池分别调优的根本依据。
+在客户端用同一个单调时钟记录发送时间 $t_0$、首个输出 token 到达时间 $t_1$、最后一个到达时间 $t_n$ 和流关闭时间 $t_{\rm end}$。对成功输出 $n$ 个 token 的请求，
 
-> [!note] 三句话定位
-> - **是什么**：TTFT=首 token 延迟（prefill）；TPOT=每 token 时间（decode）。
-> - **为什么**：prefill 吃算力、decode 吃带宽，瓶颈不同→必须分开度量。
-> - **与 [[PD分离]] 关系**：分离后 prefill 池专攻 TTFT、decode 池专攻 TPOT，可独立优化。
+$$
+\mathrm{TTFT}=t_1-t_0,\qquad
+\mathrm{TPOT}=\frac{t_n-t_1}{n-1}\quad(n>1).
+$$
 
+首 token 已经计入 TTFT，后面还剩 $n-1$ 个间隔。相加得 $t_n-t_0=\mathrm{TTFT}+(n-1)\mathrm{TPOT}$。若量到流关闭还需加 $t_{\rm end}-t_n$。只有一个输出时 TPOT 记为缺失，失败请求单列。
 
-## 2. 为什么需要它（动机与背景）
+## 2. 同一组请求
 
-### 2.1 prefill 与 decode 算力特征根本不同
+以下是 10 秒窗口中的合成记录。时间相对各自发出时刻，单位 ms。为便于还原 [[ITL]]，假定每个有效流式块恰好对应一个输出 token，所有请求都在窗口内结束。
 
-LLM 自回归推理分两阶段（见 [[autoregressive decoding]]）：
+| 请求 | 输入 token | 输出到达时刻 | 输出 token | TTFT | TPOT | 最长间隔 |
+|---|---:|---|---:|---:|---:|---:|
+| A | 128 | 100、140、180 | 3 | 100 | 40 | 40 |
+| B | 128 | 200、210、220、330、340 | 5 | 200 | 35 | 110 |
+| C | 2048 | 500 起，每 20 一次，直到 640 | 8 | 500 | 20 | 20 |
+| D | 128 | 200 | 1 | 200 | — | — |
+| E | 128 | 超时，无输出 | 0 | — | — | — |
 
-```
-prefill (处理 prompt, 一次性):
-  输入 L 个 token, 一次 forward 算完所有 token 的 Q/K/V/attention
-  FLOPs ∝ L · d²  (算力大, 算力受限 compute-bound)
-  SM 占满, HBM 带宽闲 (算力是瓶颈)
-  -> 决定 TTFT
+B 的 TPOT 为 $(340-200)/4=35$ ms，低于 A，却出现了 110 ms 的停顿。C 启动最慢，后续输出最快。[[goodput]] 提供整批 CPU 复算代码。
 
-decode (逐 token 生成, 自回归):
-  每步输入 1 token, 算 1 层 Q/K/V, 读已有 KV cache
-  FLOPs ∝ 1 · d² (算力小), 但要读 全部 L_kv 个历史 KV + 权重
-  读量大, 带宽受限 memory-bound
-  -> 决定 TPOT
-```
+## 3. 先核对测量边界
 
-prefill 是**算力受限**（FLOPs 大，SM 满载），decode 是**带宽受限**（FLOPs 小但要读大量 KV + 权重）。若用一个总延迟指标平均掉，看不出各自瓶颈，所以拆成 TTFT 与 TPOT 分别诊断。
+- 客户端 TTFT 可含网络、排队、分词、prefill、首 token 采样和回传。服务端从入队起算会漏掉前面的耗时。跨机器按请求 ID 对齐阶段耗时，避免直接相减未同步的时钟。
+- [vLLM v0.36.0 的 OpenAI Completions 接收逻辑](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/benchmarks/lib/endpoint_request_func.py) 在首个有效 choices 块触发 TTFT，即便文本为空。若产品关心首个可见字符，还需补记首次可渲染内容到达时间。
+- [同版本 calculate_metrics](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/benchmarks/serve.py) 使用减去 TTFT 后的延迟除以输出长度减一。优先看服务返回的输出 token 数，必要时按 tokenizer 复算，不能用流式回调次数替代。
 
-### 2.2 用户体验的两个感知点
+## 4. 排查顺序
 
-用户与 LLM 交互，感知延迟分两段：
-
-```
-用户发 prompt ───────────── 首 token 出 ──── 第2 token ──── 第3 token ── ... ── 末 token
-                ↑──── TTFT ────↑
-                               ↑── TPOT ──↑── TPOT ──↑ ... ── TPOT ──↑
-```
-
-- **TTFT**：用户发完 prompt 到"看到第一个字"的等待，这期间屏幕空白，TTFT 高→用户以为卡死。
-- **TPOT**：首字之后每多一个字的间隔，TPOT 高→字蹦得慢、卡顿。
-
-一个管"等多久开始"，一个管"开始后多快"，必须分开度量、分开定 SLO。
-
-### 2.3 优化手段不同→指标必须拆
-
-- **降 TTFT** 的手段：堆 GPU 算力（TP）/[[prefix caching]] 复用前缀 KV（免重算 prefill）/[[chunked prefill]] 切块让首 chunk 早出 token / 缩短 prompt / 用更短上下文模型。
-- **降 TPOT** 的手段：堆 HBM 带宽 /[[continuous batching]] 加大 batch 摊销权重读取 /[[PD分离]] decode 池用带宽型卡 /[[整体目录#75. 量化|量化]] 压 KV 与权重字节数 /[[PagedAttention]] 降 KV 读取量。
-
-TTFT 优化打"算力"，TPOT 优化打"带宽"，手段几乎不重合，拆开才能定位该优化谁。
-
-### 2.4 PD 分离的度量依据
-
-[[PD分离]]（prefill/decode disaggregation）把 prefill 与 decode 拆到不同 GPU 池——prefill 池堆算力型卡（降 TTFT）、decode 池堆带宽型卡（降 TPOT）。TTFT/TPOT 是 PD 分离的**度量基础**：没有指标分拆，就无法量化"分离后 prefill 池 TTFT 降了多少、decode 池 TPOT 降了多少"。
-
-
-## 3. 核心概念详解
-
-### 3.1 TTFT 的构成
-
-```
-TTFT = T_queue + T_prefill(L_prompt, hit_prefix)
-
-T_queue      = 请求在 scheduler waiting 队列等待被 admit 的时间
-               (并发高 / batch 满 / KV 不够 -> 排队)
-T_prefill    = 实际 prefill 计算 prompt 的时间
-               (含 prefix cache 命中部分免算)
-```
-
-- **T_queue（排队时间）**：请求进 [[vLLM scheduler]] 的 waiting 队列，等被 admit 进 running batch。高并发时 batch 满 / KV cache 不够（free block 不足）→ 请求排队，TTFT 涨。是调度层延迟。
-- **T_prefill（prefill 算力时间）**：算 prompt 的 forward 时间，与 prompt 长度 $L$、模型隐藏维度 $d$、层数 $n_l$、GPU 算力相关。是算力层延迟。[[prefix caching]] 命中时命中部分免算（只算差量），TTFT 大降。
-
-### 3.2 TTFT 与 prompt 长度的关系
-
-prefill 是 compute-bound，FLOPs ∝ $L \cdot d^2 \cdot n_l$，算力时间 ∝ FLOPs / GPU_FLOPS：
-
-```
-prompt 4k:   prefill ~0.2s (A100, 7B 量级)  -> TTFT ~0.2s (+queue)
-prompt 8k:   prefill ~0.4s
-prompt 32k:  prefill ~1.6s
-prompt 128k: prefill ~6s+  (长 prompt TTFT 明显涨)
-```
-
-（数字为量级估计，具体随模型/卡/精度变，待核实。但趋势：TTFT 随 prompt 长度近线性涨，因 prefill compute-bound。）
-
-### 3.3 TTFT 与 prefix caching 的关系
-
-[[prefix caching]]（如 vLLM RadixTree、SGLang RadixAttention）复用已算过的前缀 KV。命中时只算"差量 prompt"（system prompt + few-shot 等公共前缀免算）：
-
-```
-无 prefix cache:  T_prefill(L_full)        ∝ L_full
-有 prefix cache (命中 L_hit): T_prefill ∝ (L_full - L_hit)   只算差量
-  -> TTFT 降 (公共前缀免算)
-```
-
-system prompt 长（2k）、few-shot 多、多轮对话（历史长）→ prefix cache 命中率高 → TTFT 大降。是 TTFT 优化的核心手段（不改算力，复用算过）。
-
-### 3.4 TPOT 与 batch size 的关系（batching tradeoff）
-
-```
-B=1  (单请求):  读权重 + 1·L_kv·d·kv_bytes   -> 权重读独占, 带宽浪费, TPOT 高
-B=64 (大 batch): 读权重 + 64·L_kv·d·kv_bytes -> 权重读被 64 摊销, 但 KV 读量涨
-  -> TPOT 随 B 先降(权重摊销)后升(KV 读涨), 有最优 B
-```
-
-这是 [[batching tradeoff]] 的核心：batch 大→权重读取摊销→单 token 算力/带宽成本降→吞吐涨；但 batch 大→单 iteration KV 读量大→T_memory 涨→TPOT 涨→延迟涨。goodput（见 [[goodput]]）就是在这个 tradeoff 找平衡点。
-
-### 3.5 TPOT 与 KV cache 读取带宽
-
-decode 每步要读：① 模型权重（固定，一次）② 该请求已生成全部 KV（随生成长度涨）。decode 是 memory-bound，TPOT ≈ 读量 / HBM 带宽：
-
-```
-权重读: n_l · d² · bytes_per_param   (固定, ~模型参数量×字节)
-KV 读:  B · n_l · 2 · L_kv · d · kv_bytes  (B 请求, 每请求 L_kv 历史, K+V 各一)
-HBM_BW: A100 ~1.5TB/s, H100 ~3.35TB/s (待核实)
-
-TPOT ≈ (权重读 + KV 读) / HBM_BW   (memory-bound 时)
-```
-
-所以 [[整体目录#75. 量化|量化]]（压 KV 字节，如 FP8→1byte）降 KV 读量→降 TPOT；[[PD分离]] decode 池用大带宽卡→降 TPOT。都是打带宽。
-
-### 3.6 两指标对比表
-
-| 维度 | TTFT | TPOT |
+| 观测 | 先拆分 | 接着核对 |
 |---|---|---|
-| 全称 | Time To First Token | Time Per Output Token |
-| 衡量阶段 | prefill（首 token） | decode（每后续 token） |
-| 瓶颈类型 | **compute-bound**（算力/SM） | **memory-bound**（HBM 带宽） |
-| 主决定因素 | prompt 长度 + GPU 算力 + [[prefix caching]] 命中 | batch size + KV cache 读量 + HBM 带宽 |
-| 用户体感 | "等多久看到首字"（空白期焦虑） | "首字后逐字多快"（流式顺滑度） |
-| 优化打 | 算力（TP）/prefix 复用/chunked prefill | 带宽/量化/continuous batching 摊销 |
-| 典型量级 | 0.2s(4k prompt) ~ 6s(128k) | 20ms ~ 100ms+/token |
-| SLO 常见 | P99 TTFT < 2s | TPOT < 100ms |
-| PD 分离后 | prefill 池专攻 | decode 池专攻 |
-
-### 3.7 测量方式（流式接口）
-
-```
-流式 API (SSE / chunked transfer):
-
-client 发请求 ── T0
-                 │
-                 │  (prefill + queue)
-                 ▼
-              首 token 到达 ── T1   -> TTFT = T1 - T0
-                 │
-                 │  (decode)
-                 ▼
-              第2 token ── T2   -> ITL_1 = T2 - T1  (见 [[ITL]])
-                 │
-                 ▼
-              第3 token ── T3   -> ITL_2 = T3 - T2
-                 ...
-              末 token ── Tn
-                 -> TPOT = (Tn - T1) / (n - 1)   (平均 decode token 间隔)
-```
-
-- **TTFT**：流式接口首字节/首 token 到达时间 - 请求发出时间。
-- **TPOT**：decode 阶段所有 token 间隔的**平均**（末 token 时间 - 首 token 时间）/ (token 数 - 1)。注意 TPOT 是**平均**，不看抖动；抖动看 [[ITL]]，长尾看 [[P99延迟]]。
-
-
-## 4. 数学原理 / 公式
-
-### 4.1 TTFT 公式
-
-$$\text{TTFT} = T_{\text{queue}} + T_{\text{prefill}}(L_{\text{eff}})$$
-
-其中 $L_{\text{eff}}$ 是**有效算力长度**（扣除 prefix cache 命中后实际需算的 prompt 长度）：
-
-$$L_{\text{eff}} = L_{\text{prompt}} - L_{\text{hit}} \quad (\text{prefix cache 命中 } L_{\text{hit}})$$
-
-prefill 是 compute-bound，算力时间 ∝ FLOPs / 算力：
-
-$$T_{\text{prefill}}(L_{\text{eff}}) \approx \frac{2 \cdot L_{\text{eff}} \cdot n_l \cdot d^2}{\text{FLOPS}_{\text{GPU}} \cdot \text{util}}$$
-
-- $2 \cdot L_{\text{eff}} \cdot n_l \cdot d^2$：prefill 的 FLOPs（每 token 每层约 $2d^2$ 算力，含 Q/K/V 投影 + attention + FFN，乘层数 $n_l$ 与 token 数 $L_{\text{eff}}$）。
-- $\text{FLOPS}_{\text{GPU}}$：GPU 峰值算力（如 A100 FP16 ~312 TFLOPS）。
-- $\text{util}$：算力利用率（[[SM utilization]] / [[GPU utilization]]，受 kernel 效率、batch 影响，典型 30%~60%）。
-
-> [!note] 推导要点
-> prefill 一次处理 $L_{\text{eff}}$ 个 token，每层每 token 算 Q/K/V 投影（$3 \cdot d \cdot d$）+ attention（$\sim d$）+ FFN（$\sim 2d^2$），量级 $\approx 2d^2$ FLOPs/token/layer。总 $\approx 2 L_{\text{eff}} n_l d^2$。除以算力得时间。compute-bound 时这步是瓶颈。
-
-### 4.2 prefix caching 对 TTFT 的降
-
-无 prefix cache：
-
-$$\text{TTFT}_{\text{no\_cache}} = T_{\text{queue}} + \frac{2 L_{\text{prompt}} n_l d^2}{\text{FLOPS} \cdot \text{util}}$$
-
-有 prefix cache 命中 $L_{\text{hit}}$：
-
-$$\text{TTFT}_{\text{cache}} = T_{\text{queue}} + \frac{2 (L_{\text{prompt}} - L_{\text{hit}}) n_l d^2}{\text{FLOPS} \cdot \text{util}}$$
-
-节省：
-
-$$\Delta\text{TTFT} = \frac{2 L_{\text{hit}} n_l d^2}{\text{FLOPS} \cdot \text{util}} \propto L_{\text{hit}}$$
-
-命中越多（公共 system prompt / few-shot / 多轮历史），TTFT 降越多。这是 [[prefix caching]] 降 TTFT 的数学依据。
-
-### 4.3 TPOT 公式
-
-decode 每 iteration 给 batch 内 $B$ 个请求各产 1 token，TPOT = 一个 iteration 耗时：
-
-$$\text{TPOT} = T_{\text{decode\_iter}} = \max\left(T_{\text{compute}}(B),\ T_{\text{memory}}(B, L_{\text{kv}})\right)$$
-
-算力时间：
-
-$$T_{\text{compute}}(B) = \frac{2 B \cdot n_l \cdot d^2}{\text{FLOPS}_{\text{GPU}} \cdot \text{util}}$$
-
-带宽时间（读权重 + KV cache）：
-
-$$T_{\text{memory}}(B, L_{\text{kv}}) = \frac{\text{weight\_bytes} + B \cdot 2 n_l L_{\text{kv}} d \cdot \text{kv\_bytes}}{\text{HBM\_BW} \cdot \text{util}}$$
-
-- $\text{weight\_bytes} = n_l \cdot d^2 \cdot \text{param\_bytes}$：模型权重字节数（固定，一次读）。
-- $B \cdot 2 n_l L_{\text{kv}} d \cdot \text{kv\_bytes}$：$B$ 个请求，每请求 $L_{\text{kv}}$ 历史 KV，K+V 各一份，每层 $d$ 维。
-- decode 通常 memory-bound：$T_{\text{memory}} > T_{\text{compute}}$ → $\text{TPOT} \approx T_{\text{memory}}$。
-
-### 4.4 batching tradeoff 的数学
-
-TPOT 随 batch $B$ 的变化（memory-bound 时）：
-
-$$\text{TPOT}(B) \approx \frac{\text{weight\_bytes} + B \cdot \text{kv\_read\_per\_req}}{\text{HBM\_BW}}$$
-
-- $B$ 小：权重读 $\text{weight\_bytes}$ 主导，摊不到 $B$ 上，单 token 成本高（带宽浪费在权重上）。
-- $B$ 大：KV 读 $B \cdot \text{kv\_read\_per\_req}$ 主导，TPOT 随 $B$ 涨。
-
-吞吐 throughput = $B / \text{TPOT}(B)$（每秒 token 数）：
-
-- $B$ 小：throughput 低（单 token 慢，batch 又小）。
-- $B$ 大：throughput 涨（摊销），但 TPOT 也涨→延迟 SLO 可能违反。
-
-[[goodput]] = throughput × (1 - violation_rate) 在这个 tradeoff 找使 goodput 最大的 $B^*$。是 [[batching tradeoff]] 的核心数学。
-
-### 4.5 PD 分离后的独立优化
-
-分离前（同 GPU 混）：
-
-$$\text{TTFT}_{\text{mixed}}, \text{TPOT}_{\text{mixed}} \text{ 受同一 GPU 算力+带宽争用}$$
-
-分离后（prefill 池 P + decode 池 D）：
-
-$$\text{TTFT}_{\text{P-pool}} = T_{\text{queue,P}} + \frac{2 L_{\text{eff}} n_l d^2}{\text{FLOPS}_\text{P} \cdot \text{util}} \quad (\text{prefill 池堆算力, 降 TTFT})$$
-
-$$\text{TPOT}_{\text{D-pool}} \approx \frac{\text{weight\_bytes}_\text{D} + B \cdot \text{kv\_read}}{\text{HBM\_BW}_\text{D}} \quad (\text{decode 池堆带宽, 降 TPOT})$$
-
-prefill 池用算力型卡（高 FLOPS）降 TTFT，decode 池用带宽型卡（高 HBM_BW）降 TPOT，两指标独立优化、互不争用。是 [[PD分离]] 的收益量化。
-
-### 4.6 与 ITL、P99 的关系
-
-- TPOT 是 decode **平均** token 间隔：$\text{TPOT} = \frac{1}{n-1}\sum_{i=1}^{n-1}(T_{i+1} - T_i)$。
-- [[ITL]] 是**逐个**间隔 $T_{i+1} - T_i$，看抖动/长尾。
-- [[P99延迟]] 是 TTFT 或 ITL 的 99 分位数（尾延迟）。
-- TPOT 平均掉了抖动，ITL/P99 才看长尾。三者互补。
-
-
-## 5. 代码示例（可选）
-
-### 5.1 用流式接口测 TTFT 与 TPOT
-
-```python
-import time
-import requests
-
-def measure_ttft_tpot(url, prompt, max_tokens=64):
-    """流式接口测 TTFT (首 token) 与 TPOT (平均 token 间隔)"""
-    headers = {"Content-Type": "application/json"}
-    payload = {
-        "model": "test",
-        "messages": [{"role": "user", "content": prompt}],
-        "stream": True,          # 流式, 逐 token 返回
-        "max_tokens": max_tokens,
-    }
-
-    t0 = time.perf_counter()           # 请求发出
-    ttft = None
-    token_times = []                   # 各 token 到达时间
-
-    resp = requests.post(url, json=payload, headers=headers, stream=True)
-    for line in resp.iter_lines():
-        if line and b"data:" in line:
-            # SSE: data: {...}
-            t = time.perf_counter()
-            if ttft is None:
-                ttft = t - t0          # 首 token -> TTFT
-            token_times.append(t)
-
-    # TPOT = decode token 间隔的平均 (去掉首 token)
-    intervals = [token_times[i+1] - token_times[i] for i in range(len(token_times)-1)]
-    tpot = sum(intervals) / len(intervals) if intervals else 0.0
-
-    return {
-        "ttft_s": ttft,                # 首 token 延迟 (prefill + queue)
-        "tpot_s": tpot,                # 每 token 平均时间 (decode)
-        "n_tokens": len(token_times),
-        "intervals": intervals,        # 各间隔, 给 ITL/P99 用
-    }
-
-# result = measure_ttft_tpot("http://localhost:8000/v1/chat/completions", "讲讲 Transformer", 64)
-# print(result)
-```
-
-### 5.2 模拟 prompt 长度对 TTFT 的影响
-
-```python
-import time
-
-def fake_prefill_time(L_prompt, d=4096, n_l=32, flops=312e12, util=0.5, L_hit=0):
-    """模拟 prefill 耗时 (compute-bound): 2*L_eff*n_l*d^2 / (FLOPS*util)"""
-    L_eff = L_prompt - L_hit
-    flops_needed = 2 * L_eff * n_l * d * d
-    return flops_needed / (flops * util)
-
-for L in [1024, 4096, 8192, 32768, 131072]:
-    t = fake_prefill_time(L)
-    t_cache = fake_prefill_time(L, L_hit=2048)   # 命中 2k 前缀
-    print(f"prompt={L:>6}  TTFT_prefill={t*1e3:8.1f}ms  命中2k后={t_cache*1e3:8.1f}ms")
-# 趋势: TTFT 随 prompt 近线性涨; prefix cache 命中降固定量
-```
-
-### 5.3 模拟 batch 对 TPOT 的影响（batching tradeoff）
-
-```python
-def fake_tpot(B, L_kv=2048, d=4096, n_l=32,
-              param_bytes=14e9 * 2,   # 14B 参数 FP16
-              kv_bytes=2,             # KV FP16
-              hbm_bw=1.5e12, util=0.7):
-    """模拟 decode TPOT (memory-bound): (权重 + B*KV) / HBM_BW"""
-    weight = param_bytes
-    kv = B * 2 * n_l * L_kv * d * kv_bytes
-    return (weight + kv) / (hbm_bw * util)
-
-for B in [1, 4, 16, 64, 128, 256]:
-    tpot = fake_tpot(B)
-    thr = B / tpot                    # throughput (token/s)
-    print(f"B={B:>3}  TPOT={tpot*1e3:6.1f}ms  throughput={thr:8.1f} tok/s")
-# 趋势: TPOT 先降(权重摊销)后升(KV 涨), throughput 涨但 TPOT 涨 -> tradeoff
-```
-
-
-## 6. 与其他知识点的关系
-
-- **上游（依赖）**: [[autoregressive decoding]]（prefill/decode 两阶段是 TTFT/TPOT 的阶段基础）、[[vLLM scheduler]]（T_queue 由调度决定）、[[KV cache]]（decode 读 KV 决定 TPOT）、[[prefix caching]]（命中降 TTFT）、[[batching tradeoff]]（batch 影响 TPOT）。
-- **下游（应用）**: [[PD分离]]（两指标拆分是 PD 分离的度量与动机）、[[goodput]]（SLO 用 TPOT/TTFT 定 violation）、[[ITL]]（TPOT 的逐 token 细化看抖动）、[[P99延迟]]（TTFT/ITL 的尾延迟）。
-- **对比 / 易混**:
-  - **TTFT vs TPOT**：见 3.6 对比表。前者 prefill compute-bound，后者 decode memory-bound。
-  - **TPOT vs [[ITL]]**：TPOT 是 decode token 间隔**平均**，ITL 是**逐个**间隔（看抖动/长尾）。TPOT 平均掉尖峰，ITL 暴露尖峰。
-  - **TPOT vs [[P99延迟]]**：TPOT 是均值，P99 是尾延迟分位数。P99 TPOT > 平均 TPOT，SLO 常用 P99。
-  - **TTFT/TPOT vs [[goodput]]**：前者是延迟（单请求），后者是有效吞吐（系统级，含 SLO 违反率）。goodput 用 TTFT/TPOT 定 violation。
-
-
-## 7. 常见误区与易错点
-
-> [!warning] 误区 1：TTFT 就是 prefill 时间
-> 不完全。TTFT = T_queue + T_prefill。高并发时 T_queue（排队等 admit）可占 TTFT 大头。调度拥塞也会涨 TTFT，不只 prefill 算力。
-
-> [!warning] 误区 2：TPOT 越小越好，拼命降
-> TPOT 降常靠加大 batch 摊销权重，但 batch 大→TPOT 自己也涨（KV 读涨）且 ITL 抖动/P99 涨。单看 TPOT 均值会漏长尾。要结合 [[ITL]]/[[P99延迟]]/[[goodput]]。
-
-> [!warning] 误区 3：TTFT 和 TPOT 瓶颈一样
-> 不同。TTFT 是 compute-bound（算力/SM），TPOT 是 memory-bound（HBM 带宽）。优化手段几乎不重合（见 2.3）。混为一谈会优化错方向。
-
-> [!warning] 误区 4：prefill 短就 TTFT 低
-> 还要看 prefix cache 命中与 queue。prompt 短但无 cache 命中 + 高并发排队，TTFT 仍高。TTFT 是三因素叠加。
-
-> [!tip] 实践：定 SLO 分开定
-> SLO 应分开定 TTFT 与 TPOT（如 P99 TTFT < 2s，TPOT < 100ms），而非一个总延迟。因优化手段不同。PD 分离后各池各定各 SLO。
-
-> [!note] 补充：流式 vs 非流式
-> TPOT 只在**流式**接口可测（逐 token 到达时间）。非流式（一次性返回全 token）只能测总延迟，拆不出 TTFT/TPOT/ITL。推理服务 benchmark 必用流式。
-
-
-## 8. 延伸细节
-
-### 8.1 per-request TTFT 与系统级
-
-TTFT/TPOT 常按 per-request 测，但系统级看分布（P50/P99）。高并发下 P99 TTFT 远高于均值（排队长尾）。SLO 用 P99（见 [[P99延迟]]）。
-
-### 8.2 与 continuous batching 的交互
-
-[[continuous batching的调度实现]] 动态进出请求→batch size 实时变→TPOT 实时变（batch 大 TPOT 涨）。chunked prefill 混入 prefill chunk 也会让某次 decode iteration 变慢→ITL 尖峰（见 [[ITL]]）。
-
-### 8.3 量化对 TPOT 的降
-
-[[整体目录#75. 量化|量化]]（FP16→FP8/INT4）降权重字节 + KV 字节→T_memory 降→TPOT 降。是 decode 优化核心。但量化有精度损失，需 tradeoff。
-
-### 8.4 数字待核实
-
-具体 TTFT/TPOT 数值随模型（7B/70B）、卡（A100/H100）、精度（FP16/FP8）、batch、prompt 长度大幅变化。文中量级仅作趋势参考，精确值需实测。A100 FP16 ~312 TFLOPS、HBM ~1.5TB/s；H100 ~990 TFLOPS(FP16稀疏待核实)、HBM ~3.35TB/s，均为公开规格待核实。
-
-### 8.5 内容来源
-
-整理自 vLLM/SGLang serving benchmark 文档、NVIDIA Triton inference metrics 定义、MLPerf Inference 规范、LLM serving 论文（vLLM/SARATHI-serve/DeepSpeed-FastGen）。两阶段算力特征见 [[autoregressive decoding]]。PD 分离见 [[PD分离]]。batching tradeoff 见 [[batching tradeoff]]。
+| TTFT 随并发上升 | 排队与实际 prefill 时间 | 同输入长度下的队列深度、调度 token 预算、[[prefix caching]] 命中 token 数 |
+| 长输入 TTFT 高 | 总输入与实际重算长度 | 缓存命中后，未命中的后缀仍要访问已有 KV |
+| TPOT 随上下文增长 | 活跃序列数和已缓存长度 | 每轮 KV 读取量、显存带宽、跨卡同步和新 prefill 混入 |
+| 分离部署后延迟变化 | 首 token 在哪一侧发出 | [[PD分离]] 的 KV 传输与接收端排队可能落在 TTFT 内，也可能拖慢首个后续间隔 |
+
+增大 batch 可让更多请求共用一次权重读取，但每个请求仍要等待这轮执行结束。整机 token/s 的倒数不能当作单请求延迟。系统案例见 [Sarathi-Serve](https://arxiv.org/abs/2403.02310) 和 [DeepSpeed-FastGen](https://arxiv.org/abs/2401.08671)。
 
 ---
 相关: [[整体目录#78. 推理性能指标|推理性能指标]] | [[autoregressive decoding]] | [[ITL]] | [[P99延迟]] | [[goodput]] | [[batching tradeoff]] | [[continuous batching的调度实现]] | [[PD分离]] | [[KV cache]] | [[prefix caching]] | [[vLLM scheduler]] | [[整体目录#75. 量化|量化]] | [[GPU utilization]] | [[SM utilization]] | [[memory bandwidth]]

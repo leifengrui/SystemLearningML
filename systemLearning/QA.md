@@ -52,11 +52,11 @@
 
 ### [[epoch与step]]
 
-- [[epoch与step]] — 多次 epoch 就是数据集多跑几次？（是；每轮 shuffle 分批跑 K 个 step；同样数据不同模型状态还能降 loss；过多轮过拟合；LLM 谈 tokens 不谈 epoch）
+- [[epoch与step]] — 多次 epoch 就是数据集多跑几次？（一轮通常指遍历一次数据集，采样器、丢尾与梯度累积影响更新次数）
 
 ### [[batch与mini-batch]]
 
-- [[batch与mini-batch]] — accum 是什么？（梯度累积步数；等效 batch = micro_batch × accum；loss 要除以 accum；显存不够 batch 来凑）
+- [[batch与mini-batch]] — accum 是什么？（梯度累积。每块分母相等时可对块均值再平均，变长样本要按目标分母加权）
 
 ### [[损失函数分类]]
 
@@ -104,7 +104,7 @@
 ### [[KV cache]]
 
 - [[KV cache]] — KV cache 占多少显存？推理时有 KV cache 吗？（推理默认开 `use_cache=True`，不开则 $O(n^2)$ 不可行；公式 $M=2BLn_{kv}n_{seq}d_h b$；Llama-2-7B 2GB@4k、Llama-3-70B 40GB@128k；GQA 省 4 倍）
-- [[PD分离]] — pd分离 展开一下 新建一个章节（**新建笔记**；PD=Prefill-Decode Disaggregation 预填充-解码分离部署，非训推分离 Policy Deployment；归 [[整体目录#八、推理系统（Inference System）|08-推理系统]]/推理优化）
+- [[PD分离]] — pd分离 展开一下 新建一个章节（预填充与解码分池部署，含 KV 交接与容量计算）
 - [[KV cache]] — 很多论文可以有选择的保存kvcache的驻留，依据什么判断？怎么控制要留要删哪些？（H2O/StreamingLLM/sink+滑窗/学习式稀疏；依据 attention score 累积/recency/sink；控制预算 k、窗口 w、sink 数 s、驱逐触发）
 - [[KV cache]] — 训练时有 kvcache 吗？（训练无 KV cache：并行前向 + 权重每步变 + K/V 是中间激活用完即丢；推理才有，因逐词生成 + 权重冻结 + 历史 K/V 不变可复用）
 
@@ -317,12 +317,12 @@
 ### [[训推分离]]（新建章节笔记）
 
 - [[训推分离]] — 训练-部署分离总览（PT-PD disaggregation；⊃ [[learner worker split]]；weight sync 版本级；撞名 [[PD分离]]；蓝绿/canary 版本管理；colocate vs 分离；RLHF 在线服务高频 sync 场景）
-- [[PD分离]] — pd分离也应该新建一个md 我是说prefill decode 分离（**新建型-已存在**：用户要的 Prefill-Decode 分离已有独立笔记 [[PD分离]]，位于 `08-推理系统/推理优化/`，已完整展开两阶段算力特征/P-D池分离/KV cache迁移开销/配比/DistServe·Mooncake·SGLang/池化预取量化；与训推分离撞名不同物，互为对照）
+- [[PD分离]] — pd分离也应该新建一个md 我是说prefill decode 分离（第八章已收录，讨论 GPU 数、实例数和服务能力）
 - [[训推分离]] — 异步其实也属于一种训推分离？（**行内型**：抽象形式上"是"——同属"训/推解耦+weight sync"骨架，rollout侧真跑vLLM推理栈故形式同构+技术复用；严格语义上"不是本条PT-PD"——异步是learner-worker split的运行模式、split是训推分离PT内部子架构、二者嵌套训推分离⊃split∋{同步,异步}；差别锚点=推理侧服务谁：服务用户=训推分离、服务learner=split；三层分离对比表8维）
 
 ### [[weight sync mechanism]]
 
-- [[weight sync mechanism]] — 联网搜索 现在主流传输的方法是什么？checkpoint engine？（**行内型+联网**：四条主流路线——①NCCL broadcast（RLHF 热路径绝对主流，vLLM `WeightTransferEngine` 四阶段协议+packed tensor、OpenRLHF `--vllm.sync_backend nccl`、verl）②CUDA IPC（同机 hybrid engine 零拷贝，OpenRLHF `update_weights_from_ipc_handles`）③**Checkpoint Engine**（SGLang 主推，磁盘→多机并行加载加速，broadcast/p2p/all 三模式，PD 冷启动/大模型多机首载，用户猜对了）④共享 FS delta pull（SGLang `/pull_weights`，zstd per-tensor delta+checksum，非 colocated rollout/PD 多副本）；另有 HTTP 控制面+NCCL 数据面在线 serving；四者按场景共存非互斥，附对比表与来源）
+- [[weight sync mechanism]] — 现在主流传输的方法是什么？checkpoint engine？（区分交接接口和传输后端，按路径计算带宽下限）
 
 ### [[asynchronous training]]
 
@@ -335,7 +335,7 @@
 
 ### [[batching tradeoff]]
 
-- [[batching tradeoff]] — perf/throughput 是什么指标 细说一下（**行内型**：三类指标——①吞吐类 throughput=单位时间产出，QPS 请求/秒、TPS token/秒、goodput 满足 SLO 的有效吞吐；②延迟类 latency=一个请求等多久，TTFT 首 token、TPOT 每 token、E2E、P50/P99 分位数；③利用率类 utilization=硬件吃没吃满，GPU SM 占用、显存带宽利用率、KV cache 占用；三者被 batch size 反向拉扯，batching tradeoff 在延迟 SLO + 显存预算双约束下找 throughput/goodput 最大 batch，Little's Law `λ_max=B_max/W_max` 给上限）
+- [[batching tradeoff]] — perf/throughput 是什么指标 细说一下（吞吐要标明请求或 token、时间窗、卡数及是否满足 SLO）
 
 ### [[KV cache management]]
 
@@ -345,8 +345,8 @@
 
 ### [[dynamic batching]]
 
-- [[dynamic batching]] — 为什么要一个batch一起前向？一个请求不能前向吗？（**行内型**：能前向(batch=1)但亏——GPU 是吞吐器件(A100 312T/6912 core)，单请求算力利用率 <10% memory-bound；攒批让"一次访存服务多请求计算"算术强度↑吞吐近线性涨而单次耗时几乎不涨，64 条 batch 比串行快 ~40×；数学：T_fwd(B)≈launch+2NB/P 慢增、throughput=B/T_fwd；反问两答(单请求延迟低但成本最高/double 凑批等待正是 batching tradeoff 由 dynamic 双触发权衡)；单请求合法场景(调试/极敏延迟/小显存/流式 decode)；LLM decode 每步本质 batch=1 故 continuous/speculative/KV量化/kernel融合全在对抗此浪费；一句话=把312T GPU当3T用是浪费）
-- [[dynamic batching]] — 矩阵相乘类比 m 越长算越多显存固定 对吗？（**行内型**：方向对但需修正——更准确是 X(B×d)×W(d×d)=Y(B×d)，W 权重固定(显存固定✓只读一次) B=batch 行数变长 FLOPs=2Bd² 随 B 线性涨 算术强度 I=B 随 B 涨→利用率↑(你抓对的部分)；但"显存固定"只对权重成立，KV cache 随 B 线性涨(每请求独立 cache, batch64 7B@2k ≈32GB)、激活随 B 涨，这是 batch 不能无限大的硬约束 OOM；收益来自权重固定、代价来自 KV cache 不固定=batching tradeoff 两面；修正后=权重矩阵固定被多行摊薄、每行拖随它走的 KV cache）
+- [[dynamic batching]] — 为什么要一个batch一起前向？一个请求不能前向吗？（单请求可以前向，组批有机会摊薄权重读取和启动开销，也可能增加等待）
+- [[dynamic batching]] — 矩阵相乘类比 m 越长算越多显存固定 对吗？（权重大小不变，计算量、激活与缓存占用随输入变化）
 
 ### [[continuous batching]]
 
@@ -354,18 +354,18 @@
 
 ### [[prefix caching]]
 
-- [[prefix caching]] — 这个技术现在是不是已经很容易实现了？直接调 API 就行？训推框架开发人员感知吗？（**行内型+联网**：三层回答——①API 用户近乎零成本白嫖(OpenAI 全自动 90% off 无 knob/GPT-5.5+ 默认 24h 扩展/Anthropic 显式 `cache_control` 90% off 但写费 1.25×/Gemini 90% off 但有存储租金/DeepSeek V4 Flash 98% off 最狠)；2026-07 价格表+5 条坑(静态前→变量后/低于阈值静默不缓存/Gemini 闲置计费/Batch 可叠加 95% off/健康命中率 60-90%)) ②自建推理一行开关即有(vLLM `--enable-prefix-caching` block 对齐有粒度损失/SGLang RadixAttention 默认零配置无对齐损失/TRT-LLM 内置；2026 vLLM+SGLang 唯二重要生产引擎) ③框架开发人员必须深度感知(推理引擎当核心 KPI+护城河,SGLang RadixAttention 快 vLLM 3-5× prefill+29% 吞吐,RadixArk 分拆融 $400M;训练框架靠它提 rollout 吞吐但须 weight sync 失效缓存治 staleness+TIM 对齐 KV 量化；在线学习权重新鲜度与复用冲突需版本化缓存)。一句话=容易实现对使用者,对开发者仍是性能与一致性硬仗。来源 vLLM docs/turion.ai 2026/inference.net 2026/leanlm.ai/bytecosts/aicost.ai 2026-07-12 核实)
-- [[prefix caching]] — 我记得我的项目一打开很容易把显存打爆（**行内型**：prefix caching 本身几乎不额外占显存(指针复用物理 block,引用计数+1),真凶是四条——①KV cache 预分配过头(vLLM `--gpu-memory-utilization` 默认 0.9 顶太高,启动瞬间 90% 显存没了,forward 要 activation 直接 OOM)②模型权重本身大(70B bf16 140GB 单卡装不下须 TP)③多实例/多进程抢卡④CUDA context+临时张量没留余量；prefix caching 间接影响只在命中率低冷前缀堆积/weight sync 未失效旧 KV 残留/block_size 太小碎片；治法=util 降到 0.85-0.88+大模型 TP+`--swap-space` 兜底+监控命中率；附 vLLM 70B TP4 启动配方）
+- [[prefix caching]] — 这个技术现在是不是已经很容易实现了？直接调 API 就行？训推框架开发人员感知吗？（区分托管 API、推理引擎与训练侧的权重切换和失效条件）
+- [[prefix caching]] — 我记得我的项目一打开很容易把显存打爆（区分启动显存预算、执行峰值、可回收缓存与在用块）
 
 ### [[PD分离]]
 
-- [[PD分离]] — 为什么要把 gpu 叫做实例？（**行内型**：实例=一个独立运行的推理服务进程/部署单元=逻辑调度单位≠物理 GPU 硬件单位；一个实例可挂 1 卡(TP=1)也可挂多卡(TP=8)；叫实例因①逻辑服务单元与硬件解耦②路由/扩缩容/版本管理对象是实例非卡③云原生 borrow(K8s pod/EC2 instance)④weight sync 按实例 TP>1 时歧义；附 物理层/实例层/池层/路由层四层图 + instance/worker/pod/replica 术语对齐表；vLLM/SGLang 文档 worker/instance 混用都指推理服务单元,硬件语境才叫 GPU/device）
-- [[PD分离]] — 这两个比例一样吗？1 个 node 8 卡 prefill 8 卡 decode 会不会 P 阻塞 D？（**行内型**：三答——①§3.4/§4 的 P:D 比例是同一个概念(都是 P 池与 D 池资源配比),非两套,§2 末尾只描述两池配置方向未给数；②1:1 是中性起点,合不合理看流量画像(偏生成→1:2~1:5 D 多/偏 prompt→2:1~3:1 P 多/均衡→1:1 起步动态调/长 context→池化优先比例次要),工业经验常见 1:2~1:5；8P8D 同 node 机内 NVLink 迁移快是甜点拓扑但比例要监控队列动态调；③分离架构核心目的就是消除 P 阻塞 D(P/D 不同实例不同 batch,decode TBT 稳),但冒出新问题=KV cache 迁移延迟(D 等 cache 到位非 P 阻塞 D)/D 池饱和排队(D 自己过载)/P 池饱和拖整体/跨机带宽瓶颈(规模化痛点催生池化)；监控别误判 P 阻塞 D 而错优化）
+- [[PD分离]] — 为什么要把 gpu 叫做实例？（实例是路由单位，可以包含多个 worker 和 GPU）
+- [[PD分离]] — 这两个比例一样吗？1 个 node 8 卡 prefill 8 卡 decode 会不会 P 阻塞 D？（卡数比、实例数比和容量比要分开。D 仍依赖本请求的 KV 就绪）
 
 ### [[GPU utilization]]
 
-- [[GPU utilization]] — gpu-memory-utilization 为何设 0.8/0.9 不设 1.0？要留给谁？（**行内型**：vLLM `--gpu-memory-utilization` 指 KV cache 池占比非算力利用率；不设 1.0 是留运行时临时开销——CUDA context+allocator 元数据 300-600MB、forward 激活(prefill 长序列峰值高)、cuBLAS/FlashAttention workspace、临时张量/logits($B×V$ 对大词表可观)、speculative draft、其他进程、峰值尖刺；util=1.0 启动没事一跑长 prompt/大 batch 立刻 OOM；推荐值表 独占 0.90/大模型 TP 0.85-0.88/长 context 0.80-0.85/混部 0.80）
-- [[GPU utilization]] — 为什么推理 OOM 反而要降低 gpu 利用率？（**行内型**：KV 池是启动时一次性预分配刚性大块,util 越高池越大把地占死,forward 要激活/workspace 抢不到→OOM；降 util=主动缩 KV 池给运行时临时腾地方,代价是并发数/max context/吞吐↓；本质是显存预算重分配=少给 KV 喂吞吐、多给临时喂不崩,属 batching tradeoff 显存维；排错顺序=先查权重太大该上 TP 没/同卡多实例/context 峰值/`--swap-space` 都治完还 OOM 再降 util）
+- [[GPU utilization]] — gpu-memory-utilization 为何设 0.8/0.9 不设 1.0？要留给谁？（这是实例显存预算，需考虑权重、运行峰值与其他进程）
+- [[GPU utilization]] — 为什么推理 OOM 反而要降低 gpu 利用率？（自动推算缓存容量时可腾出临时空间，先确认 OOM 发生阶段）
 
 ## 八、推理系统 / 高级推理技术
 
@@ -397,8 +397,8 @@
 
 ### [[Ray与分布式调度]]
 
-- [[Ray与分布式调度]] — 各个 actor 之间怎么传递信息？需要传递信息吗？主控是怎么控制各个 actor 的？（**行内型**：两条正交通道——张量数据走 NCCL 集体通信、控制信号/小对象走 Ray Object Store；需要传，RLHF 多角色流水线每步都跨 actor 交数据；主控=single-controller 模式，driver 进程持 RayWorkerGroup handle，靠 `actor.method.remote(args)` + `ray.get()` 编排时序，actor 内部各自起 torch.distributed 组做张量同步；verl RayWorkerGroup.execute_all_async/_execute_remote_single_worker 代码实证；MASTER_ADDR/PORT 由 driver 通过 env_vars 注入 actor）
-- [[Ray与分布式调度]] — 这里能展开讲讲吗 verl 的代码在 ray_trainer.py（**行内型**：逐段拆 verl RayPPOTrainer——`__init__` driver 不持卡只存 role_worker_mapping/resource_pool_manager 等元数据；`init_workers()` 四步建 actor=资源池→RayClassWithInitArgs→create_colocated_worker_cls 多 role 塞同进程省显存→spawn 拆逻辑 wg；`fit()` 主循环 rollout→sleep_replicas→reward→old_log_prob→ref_log_prob→values→adv(本地)→update_critic→update_actor→save_ckpt→update_weights(weight sync)，driver 只 `.remote().get()` RPC 编排重活全在 actor；5 条关键观察 + 代码行号）
+- [[Ray与分布式调度]] — 各个 actor 之间怎么传递信息？需要传递信息吗？主控是怎么控制各个 actor 的？（Ray 负责远程调度，张量和元数据通路随框架及后端变化）
+- [[Ray与分布式调度]] — 这里能展开讲讲吗 verl 的代码在 ray_trainer.py（保留历史入口，另列 verl v0.10.0 的 TaskRunnerV1、Trainer 与 TransferQueue）
 
 ### [[Ray调试手段]]（新建笔记）
 

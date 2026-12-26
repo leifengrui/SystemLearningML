@@ -53,7 +53,7 @@ RL 的数据是**在线采的**（rollout 实时采 trajectory），故障时要
 
 ### 2.3 trajectory 贵：是否重采取决于恢复契约
 
-LLM-RL 的 rollout 占墙钟 50-80%（[[synchronous与asynchronous rollout]] §2.1），一条 trajectory 采几百~几千 token forward、多轮还要调 env 等待。是否持久化已采数据取决于恢复契约：完全 on-policy 的同步框架（如 verl 同步模式，无跨 step buffer）故障后从最近 ckpt 重启、重采 ckpt 之后的 rollout，代价是重做 ≤ save_freq 个 step；异步 / 多 epoch 复用框架持久化已采数据（verl async 模式的 TransferQueue、AReaL 式 buffer），已完成的 trajectory 原样重放、在途 prompt 重发（见 §3.3）。异步训练下数据复用本就存在，持久化收益更大（buffer 是异步数据复用的根，详见 [[asynchronous training]]）。
+多轮轨迹可能包含昂贵的工具调用。先按 [[synchronous与asynchronous rollout]] 的时间线估算重采成本，再决定保存哪些数据。恢复时对齐模型、优化器、数据游标和已消费组 ID。已完成的组须核对策略版本、必要字段与消费状态，在途组须处理重复提交和外部副作用。使用内存队列不保证作业重启后可重放，应实测故障后哪些数据还能读取。
 
 ### 2.4 异步训练的容错张力
 
