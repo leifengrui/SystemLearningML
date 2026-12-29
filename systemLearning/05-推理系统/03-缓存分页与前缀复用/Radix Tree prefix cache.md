@@ -8,13 +8,10 @@
 
 ## 1. 一句话定义
 
-**Radix Tree prefix cache**（RadixAttention）是 SGLang 的**自动前缀 KV 复用**机制——用一个 **Radix Tree（基数树/压缩前缀树）** 做"**token 序列前缀 → KV block**"的索引：树的每条边是一段 token 子串，每节点存该前缀对应的 KV block（多请求共享同前缀则共享 block，引用计数管理），新请求来时**沿树匹配最长公共前缀**（如多请求都以 "System: You are a helpful assistant" 开头），命中则**直接复用该前缀已算的 KV**（不重算 prefill，省算力+降 TTFT），分叉处 copy-on-write（新 token 出现则 copy 新 block）；树带 **LRU 驱逐**（显存满时淘汰最近最少用的前缀节点，回收 block）。相比 vLLM 的 **prefix caching（V1 起默认开启，block-hash 匹配）**（树匹配粒度更细，但两者命中都受 KV page 对齐约束），RadixAttention 是**任意长度前缀自动复用**（树匹配，命中截断到 page 边界——page_size=1 时才真正零对齐损失，复用率更高）。是 SGLang 的护城河技术（vs vLLM），prefill 快 3-5×、吞吐高 29%。与 [[prefix caching]]（概念层）互为表里：前者讲为什么复用前缀、复用什么，本笔记讲 SGLang 怎么用 Radix Tree 自动高效复用。
+**Radix Tree prefix cache** 用压缩前缀树索引已经计算的 KV。请求沿树查找可复用的 token 前缀，只为剩余部分执行 prefill。[[prefix caching]] 讲通用机制，本篇以 SGLang 的 RadixCache 为例。
 
-> [!note] 三句话定位
-> - **是什么**：Radix Tree 索引 token 前缀→KV block，新请求沿树匹配最长公共前缀复用 KV（不重算），分叉 copy-on-write，LRU 驱逐。SGLang 默认开零配置。
-> - **为什么**：多请求常共享前缀（system prompt/少样本/RAG context），重算 prefill 浪费算力；RadixAttention 自动复用，省算力+降 TTFT。vLLM block-hash 有粒度损失，RadixTree 无。
-> - **与 [[prefix caching]] 关系**：前者是概念（为什么复用前缀），本笔记是 SGLang 源码实现（Radix Tree 自动复用）。
-
+> [!note] 先分清两个长度
+> 输入共享的 token 数决定理论上限。实际可复用长度还受缓存是否驻留、缓存键是否一致、页大小和请求可查询长度限制。
 
 ## 2. 为什么需要它（动机与背景）
 
@@ -30,18 +27,17 @@ LLM serving 多请求常共享前缀：
 
 前缀的 KV 已算过（在 cache）。新请求若前缀匹配，直接复用（不重算 prefill）。省算力 + 降 TTFT。是 prefix caching 的核心。
 
-### 2.3 vLLM 的 block-hash 限制
+### 2.3 完整块与尾部
 
-vLLM 的 prefix caching 用 block-hash（每 block_size token 算 hash 匹配）。需 block 对齐（前缀必须是 block_size 倍数才有命中）。有粒度损失（前缀非 block 倍数则不命中）。
+以 vLLM 的完整块哈希路径为例。两个请求共享 37 个 token，块大小为 16，且前两个完整块仍在缓存中。可以复用前 32 个 token，余下 5 个需要重算。尾部不足一块不影响前两个块的命中。
 
-### 2.4 RadixTree 匹配粒度更细（但同受 page 对齐约束）
+### 2.4 SGLang 的页对齐
 
-RadixTree 沿树匹配任意长度前缀（边是任意子串，匹配不要求 block 倍数），粒度比 vLLM block-hash 细。但**命中复用仍要截断到 KV page 边界**：KV 以 page（block）为分配单位，前缀复用只能到页边界，页内尾 token 不复用（page_size>1 时有页粒度损失，page_size=1 才真正零对齐损失）。是 SGLang 的优势（匹配粒度细），但"无任何对齐损失"说过头了。
+SGLang 的 RadixCache 在查询时按页对齐键，沿树匹配时也传入页大小。若其他条件相同，页大小为 16 时，上例同样最多复用 32 个 token。页大小为 1 时，单看对齐条件可复用 37 个。仅凭索引类型无法判断命中率。
 
-### 2.5 自动零配置
+### 2.5 核对生效配置
 
-SGLang 的 RadixAttention 默认开（零配置）。vLLM V1 起 prefix caching 也**默认开启**（`--no-enable-prefix-caching` 才显式关闭；V0 旧版才需 `--enable-prefix-caching` 显式开）。易用性已趋同，差异主要在匹配粒度。
-
+回放前记录实际引擎版本、是否启用缓存、块或页大小、可用缓存容量和冷启动状态。比较时固定请求顺序和模型版本。
 
 ## 3. 核心概念详解
 
@@ -59,7 +55,7 @@ Radix Tree (压缩前缀树):
 每边 = token 子串, 每节点 = 该前缀的 KV block
 ```
 
-每边是 token 子串（任意长度，非 block 倍数）。每节点存该前缀的 KV block。共享前缀的请求共享节点（引用计数）。分叉处 copy-on-write。
+图中用文本表示 token 子串，用块号代指对应的 KV 位置。一个节点可覆盖多个页。分叉时继续共享已有前缀，新增后缀分别分配空间。
 
 ### 3.2 最长公共前缀匹配
 
@@ -105,25 +101,20 @@ req B: "...Question B" (分叉, block 88)
 
 ```
 显存满:
-  选最近最少用的前缀节点 (LRU)
-  回收其 block (refcount 归零才回 free list)
-  树删该节点
+从未被锁定的叶节点中挑选最久未访问者
+  释放对应 KV，删除节点
+  若父节点成为未锁定的叶节点，将其加入候选集
 ```
 
-LRU 驱逐最近最少用的前缀。block 回 free list（refcount 归零）。是显存管理。详见 [[cache eviction与swap offload]]。
+这里假设使用 LRU。请求释放引用后，缓存仍能服务后续请求。详见 [[cache eviction与swap offload]]。
 
 ### 3.6 vs vLLM block-hash
 
-| 维度 | vLLM block-hash | SGLang RadixTree |
+| 维度 | vLLM 完整块哈希 | SGLang RadixCache |
 |---|---|---|
-| 索引 | block_size token 算 hash | RadixTree 子串 |
-| 对齐 | 命中需 block 倍数（粒度损失） | 任意长度匹配，复用截断到 page 边界（page_size=1 才零损失） |
-| 复用率 | 中（对齐损失） | 高（匹配粒度细） |
-| 配置 | V1 默认开（`--no-enable-prefix-caching` 才关） | 默认开（零配置） |
-| prefill 速度 | 基线 | 快 3-5× |
-| 吞吐 | 基线 | 高 29% |
-
-SGLang RadixTree 匹配粒度更细（复用率更高），但两者命中都受 KV page 对齐约束。
+| 查找方式 | 由父块哈希、当前块 token 等构造缓存键 | 逐段匹配压缩前缀树的边 |
+| 对齐单位 | 完整块 | KV 页 |
+| 核对收益 | 记录实际复用 token 数和 TTFT | 同一负载、同一计时口径下比较 |
 
 ### 3.7 与 PagedAttention 的关系
 
@@ -136,7 +127,7 @@ RadixAttention 建在 [[PagedAttention]] 之上（底层仍用 paged KV block）
   匹配最长前缀 (复用)
   新部分加新节点 (边=新子串, 节点=新 block)
 请求走:
-  refcount-1, 归零则节点删 (LRU 可能更早删)
+  释放路径上的锁引用，未锁定的叶节点成为驱逐候选
 显存满:
   LRU 选 victim 节点, 回收 block, 删节点
 ```
@@ -148,15 +139,11 @@ RadixAttention 建在 [[PagedAttention]] 之上（底层仍用 paged KV block）
 
 ### 4.1 前缀复用的省算力
 
-设前缀长 $L_p$，新部分长 $L_n$。传统 prefill 算力 $2(L_p + L_n)d^2$。复用后只算新部分 $2 L_n d^2$。省：
+设输入共有 $L$ 个 token，实际复用 $M$ 个。只看一个 $d\times d$ 的线性投影，每个 token 做约 $d^2$ 次乘加，一次乘加按两次浮点运算计。该投影节省的计算量约为 $2Ld^2-2(L-M)d^2=2Md^2$。整层还包含其他投影和注意力计算，不能直接套用该结果。
 
-$$\text{save} = 2 L_p d^2 \quad (\text{前缀部分不重算})$$
+### 4.2 TTFT 如何变化
 
-前缀长（system prompt/RAG 长）则省多。
-
-### 4.2 TTFT 的降
-
-传统 $TTFT = T_{\text{prefill}}(L_p + L_n)$。复用 $TTFT = T_{\text{prefill}}(L_n)$（只算新）。$L_p \gg L_n$ 则 TTFT 大降（SGLang 报告 3-5×）。
+剩余的 $L-M$ 个 token 做注意力时仍需读取此前的 KV。缓存查找、排队和调度也会影响首字时间。用同一批请求分别测冷缓存和热缓存，按输入长度与命中长度分桶比较 [[TTFT与TPOT]]。
 
 ### 4.3 RadixTree 匹配复杂度
 
@@ -168,12 +155,14 @@ $$T_{\text{match}} = O(L) \quad (L = \text{请求 token 数, 沿树遍历})$$
 
 $$\text{victim} = \arg\min_{\text{node}} \text{last\_access\_time}(\text{node})$$
 
-选最近最少用的节点。block 回 free list（refcount 归零）。
+上式的候选集合仅包含未锁定的可驱逐叶节点。若集合为空，当前无法从树中驱逐。
 
 
 ## 5. 代码示例（可选）
 
-### 5.1 SGLang RadixAttention（默认开）
+### 5.1 SGLang RadixAttention
+
+以下两段为流程示意，未运行服务。真实请求是否命中需从引擎指标确认。
 
 ```python
 from sglang import Engine
@@ -206,9 +195,10 @@ def match_and_insert(root, tokens):
 - **上游（依赖）**: [[prefix caching]]（概念）、[[PagedAttention]]（物理层非连续 block）、[[KV block manager]]（block 管理 + 引用计数）、[[KV cache]]、[[cache eviction与swap offload]]（LRU 驱逐）、[[chunked prefill]]（前缀复用减 prefill 量）。
 - **下游（应用）**: SGLang serving 引擎、多请求共享前缀场景（system prompt/few-shot/RAG）、RLHF rollout（前缀复用提生成吞吐）、API 服务（前缀缓存降成本）。
 - **对比 / 易混**:
-  - **RadixTree vs vLLM block-hash**：前者 RadixTree 子串匹配（任意长度，无损失，SGLang），后者 block_size hash 匹配（需对齐，有粒度损失，vLLM）。前者复用率更高。
+  - **RadixTree 与 vLLM block-hash** 分别用树和哈希索引前缀，实际复用量受各自页或块边界限制。
+
   - **RadixTree vs [[PagedAttention]]**：前者是逻辑层（前缀索引复用），后者是物理层（非连续 block）。两者叠加（SGLang 都用）。
-  - **RadixTree vs [[prefix caching]]**：前者是概念（为什么复用前缀），本笔记是 SGLang 源码实现（RadixTree 自动复用）。
+  - **[[prefix caching]]** 是通用机制，RadixTree 是实现前缀查找的一种索引。
   - **RadixTree vs [[continuous batching的调度实现]]**：前者是前缀复用（避重算），后者是 batch 动态进出（提利用率）。正交（可都开，SGLang 都开）。
 
 
@@ -218,7 +208,7 @@ def match_and_insert(root, tokens):
 > 不是。attention 的数学不变。RadixAttention 改的是 **KV cache 的复用索引**（RadixTree 前缀匹配）。是存储/工程优化，不是算法创新。
 
 > [!warning] 误区 2：RadixTree 完全无对齐损失
-> 匹配层面任意长度（不需 block 倍数），但**复用层面截断到 KV page 边界**——page_size>1 时页内尾 token 不复用，仍有页粒度损失（page_size=1 才零损失）。vs vLLM block-hash 的差别在**匹配粒度**（子串 vs 整块 hash），不是"有损失 vs 零损失"。
+> 页大小大于 1 时，共享前缀末尾不足一页的部分仍可能需要重算。
 
 > [!warning] 误区 3：前缀复用免一切 prefill
 > 只免**共享前缀**的 prefill。新部分（请求独有）仍需算。前缀长则省多，前缀短则省少。
@@ -230,7 +220,7 @@ def match_and_insert(root, tokens):
 > 显存满时 LRU 驱逐最近最少用的前缀节点。是显存管理。不驱逐会 OOM。
 
 > [!warning] 误区 6：vLLM 不能/默认不开 prefix caching
-> vLLM 能且 **V1 起默认开**（block-hash 匹配，`--no-enable-prefix-caching` 才关；旧教程"需 `--enable-prefix-caching` 显式开"是 V0 时代的说法）。只是 RadixTree 匹配粒度更细。两者都支持 prefix caching，机制不同。
+> vLLM 也支持前缀缓存。默认行为和可用选项需要按具体版本、模型和启动配置核对。
 
 > [!warning] 误区 7：weight sync 后 prefix cache 仍有效
 > RLHF 中权重更新后，旧前缀 KV 失效（不同权重算不同 KV）。需失效 prefix cache（否则 staleness + TIM）。详见 [[weight sync mechanism]] 与 [[训推不一致]]。
@@ -238,13 +228,13 @@ def match_and_insert(root, tokens):
 
 ## 8. 延伸细节
 
-### 8.1 SGLang 的优势来源
+### 8.1 如何验证收益
 
-SGLang 的 prefill 快 3-5×、吞吐高 29% 主要来自 RadixAttention（无对齐损失 + 自动零配置）。是 SGLang 的护城河。RadixArk 已分拆融 $400M。
+把同一批请求按共享前缀分组，并保留原始到达时间。分别记录复用 token 占输入 token 的比例、排队时间、TTFT 分位数与达标吞吐。缓存命中率上升时，若排队也变长，单看 prefill 时间会高估收益。
 
-### 8.2 与 vLLM 的融合趋势
+### 8.2 跨引擎比较
 
-vLLM 也在改进 prefix caching（更细粒度 hash、自动开）。两者在趋同。但 RadixTree 的子串匹配仍更灵活。
+对比不同引擎会同时改变调度器、算子和缓存管理。先在各引擎内单独比较缓存开关的收益，再比较整体服务。
 
 ### 8.3 RLHF 中的 staleness
 
@@ -252,7 +242,8 @@ RLHF 训练中权重更新，旧 prefix cache 的 KV 失效（新权重算不同
 
 ### 8.4 内容来源
 
-Radix Tree prefix cache 整理自 SGLang `sglang/srt/mem_cache/radix_cache.py` 源码、SGLang 论文（"SGLang: Efficient Execution of LLM Programs"）、社区对比（turion.ai/inference.net 2026）。与 [[prefix caching]] 的关系见该笔记。与 PagedAttention 的分层见 [[PagedAttention]]。
+[SGLang RadixCache 源码](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py) 中，沿 `page_aligned`、`match_prefix`、`dec_lock_ref` 与 `evict` 核对对齐和驱逐。完整块缓存参见 [vLLM 前缀缓存设计](https://docs.vllm.ai/en/latest/design/prefix_caching/)。这两处链接跟随主线更新，复现实验时记录具体提交。与 [[prefix caching]]、[[PagedAttention]] 对照阅读。
+
 
 ---
 相关: [[整体目录#5.3 缓存分页与前缀复用|Prefix Cache]] | [[prefix caching]] | [[PagedAttention]] | [[KV block manager]] | [[cache eviction与swap offload]] | [[KV cache]] | [[chunked prefill]] | [[continuous batching的调度实现]] | [[vLLM scheduler]] | [[weight sync mechanism]] | [[训推不一致]]
