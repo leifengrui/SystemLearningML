@@ -1,11 +1,8 @@
 # QA 索引
 
-> 所有用户批注（笔记中以特定标记起首的行）的问题与答案落点。双链直接跳转到对应笔记。
-> 维护规则见仓库根目录 `AGENTS.md` 第九节：每答完一条用户批注立即在此追加。
+按篇与小节归档已回答的批注。点笔记名回到答案，主题定位见 [[整体目录]] 和 [[路径地图]]。
 
----
-
-## 一、ML/深度学习基础 / 张量与自动微分
+## 一、前置基础 / 张量与数值表示
 
 ### [[Tensor]]
 
@@ -18,14 +15,12 @@
 - [[数值类型与精度]] — 数值类型应单独展开成笔记（新建笔记，由 Tensor 批注触发）
 - [[数值类型与精度]] — 混合精度训练是什么？
 - [[数值类型与精度]] — 混合精度怎么选？结合硬件、算子和数值范围比较 bf16、fp16 和推理量化。
+
+### [[块缩放浮点格式]]
+
 - [[块缩放浮点格式]] — 扩展 MXFP8/HiF4/NVFP4 等新一代块缩放浮点 BFP 格式（**新建型+联网**：独立笔记完整展开 BFP 三段式结构 / OCP MX 族 / MXFP8 / 4-bit 三巨头深度 / HiF4 三级层级公式与三阶段转换算法 / NVFP4 为何需 PTS 的推导 / 64 长度点积计算流 / 硬件面积功耗对比 / 7 误区；行内简版见 [[数值类型与精度]] §8；arXiv:2602.11287/2506.08027/2310.10537 核实）
-- [[mixed precision training]] — autocast 如何分派算子？原生 AMP 和显式 master 权重的显存分别怎么算？
-- [[mixed precision training]] — 哪里要用高精度？优先检查小步长更新、矩估计、归约和敏感统计量。
-- [[loss scaling]] — 如何缓解 fp16 反向下溢？何时还原梯度、裁剪和跳步？bf16 通常无需缩放。
 
-### [[autograd机制]]
-
-- [[autograd机制]] — 梯度就是导数吗？沿着该方向变化最快的量？（梯度=多变量偏导向量，指向上升最快，负梯度下降最快）
+## 一、前置基础 / 计算图与自动微分
 
 ### [[计算图]]
 
@@ -33,60 +28,50 @@
 - [[计算图]] — 什么是算子？用户什么时候要自己写算子？训练框架的人会感知吗？
 - [[计算图]] — 前向 vs 反向那张图看不懂，展开讲（用 x=1,W=2,b=0.5,y=3 逐节点算前向值+反向梯度）
 
-## 一、ML/深度学习基础 / 优化器
+### [[autograd机制]]
 
-### [[SGD]]
+- [[autograd机制]] — 梯度就是导数吗？沿着该方向变化最快的量？（梯度=多变量偏导向量，指向上升最快，负梯度下降最快）
 
-- [[SGD]] — 什么是 mini-batch？（从全集随机抽一小批样本算平均梯度近似全数据梯度；速度/精度/算力甜点，详见 [[batch与mini-batch]]）
-- [[SGD]] — 怎么理解"有噪"？（mini-batch 梯度是全集梯度的随机估计，Var=σ²/|B|，batch 越小越抖；噪声有正反两面）
+## 一、前置基础 / PyTorch 模型执行
 
-### [[Adam与AdamW]]
+### [[forward与backward]]
 
-- [[Adam与AdamW]] — 优化器优化了什么？起了什么作用？（优化模型参数 θ；作用=把梯度变成参数更新：定方向/定步长/定正则）
+- [[forward与backward]] — 输出 $\hat y$ 与损失 $\mathcal{L}$ 是什么？（$\hat y$=预测 y-hat；$\mathcal{L}$=损失标量；forward 数据流 $x\to f_\theta\to\hat y\to\ell\to\mathcal{L}$；$\mathcal{L}$ 是 backward 唯一入口）
+- [[forward与backward]] — 训推一致性为什么比 forward logp？为什么不管 backward？Pearson？（逐 token 对照同口径的 logprob 可以检查 PPO 所用的数值。前向相等不能保证梯度相等。Pearson 对整体偏移不敏感，另看绝对误差，反向单独验梯度）
 
-### [[梯度裁剪]]
+## 一、前置基础 / 加速器执行与存储
 
-- [[梯度裁剪]] — DAPO 的 Clip-Higher 和梯度裁剪有什么关系？前者调整策略目标的比值阈值，后者限制反向后的梯度。
+### [[GPU执行模型]]
 
-## 一、ML/深度学习基础 / 训练工程基础
+- [[GPU执行模型]] — kernel 和执行模型是什么关系？launch 开销 ~2-5 μs 对吗？（**行内型**：①kernel=你写的 GPU 函数 + `<<<grid, block>>>` launch 配置，执行模型=硬件按 grid→block→warp→SIMT 把这个 kernel 跑起来的抽象机制，两者是"被运行的程序 vs 运行它的机制"关系；本笔记 §3.5 kernel launch 到执行的链路就是把两者串起来；②数字偏乐观——driver API 最薄 ~2-5μs、runtime API `<<<>>>` 默认 ~3-10μs、Windows WDDM 模式 ~20-50μs，生产常见 3-10μs；③5μs 花在参数打包(~0.5-1μs)+runtime→driver 跳转(~1-2μs)+driver 写命令队列 doorbell(~1-2μs)+GPU front-end 取指 block 分发(~1-2μs)，CPU 写完队列就返回(async)≠GPU 启动延迟；④小 kernel 被 launch 开销吃掉→用 CUDA Graph capture / fused kernel 治；⑤一句话=吞吐优先执行模型的固有代价，大 kernel 摊平可忽略小 kernel 暴露）
 
-### [[epoch与step]]
-
-- [[epoch与step]] — 多次 epoch 就是数据集多跑几次？（一轮通常指遍历一次数据集，采样器、丢尾与梯度累积影响更新次数）
-
-### [[batch与mini-batch]]
-
-- [[batch与mini-batch]] — accum 是什么？（梯度累积。每块分母相等时可对块均值再平均，变长样本要按目标分母加权）
+## 二、模型与学习算法 / 学习目标与泛化
 
 ### [[损失函数分类]]
 
 - [[损失函数分类]] — 损失我明白，为什么叫"损失函数"呢？（loss = 把"预测错误代价"量化成可微标量的函数；来自统计决策论 Wald 1950；loss/cost/objective/risk 四者辨析；非负、零损失、可微三性质）
 
----
+## 二、模型与学习算法 / Transformer 基本结构
 
-## 二、Transformer & LLM核心结构 / Transformer基础
+### [[tokenization]]
 
-### [[残差连接]]
+- [[tokenization]] — 现在主流模型用什么 tokenizer？Qwen/DeepSeek/GPT-5 都是专用的吗？（算法公开 BPE 系、词表/规则专用；GPT-5 沿用 o200k BBPE 无新算法；Llama2 SP→Llama3 tiktoken 不互通）
 
-- [[残差连接]] — 每个子层（attention/FFN）都包残差的话起到什么作用？（信息 highway 前向不丢、梯度 highway 反向不衰减、能学恒等映射、隐式集成、与 LN 协同稳定）
-- [[残差连接]] — 白话说残差是为了什么？（给信号抄近路直连，"输入直连+子层只学增量"，深网能退化成浅网、训练稳，是深 Transformer 可堆百层的结构前提）
+### [[多头注意力]]
+
+- [[多头注意力]] — head_dim 是什么？（**行内型**：每头 Q/K/V 向量维度 $d_k=d/h$；头数 h 定并行子空间数、head_dim 定每子空间多大，积=d 知二推一；三 trade-off=表达力/softmax 稳定(故 attention 除 $\sqrt{d_k}$)/KV cache 显存(每头每 token 存 $2d_k$)/RoPE 粒度；典型 64/128）
 
 ### [[FFN]]
 
 - [[FFN]] — 这一章没看懂，重写本章节（已应反馈重写：加白话类比"attention=课堂讨论/FFN=课后消化"、ASCII block 结构图、d=512 算参数例子、逐步推导位置独立与 SwiGLU 参数调整、误区针对初学者；核心=FFN 是每 token 独立的两层 MLP，干"加工+记忆"，与 attention"交流"互补，占 2/3 参数）
 - [[FFN]] — 为什么要升降维 起到了什么作用？（**行内型**：先扩后压信息加工结构——升维 d→4d 扩容量增可分性(可学习核映射/给非线性更多切口/记忆库更多 key)、非线性夹中间是唯一非线性来源否则退化线性连 XOR 都学不了、降维 4d→d 匹配残差维度+浓缩高维决策+控制参数量；三者缺一不可这就是"先升后降"形状原因）
 
-### [[多头注意力]]
+### [[残差连接]]
 
-- [[多头注意力]] — head_dim 是什么？（**行内型**：每头 Q/K/V 向量维度 $d_k=d/h$；头数 h 定并行子空间数、head_dim 定每子空间多大，积=d 知二推一；三 trade-off=表达力/softmax 稳定(故 attention 除 $\sqrt{d_k}$)/KV cache 显存(每头每 token 存 $2d_k$)/RoPE 粒度；典型 64/128）
+- [[残差连接]] — 每个子层（attention/FFN）都包残差的话起到什么作用？（信息 highway 前向不丢、梯度 highway 反向不衰减、能学恒等映射、隐式集成、与 LN 协同稳定）
+- [[残差连接]] — 白话说残差是为了什么？（给信号抄近路直连，"输入直连+子层只学增量"，深网能退化成浅网、训练稳，是深 Transformer 可堆百层的结构前提）
 
----
-
-## 二、Transformer & LLM核心结构 / LLM结构
-
-### [[tokenization]]
-
-- [[tokenization]] — 现在主流模型用什么 tokenizer？Qwen/DeepSeek/GPT-5 都是专用的吗？（算法公开 BPE 系、词表/规则专用；GPT-5 沿用 o200k BBPE 无新算法；Llama2 SP→Llama3 tiktoken 不互通）
+## 二、模型与学习算法 / 位置表示与解码器
 
 ### [[decoder-only architecture]]
 
@@ -97,24 +82,7 @@
 - [[logits generation]] — logits 是什么？（softmax 前的未归一得分向量 $z\in\mathbb{R}^V$；词源 log-odds；几何=与词向量余弦相似度；hidden→logits→probability 三层递进）
 - [[logits generation]] — lm_head 是什么？（最后一层线性层 `Linear(d,V,bias=False)`，语义→词表得分；命名=language modeling head；常与 embedding tied；$z=hW^T$）
 
----
-
-## 二、Transformer & LLM核心结构 / 推理关键机制
-
-### [[KV cache]]
-
-- [[KV cache]] — KV cache 占多少显存？推理时有 KV cache 吗？（生成时常用 KV cache。每条序列每多缓存一个位置，各层分别保存 K 和 V，原始字节数为 $2 L n_{kv} d_h b$。按实际缓存位置累加，再核对分块、共享和并行布局）
-- [[PD分离]] — pd分离 展开一下 新建一个章节（预填充与解码分池部署，含 KV 交接与容量计算）
-- [[KV cache]] — 很多论文可以有选择的保存kvcache的驻留，依据什么判断？怎么控制要留要删哪些？（H2O/StreamingLLM/sink+滑窗/学习式稀疏；依据 attention score 累积/recency/sink；控制预算 k、窗口 w、sink 数 s、驱逐触发）
-- [[KV cache]] — 训练时有 kvcache 吗？（常规整段训练保留反向所需激活，通常不跨步复用生成缓存。在线采样、分段前向等场景另看权重版本、位置和梯度边界）
-
-### [[autoregressive decoding]]
-
-- [[autoregressive decoding]] — 为什么要"采样一个词 + append 回输入"循环？（每次根据已有前缀算下一个 token，采样或贪心选择后追加到逻辑前缀。有缓存时通常只输入尚未计算的位置，达到停止条件即可结束）
-
----
-
-## 二、Transformer & LLM核心结构 / MoE
+## 二、模型与学习算法 / 混合专家
 
 ### [[MoE]]
 
@@ -128,76 +96,83 @@
 
 - [[负载均衡损失]] — 负载均衡只针对训练？推理还用顾虑吗？（辅助损失训练专属；但推理仍需均衡：专家并行热点过载/吞吐不均/延迟不稳；改用容量因子/路由调度/expert placement/All-to-All 重排）
 
----
+## 三、算子与编译 / CUDA 执行与显存管理
 
-## 六、训推系统 / Rollout系统
+### [[异步memcpy与pinned memory]]
 
-### [[R3 rollout routing replay]]
+- [[异步memcpy与pinned memory]] — data loader 是什么？（**行内型**：PyTorch/框架的训练数据迭代器——把 Dataset 按 batch_size/shuffle/num_workers/pin_memory/collate_fn 自动切成一批批 batch 喂训练循环，并把"取样本+拼 batch+拷到 GPU"放到后台 worker 与 GPU 计算并发藏延迟；关键参数表(num_workers/pin_memory/drop_last/collate_fn/prefetch_factor)；与本笔记关系=它是 pinned+async 的用户层入口，三件套=num_workers>0 + pin_memory=True + .to('cuda', non_blocking=True) 缺一不可；四误区——pin_memory 单独不快要 worker 配、num_workers 不是越多越好挤 RAM、DataLoader 还管 shuffle+collate+padding+DistributedSampler 不只取数据、推理也用 DataLoader；LLM 训练数据管线 Arrow/Parquet→tokenize→IterableDataset→DataLoader→non_blocking .to('cuda)→与 forward 并发，pipeline bottleneck 时 GPU 利用率 95%→60%）
 
-- [[R3 rollout routing replay]] — 补充（原文件仅批注"补充"；R3=Rollout-Routing-Replay，按 RL rollout 路由与回放补全并移至第六章 Rollout系统；含 routing 策略 / replay buffer / 重要性采样修正 / 与推理系统复用）
-- [[R3 rollout routing replay]] — 这章感觉在胡扯，联网搜一下，这是保证训推一致性的手段（**纠错重写**：之前把 R3 误读为"rollout/routing/replay 三段流水线"是错的；R3 实为 Ma et al. 2025 arXiv:2510.11370 的具体方法，在推理引擎记录 MoE router 专家选择、训练时回放，保证训推走同一专家子网络，消除 MoE 的 Training-Inference Mismatch 稳定 RL 训练；R1/R2/R3 分档；dense 模型不需要；工程坑见 vLLM/verl 修复 PR；与 weight sync/重要性采样正交）
+## 三、算子与编译 / 矩阵乘法与注意力算子
 
-### [[训推不一致]]（新建笔记）
+### [[CUTLASS与GEMM]]
 
-- [[训推不一致]] — 细说一下 什么时候会有训推不一致 怎么衡量（pearson）会有什么影响 新建一个md（**新建型**：TIM=训推双引擎同权重算出不同 logp；来源分层=精度路径/算子实现/kernel融合/归约顺序/KV量化/RoPE base/MoE路由，分数值型与MoE结构型；衡量指标=逐 token 绝对差、Pearson 与同配置基线、带采样口径的 KL 指标、$F(\tau)$+JS+ratio偏移，Pearson看形状max_abs_diff保绝对；影响四级=噪声→有偏→KL爆炸→崩溃(MoE)；与staleness区分=同θ引擎差异vs不同θ权重滞后；消除手段分层=精度/算子/超参对齐/bitwise/R3/KV量化对齐）
-- [[R3 rollout routing replay]] — 假设项目里落地 要记录训练端的什么？记录路由选择？怎么记录（**行内型**：纠正方向——R3 在**推理端**记录、训练端回放，只有 R2 才训练端记录；记录对象=每token每MoE层TopK专家**索引**(int32)，不记logits/gating；张量契约`(seq-1,n_layers,topk)`；SGLang `--enable-return-routed-experts`原生/vLLM需patch+`--no-async-scheduling`；随轨迹经TransferQueue/packing/CP切片传到Megatron的`RouterReplay`安装mask，gating仍用softmax(s_train)保梯度；落地8步清单；工程坑见EPLB逻辑ID/dense层偏移/捕获时机）
+- [[CUTLASS与GEMM]] — 什么是GEMM？（**行内型**：GEMM=GEneral Matrix Multiply，BLAS Level 3 的 `xGEMM`（SGEMM/DGEMM/HGEMM），标准形式 $C=\alpha AB+\beta C$，带 alpha/beta 的 fused multiply-add 而非单纯 $C=AB$；LLM ~70% FLOP 在 GEMM（QKV/O 投影、FFN MLP、logits），算术强度 $I\approx 2M$ 是 compute-bound 典范（[[Roofline模型]]）；三层加速=tiling 进 smem + double buffer 流水 + epilogue 融合，正是 CUTLASS 模板化的事；`torch.mm`=β=0，`torch.addmm`=完整 xGEMM，内部走 cuBLAS（内核源自 CUTLASS）；四误区——以为只有 C=AB 漏 α/β、混 elementwise 与 reduce、混 GEMM 与 cuBLAS、把 grouped GEMM 当多次普通 GEMM）
 
-### [[trajectory generation]]
+## 四、训练系统 / 训练步与有效批量
 
-- [[trajectory generation]] — 回答就回答呗 为什么要叫轨迹（轨迹记录按时间排列的状态、动作和反馈。episode 表示一个回合，rollout 是采集过程，也可只取片段。LLM 训练按目标补齐有效 token、概率、奖励及可选的价值估计）
+### [[epoch与step]]
 
-### [[batching strategy]]
+- [[epoch与step]] — 多次 epoch 就是数据集多跑几次？（一轮通常指遍历一次数据集，采样器、丢尾与梯度累积影响更新次数）
 
-- [[batching strategy]] — 为什么要 padding 到桶长（分桶让相近长度的样本同批。固定桶上界便于复用形状，同一批按实际最长补齐更省位置。分页管理 KV 和训练时去填充是独立选择）
+### [[batch与mini-batch]]
 
----
+- [[batch与mini-batch]] — accum 是什么？（梯度累积。每块分母相等时可对块均值再平均，变长样本要按目标分母加权）
 
-## 三、PyTorch / 深度学习框架工程 / PyTorch核心
+## 四、训练系统 / 优化器与学习率
 
-### [[state_dict与load_state_dict]]
-- [[state_dict与load_state_dict]] — 权重、持久 buffer 和 safetensors 是什么关系？如何核对加载结果？
-- [[state_dict与load_state_dict]] — Buffer 是什么？（`register_buffer` 注册的不学但要搬的张量；BN running / RoPE inv_freq；对比 Parameter）
-- [[state_dict与load_state_dict]] — LR 调度是什么？（按 step/epoch 改 lr 的策略；warmup+cosine 标配；续训要存 `scheduler.state_dict()`）
-- [[state_dict与load_state_dict]] — 怎么从键识别 dense / MoE？命名规则？（看 `experts.{i}.` 和 `gate`；Dense 一组 FFN，MoE E 组+路由器；附自动识别脚本）
-- [[state_dict与load_state_dict]] — `strict=False` 允许缺键和多键，同名参数形状不符时怎么办？
-- [[state_dict与load_state_dict]] — §3.3 两种保存粒度没看懂（粒度 A 只存 state_dict 推荐/解耦代码；粒度 B 存整个 model pickle 不推荐/绑死类路径）
-- [[state_dict与load_state_dict]] — mlp 指的是什么意思？（MLP=Multi-Layer Perceptron 多层感知机；Transformer 语境下指每个 block 的 FFN 子模块；Llama SwiGLU 三矩阵 gate/up/down；MoE 把它换成多专家+路由器）
+### [[SGD]]
 
-### [[forward与backward]]
+- [[SGD]] — 什么是 mini-batch？（从全集随机抽一小批样本算平均梯度近似全数据梯度；速度/精度/算力甜点，详见 [[batch与mini-batch]]）
+- [[SGD]] — 怎么理解"有噪"？（mini-batch 梯度是全集梯度的随机估计，Var=σ²/|B|，batch 越小越抖；噪声有正反两面）
 
-- [[forward与backward]] — 输出 $\hat y$ 与损失 $\mathcal{L}$ 是什么？（$\hat y$=预测 y-hat；$\mathcal{L}$=损失标量；forward 数据流 $x\to f_\theta\to\hat y\to\ell\to\mathcal{L}$；$\mathcal{L}$ 是 backward 唯一入口）
-- [[forward与backward]] — 训推一致性为什么比 forward logp？为什么不管 backward？Pearson？（逐 token 对照同口径的 logprob 可以检查 PPO 所用的数值。前向相等不能保证梯度相等。Pearson 对整体偏移不敏感，另看绝对误差，反向单独验梯度）
+### [[Adam与AdamW]]
 
-### [[optimizer state管理]]
+- [[Adam与AdamW]] — 优化器优化了什么？起了什么作用？（优化模型参数 θ；作用=把梯度变成参数更新：定方向/定步长/定正则）
 
-- [[optimizer state管理]] — 什么是优化器？到底在优化什么？（把梯度变成参数更新的算法；优化参数 $\theta$ 使 $\mathcal{L}$ 最小；$\theta^*=\arg\min\mathcal{L}(\theta)$；三类对象分工表）
-- [[optimizer state管理]] — 白话说一下优化器起什么作用 还没看懂（蒙眼下山比喻：梯度=探哪边下坡、优化器=迈那一脚；不定义目标不产梯度只翻译成参数更新；Momentum 抹噪声、Adam 自适应步长；状态=优化器记的小本本）
-- [[optimizer state管理]] — 这里是不是格式写错了？（是；AdamW 多行公式块原用单 `$` 定界，跨行 `aligned` 不渲染，已改为 `$$...$$`；附行内 vs 独立公式块定界符规则表）
+## 四、训练系统 / 混合精度与训练稳定性
 
-> 本章另落盘笔记（无批注）：[[nn.Module]]、[[hooks机制]]、[[torch.distributed]]、[[process group]]、[[rank与world size]]、[[NCCL backend]]、[[Data Parallel]]、[[Distributed Data Parallel]]、[[Fully Sharded Data Parallel]]。
+### [[mixed precision training]]
 
-## 三、PyTorch / 深度学习框架工程 / 分布式基础
+- [[mixed precision training]] — autocast 如何分派算子？原生 AMP 和显式 master 权重的显存分别怎么算？
+- [[mixed precision training]] — 哪里要用高精度？优先检查小步长更新、矩估计、归约和敏感统计量。
 
-### [[torch.distributed]]
+### [[loss scaling]]
 
-- [[RPC]] — [[Distributed Data Parallel|DDP]]/[[Fully Sharded Data Parallel|FSDP]]/[[RPC]]/[[Ray与分布式调度]]/集合通信原语 新建补全（**新建型**：DDP/FSDP 已有全名笔记，加 `aliases` frontmatter 让短名解析；新建 [[RPC]]（§10）、[[broadcast]]（§23 通信机制）、[[Ray与分布式调度]] 章总览（§28）；整体目录已加双链）
-- [[torch.distributed]] — huawei hccl 有什么区别和联系？（**行内型**：HCCL 是华为 Ascend NPU 对标 NCCL 的集合通信库，CANN 栈里同位体；硬件/互联/算法/容错/开源/生态对比表；`torch_npu` 把 hccl 适配为 `torch.distributed` 后端，同接口不同实现；互不兼容、不能直接换 import）
+- [[loss scaling]] — 如何缓解 fp16 反向下溢？何时还原梯度、裁剪和跳步？bf16 通常无需缩放。
 
-### [[NCCL backend]]
+### [[梯度裁剪]]
 
-- [[NCCL backend]] — gloo 是什么？第一次听说 CPU 训练（**行内型**：gloo=Meta 开源 CPU 集合通信库，`torch.distributed` 的 `backend="gloo"`；与 NCCL 并列、按张量设备二选一；CPU 训练真实场景=小模型/调试/无GPU集群/DDP逻辑单元测试；gloo vs NCCL 对比表+代码+误区"GPU 张量→nccl，CPU 张量→gloo"）
-- [[NCCL核心机制]] — NCCL 五点核心价值展开/新建文件（**新建型**：①ring all-reduce 算法（通信量 $\frac{2(N-1)}{N}M\to2M$ 与 N 无关、无单点瓶颈）②拓扑感知（探测 NVLink/PCIe/IB 建 channel、自动选 ring/tree/collnet/nvls）③GPUDirect RDMA（跨机 GPU 直达网卡不绕 CPU 内存）④CUDA kernel 融合+stream overlap（async_op 独立 stream）⑤算子丰富全套（all-reduce/all-gather/reduce-scatter/broadcast/all-to-all/send-recv）+ async；附带宽量级表与调优经验值）
-- [[HCCL与昇腾通信栈]] — 联网扩展新一章 介绍华为的UB、HCCL（**新建型+联网**：华为昇腾 NPU 通信栈完整展开——HCCL=华为对标 NCCL 的集合通信库，CANN 组件，原语/算法与 NCCL 高度对齐（AllReduce/AllGather/ReduceScatter/AlltoAll/Send/Recv + Ring/Mesh/RHD）；UB（Unified Bus/灵衢）=华为从物理层到事务层统一互联协议，替代 PCIe+NVLink+RoCE 拼接，全对等架构+URMA 内存语义+Jetty/TP Channel 双层状态 O(N+M) vs RoCE O(N·M)、64B 远程读取 500 ns vs RoCE 2186 ns（4.37×）；UB-Mesh nD-FullMesh 拓扑 8192 NPU、单 lane 118 Gbps 以规模补单 lane 带宽；C-AQM 近零队列拥塞控制；HCCL_OP_RETRY_ENABLE 算子级重执行 L0/L1/L2 ~95% 成功率；两个 UB 误区（Unified Bus≠Unified Buffer、UB≠HCCS）；HCCS→UB 演进路线 910/920→950）
+- [[梯度裁剪]] — DAPO 的 Clip-Higher 和梯度裁剪有什么关系？前者调整策略目标的比值阈值，后者限制反向后的梯度。
 
-### [[rank与world size]]
+## 四、训练系统 / 计算量与显存预算
 
-- [[rank与world size]] — master rank/rank 0 有什么特殊？为什么要知道谁是 0？（**行内型**：rank 0 计算上平等，只在 IO/协调上被约定挑出来当"管事的"；必须知道谁是 0 才能写 `if rank==0` 守卫和 `broadcast(src=0)`；master 是社区约定非框架强制）
-- [[rank与world size]] — 为什么叫 nnode/nnodes？（**行内型**：`nnodes`=number of nodes="节点数=机器数"；`n` 前缀=数量约定，node=一台机器；附三个 n 的关系表与误区）
-- [[rank与world size]] — §8.3 两种绑卡流派是什么意思？（**行内型**：A 流派 `CUDA_VISIBLE_DEVICES` 隔离可见性每进程只见一卡 local_rank 恒 0；B 流派 torchrun 全可见+`set_device(local_rank)` 绑定，主流；对比表+为什么选 B+误区）
+### [[FLOPs计算]]
 
----
+- [[FLOPs计算]] — 前向 2 反向 4 怎么得出来的？（矩阵乘 2mn=2N_W 前向每参数 2 FLOP；反向算输入梯度+权重梯度两个 2N_W=4N_W；合计 6ND；直觉=反向算两次乘加是前向 2 倍）
 
-## 三、PyTorch / 深度学习框架工程 / 并行训练
+### [[gradient memory]]
+
+- [[gradient memory]] — "gradient 常以 fp16 存（计算）+ fp32 master（精度保真）需区分"是什么意思？（混合精度双轨制：fp16 副本反向计算+通信快省显存，fp32 master 副本 unscale/clip/累加/喂 optimizer 数值安全；到底存几份看实现——PyTorch AMP 只留 fp32 一份不长期占显存、Megatron/DeepSpeed 常留两份 14+28=42GB、bf16 也未必省 master；配套 loss scaling 和 fp32 master weight；[[训练显存估计]] 16N 公式已含此账，粗心漏算会低估 28GB 致 ZeRO 卡数算错 OOM）
+
+### [[optimizer state memory]]
+
+- [[optimizer state memory]] — 有两个状态为什么是权重的四倍？（两个 FP32 状态共 8 字节/参数，FP16 或 BF16 权重为 2 字节/参数。master 权重、分片、量化和元数据需另计）
+
+### [[activation memory]]
+
+- [[activation memory]] — 什么是中间值？存下来什么？什么是反向？（$y=3z+2,z=5x+3$ 完整走一遍：前向 $x=2→z=13→y=41$，反向链式法则 $\partial L/\partial z=\partial L/\partial y\cdot 3$ 等；中间值=前向算出非最终输出的量；存的是反向要再读的中间张量（含输入 $x$，因为 $dW=\partial L/\partial z\cdot x$ 要 $x$）；反向=已知 $\partial L/\partial y$ 链式倒推参数梯度；常数换成可学习参数 $W,b$ 立即需要存 $x,z$；推到 Transformer 每层 QKV/QK^T/softmax/MLP 都是中间值）
+- [[activation memory]] — 推理不存激活是因为训练不需要算梯度是吗？（方向对，因果链：训练算梯度→要反向→链式法则读前向中间值→必须存激活；推理无反向→算完即弃→不存激活；但推理自回归有 KV cache 是另一种中间状态，activation vs KV cache 五维对比表；7B 训练峰值 131GB vs 推理 15-20GB，差距主因即反向链路全套开销）
+- [[activation memory]] — 为什么激活和 batch 大小有关？能类比举一个例子吗？（草稿纸类比：权重=教科书全班一本、梯度=老师备忘录一份、激活=每个学生一张草稿 $b$ 张故 $\propto b$；MLP 中间张量 `(b,s,h)` 表算 batch 1→64 显存 16.8MB→1.07GB 严格线性；权重/梯度/optimizer 形状不随 batch 变；工程后果=大 batch 显存压力主因+gradient accumulation 拆 batch 减激活+长序列还有 $s^2$ 项是大 batch+长 seq 最坏组合）
+
+### [[训练显存估计]]
+
+- [[训练显存估计]] — 新建一章节 专门来讲解 训练显存估计 假设训练92b模型 需要多少显存？（**新建型**：训练峰值显存公式 $M \approx 16N + M_{\text{act}}$，Adam+bf16 AMP 训练态 = 权重 $2N$+梯度 $2N$+optimizer state $12N$（fp32 master $4N$ + Adam $m,v$ 各 $4N$）= $16N$；92B → 1472GB 训练态、单卡 80GB OOM 19 倍、DDP 不可行、FSDP/ZeRO-3 分片 $P_{\min}\approx 16N/64 \approx 23$ 卡实测 32-64 卡；加 FA+ckpt 激活 $\approx 21.5$GB、通信临时约 5%；ZeRO-1/2/3 三阶段单卡显存分级表、不同 optimizer state 大小对照、8-bit optimizer/offload 省显存手段、口诀 $P_{\min}\approx N/4$GB；区分训练显存 vs 推理显存(2N+KV) vs $16N$、漏算 master 权重误区、MoE 用总参数算显存）
+
+### [[gradient checkpointing]]
+
+- [[gradient checkpointing]] — 10 层保存第 1、5、10 层输入，如何重算？（按段保存边界、反向时局部重算，峰值需计入当前段临时激活）
+
+## 四、训练系统 / 数据并行与梯度同步
 
 ### [[Data Parallel]]
 
@@ -209,139 +184,79 @@
 
 - [[Distributed Data Parallel]] — 怎么理解各 rank 持全量参数？92B 装得下吗？参数指什么？（**行内型**：DDP=每卡一份完整模型副本切数据，参数指全部权重+buffer，N 份冗余换吞吐；92B bf16 权重 184GB>单卡 80GB，训练态 16P≈1472GB 根本装不下直接 OOM，必上 FSDP/Megatron TP；DDP 适用边界=单卡训练态显存，越过即 FSDP/TP/PP）
 
-### [[Fully Sharded Data Parallel]]
+## 四、训练系统 / 状态分片与全分片数据并行
 
-- [[Megatron-LM]] — 提到 FSDP 就该讲讲 Megatron，新建一页（**新建型**：Megatron-LM=TP+PP+DP 三维并行工业参考实现；与 FSDP 是两条省显存主流路线——FSDP 分片存储 all-gather 全量计算通信∝参数可跨节点，Megatron 真切分权重每卡只算一片通信∝激活不随模型变大但需 NVLink；列切/行切数学推导、MLP 夹心组合减通信、PP 1F1B/interleaved、并行交叉熵、selective recombination、Megatron vs FSDP 对比表、何时用哪个）
-- [[Megatron-LM]] — 联网搜索 megatron 到底和 fsdp 有什么区别和联系（**行内型+联网**：一句话=Megatron 真切权重每卡算一片通信∝激活需 NVLink 扩展≤8，FSDP 分片存储 all-gather 全量通信∝参数可跨节点扩展数百卡；正交可叠加(超大模型=TP+PP+ZeRO-3 工业配方)；血统不同(NVIDIA vs DeepSpeed/PyTorch FSDP2 DTensor)；正在 DTensor 层融合(Megatron 已内置 megatron-fsdp)；工程选型速记；来源 NVIDIA/PyTorch/ZeRO/Megatron 论文）
+### [[optimizer state管理]]
 
-### [[Context Parallel]]
-
-- [[Sequence Parallel]] — 新建一章 sequence parallel 联网调研（**新建型+联网**：经核查 SP 已作为独立笔记存在，原在 ch15 训练框架源码，已按用户指示迁至 ch03 并行训练小节（与 [[Context Parallel]] 同处，CP/SP 易混并列）；按 §9.4 去重不新建，改为联网深化现有笔记——补论文出处 arXiv:2205.05198 MLSys 2023、g/ḡ 共轭算子推导(等通信换显存)、精确激活公式 Eq.2→Eq.4、selective activation recompute 姊妹技术(SP+selective 组合 5× 降幅 MFU 42.1%→54.2%)、Megatron 源码工程约束 CUDA_DEVICE_MAX_CONNECTIONS=1/EP+TP 强制 SP/TP=1 不能开 SP；批注处 callout 指向 [[Sequence Parallel]]）
-
----
-
-## 十一、显存与内存系统 / 资源核算
-
-### [[FLOPs计算]]
-
-- [[FLOPs计算]] — 前向 2 反向 4 怎么得出来的？（矩阵乘 2mn=2N_W 前向每参数 2 FLOP；反向算输入梯度+权重梯度两个 2N_W=4N_W；合计 6ND；直觉=反向算两次乘加是前向 2 倍）
-
-### [[训练显存估计]]
-
-- [[训练显存估计]] — 新建一章节 专门来讲解 训练显存估计 假设训练92b模型 需要多少显存？（**新建型**：训练峰值显存公式 $M \approx 16N + M_{\text{act}}$，Adam+bf16 AMP 训练态 = 权重 $2N$+梯度 $2N$+optimizer state $12N$（fp32 master $4N$ + Adam $m,v$ 各 $4N$）= $16N$；92B → 1472GB 训练态、单卡 80GB OOM 19 倍、DDP 不可行、FSDP/ZeRO-3 分片 $P_{\min}\approx 16N/64 \approx 23$ 卡实测 32-64 卡；加 FA+ckpt 激活 $\approx 21.5$GB、通信临时约 5%；ZeRO-1/2/3 三阶段单卡显存分级表、不同 optimizer state 大小对照、8-bit optimizer/offload 省显存手段、口诀 $P_{\min}\approx N/4$GB；区分训练显存 vs 推理显存(2N+KV) vs $16N$、漏算 master 权重误区、MoE 用总参数算显存）
-
-## 十一、显存与内存系统 / 显存结构
-
-### [[activation memory]]
-
-- [[activation memory]] — 什么是中间值？存下来什么？什么是反向？（$y=3z+2,z=5x+3$ 完整走一遍：前向 $x=2→z=13→y=41$，反向链式法则 $\partial L/\partial z=\partial L/\partial y\cdot 3$ 等；中间值=前向算出非最终输出的量；存的是反向要再读的中间张量（含输入 $x$，因为 $dW=\partial L/\partial z\cdot x$ 要 $x$）；反向=已知 $\partial L/\partial y$ 链式倒推参数梯度；常数换成可学习参数 $W,b$ 立即需要存 $x,z$；推到 Transformer 每层 QKV/QK^T/softmax/MLP 都是中间值）
-- [[activation memory]] — 推理不存激活是因为训练不需要算梯度是吗？（方向对，因果链：训练算梯度→要反向→链式法则读前向中间值→必须存激活；推理无反向→算完即弃→不存激活；但推理自回归有 KV cache 是另一种中间状态，activation vs KV cache 五维对比表；7B 训练峰值 131GB vs 推理 15-20GB，差距主因即反向链路全套开销）
-- [[activation memory]] — 为什么激活和 batch 大小有关？能类比举一个例子吗？（草稿纸类比：权重=教科书全班一本、梯度=老师备忘录一份、激活=每个学生一张草稿 $b$ 张故 $\propto b$；MLP 中间张量 `(b,s,h)` 表算 batch 1→64 显存 16.8MB→1.07GB 严格线性；权重/梯度/optimizer 形状不随 batch 变；工程后果=大 batch 显存压力主因+gradient accumulation 拆 batch 减激活+长序列还有 $s^2$ 项是大 batch+长 seq 最坏组合）
-
-### [[gradient memory]]
-
-- [[gradient memory]] — "gradient 常以 fp16 存（计算）+ fp32 master（精度保真）需区分"是什么意思？（混合精度双轨制：fp16 副本反向计算+通信快省显存，fp32 master 副本 unscale/clip/累加/喂 optimizer 数值安全；到底存几份看实现——PyTorch AMP 只留 fp32 一份不长期占显存、Megatron/DeepSpeed 常留两份 14+28=42GB、bf16 也未必省 master；配套 loss scaling 和 fp32 master weight；[[训练显存估计]] 16N 公式已含此账，粗心漏算会低估 28GB 致 ZeRO 卡数算错 OOM）
-
-### [[optimizer state memory]]
-
-- [[optimizer state memory]] — 有两个状态为什么是权重的四倍？（两个 FP32 状态共 8 字节/参数，FP16 或 BF16 权重为 2 字节/参数。master 权重、分片、量化和元数据需另计）
-
-## 十一、显存与内存系统 / 优化技术
+- [[optimizer state管理]] — 什么是优化器？到底在优化什么？（把梯度变成参数更新的算法；优化参数 $\theta$ 使 $\mathcal{L}$ 最小；$\theta^*=\arg\min\mathcal{L}(\theta)$；三类对象分工表）
+- [[optimizer state管理]] — 白话说一下优化器起什么作用 还没看懂（蒙眼下山比喻：梯度=探哪边下坡、优化器=迈那一脚；不定义目标不产梯度只翻译成参数更新；Momentum 抹噪声、Adam 自适应步长；状态=优化器记的小本本）
+- [[optimizer state管理]] — 这里是不是格式写错了？（是；AdamW 多行公式块原用单 `$` 定界，跨行 `aligned` 不渲染，已改为 `$$...$$`；附行内 vs 独立公式块定界符规则表）
 
 ### [[ZeRO (DeepSpeed)]]
 
 - [[ZeRO (DeepSpeed)]] — 为什么标准 DP 每卡有冗余？（参数与优化器状态常为副本，局部梯度规约后才一致。ZeRO 按阶段分片状态，具体显存依 dtype 和并行组核算）
 - [[ZeRO (DeepSpeed)]] — 分片传输与通信开销如何理解？（ZeRO-1/2 的梯度规约和参数同步均有通信。ring 下单次 reduce-scatter 与 all-gather 各约为 all-reduce 的一半，实际字节数、开销依 dtype、算法与实现而定）
 
-### [[gradient checkpointing]]
+## 四、训练系统 / Megatron 执行链路与张量并行
 
-- [[gradient checkpointing]] — 10 层保存第 1、5、10 层输入，如何重算？（按段保存边界、反向时局部重算，峰值需计入当前段临时激活）
+### [[Megatron-LM]]
 
----
+- [[Megatron-LM]] — 提到 FSDP 就该讲讲 Megatron，新建一页（**新建型**：Megatron-LM=TP+PP+DP 三维并行工业参考实现；与 FSDP 是两条省显存主流路线——FSDP 分片存储 all-gather 全量计算通信∝参数可跨节点，Megatron 真切分权重每卡只算一片通信∝激活不随模型变大但需 NVLink；列切/行切数学推导、MLP 夹心组合减通信、PP 1F1B/interleaved、并行交叉熵、selective recombination、Megatron vs FSDP 对比表、何时用哪个）
+- [[Megatron-LM]] — 联网搜索 megatron 到底和 fsdp 有什么区别和联系（**行内型+联网**：一句话=Megatron 真切权重每卡算一片通信∝激活需 NVLink 扩展≤8，FSDP 分片存储 all-gather 全量通信∝参数可跨节点扩展数百卡；正交可叠加(超大模型=TP+PP+ZeRO-3 工业配方)；血统不同(NVIDIA vs DeepSpeed/PyTorch FSDP2 DTensor)；正在 DTensor 层融合(Megatron 已内置 megatron-fsdp)；工程选型速记；来源 NVIDIA/PyTorch/ZeRO/Megatron 论文）
 
-## 四、强化学习基础 / RL基本概念
+### [[Sequence Parallel]]
 
-### [[MDP]]
+- [[Sequence Parallel]] — 新建一章 sequence parallel 联网调研（**新建型+联网**：经核查 SP 已作为独立笔记存在，归入训练系统篇的 Megatron 执行链路与张量并行小节（与 [[Context Parallel]] 同处，CP/SP 易混并列）；按 §9.4 去重不新建，改为联网深化现有笔记——补论文出处 arXiv:2205.05198 MLSys 2023、g/ḡ 共轭算子推导(等通信换显存)、精确激活公式 Eq.2→Eq.4、selective activation recompute 姊妹技术(SP+selective 组合 5× 降幅 MFU 42.1%→54.2%)、Megatron 源码工程约束 CUDA_DEVICE_MAX_CONNECTIONS=1/EP+TP 强制 SP/TP=1 不能开 SP；批注处 callout 指向 [[Sequence Parallel]]）
 
-- [[Actor-Critic]] — 什么是 [[Actor-Critic]]？（actor 学习策略，critic 估计状态或动作价值。合适的基线能降方差，自举则可能引入偏差。见 A2C、PPO 和连续控制的 TD3、SAC 算例）
-- [[Actor-Critic]] — 什么是 advantage 什么是 reward？（执行 $a_t$ 后获得即时奖励 $r_{t+1}$，优势 $A^\pi=Q^\pi-V^\pi$ 衡量这个动作的期望回报比按策略选择高多少。对固定状态按同一策略取平均，真实优势为零）
+## 四、训练系统 / 分布式优化器与检查点
 
-## 四、强化学习基础 / Policy Gradient体系
+### [[state_dict与load_state_dict]]
 
-### [[REINFORCE]]
+- [[state_dict与load_state_dict]] — 权重、持久 buffer 和 safetensors 是什么关系？如何核对加载结果？
+- [[state_dict与load_state_dict]] — Buffer 是什么？（`register_buffer` 注册的不学但要搬的张量；BN running / RoPE inv_freq；对比 Parameter）
+- [[state_dict与load_state_dict]] — LR 调度是什么？（按 step/epoch 改 lr 的策略；warmup+cosine 标配；续训要存 `scheduler.state_dict()`）
+- [[state_dict与load_state_dict]] — 怎么从键识别 dense / MoE？命名规则？（看 `experts.{i}.` 和 `gate`；Dense 一组 FFN，MoE E 组+路由器；附自动识别脚本）
+- [[state_dict与load_state_dict]] — `strict=False` 允许缺键和多键，同名参数形状不符时怎么办？
+- [[state_dict与load_state_dict]] — §3.3 两种保存粒度没看懂（粒度 A 只存 state_dict 推荐/解耦代码；粒度 B 存整个 model pickle 不推荐/绑死类路径）
+- [[state_dict与load_state_dict]] — mlp 指的是什么意思？（MLP=Multi-Layer Perceptron 多层感知机；Transformer 语境下指每个 block 的 FFN 子模块；Llama SwiGLU 三矩阵 gate/up/down；MoE 把它换成多专家+路由器）
 
-- [[REINFORCE]] — 策略梯度用 $\log\pi$ 而不是 $\pi$ 的好处在哪里？（用 $\nabla P=P\nabla\log P$ 把期望的导数改写成可采样的量。沿轨迹的概率连乘变为对数求和，环境项与策略参数无关时可从对数导数中消去）
+## 五、推理系统 / 自回归生成与采样
 
-### [[variance reduction]] / [[baseline]]
+### [[autoregressive decoding]]
 
-- [[variance reduction]] — "方差"意味着什么？（这里指梯度估计量的随机波动。若各行独立同分布且方差有限，均值的方差等于单行方差除以行数。组内相关性会改变这一结论。另见 [[baseline]] §4.2）
-- [[baseline]] — 梯度样本的方差怎样受基线影响？状态价值在什么条件下是最优基线？
+- [[autoregressive decoding]] — 为什么要"采样一个词 + append 回输入"循环？（每次根据已有前缀算下一个 token，采样或贪心选择后追加到逻辑前缀。有缓存时通常只输入尚未计算的位置，达到停止条件即可结束）
 
-## 四、强化学习基础 / Actor-Critic
+### [[KV cache]]
 
-### [[advantage estimation]]
+- [[KV cache]] — KV cache 占多少显存？推理时有 KV cache 吗？（生成时常用 KV cache。每条序列每多缓存一个位置，各层分别保存 K 和 V，原始字节数为 $2 L n_{kv} d_h b$。按实际缓存位置累加，再核对分块、共享和并行布局）
+- [[KV cache]] — 很多论文可以有选择的保存kvcache的驻留，依据什么判断？怎么控制要留要删哪些？（H2O/StreamingLLM/sink+滑窗/学习式稀疏；依据 attention score 累积/recency/sink；控制预算 k、窗口 w、sink 数 s、驱逐触发）
+- [[KV cache]] — 训练时有 kvcache 吗？（常规整段训练保留反向所需激活，通常不跨步复用生成缓存。在线采样、分段前向等场景另看权重版本、位置和梯度边界）
 
-- [[advantage estimation]] — §3 核心估计法对比表里的 MC / TD(0) / n-step / GAE 都是什么的缩写？什么意思？（MC（Monte Carlo）用蒙特卡洛回报。TD(0)（Temporal Difference）是一步时序差分自举，0 表示迹衰减参数。n-step 用前 n 步奖励和尾部估值，GAE（Generalized Advantage Estimation）用 $\lambda$ 加权串联 TD 误差。外部截断还要检查末观测）
+### [[beam search]]
 
----
+- [[beam search]] — beam search 用在哪？什么是序列解码 decoding？这是在加速 decoding 吗？（**行内型**：①用在序列生成质量优先场景——NMT/摘要/image captioning/ASR/结构化输出(SQL/代码),LLM 时代对话创作被 sampling 取代退守窄场景；②序列解码=从模型每步输出分布里挑 token 拼序列的后处理,argmax 贪心/sampling/beam/speculative 是不同 decoding 策略,同模型同权重不同策略产出不同输出；③**不是加速反而慢 B 倍**——beam 每步算 B 条候选剪枝是拿时间换质量近似全局最优,加速的是 speculative decoding(一次 forward 多 token 保分布无损),二者正交 beam 是搜索提质 spec 是采样加速；防混口诀"beam=慢但更准的搜索,speculative=快且无损的加速"）
 
-## 五、LLM RL（RLHF / RLAIF） / 对齐算法
-
-### [[DAPO]]（新建笔记）
-
-- [[DAPO]] — Timely rollout 上的 prompt-group 级 dynamic sampling、pre-filter、post-filter、replay 和 refill 各指什么？哪些是论文要求，哪些取决于实现？
-
----
-
-## 六、训推系统 / 训练架构
-
-### [[learner worker split]]
-
-- [[learner worker split]] — 训练就是 trainer？推理就是 worker？这是训推分离？（**行内型**：learner=trainer=训练器✓；worker 做的是"为采数据的前向"≠"为用户服务的前向"，后者叫 inference worker；split 是 PT 内部采训分离，[[训推分离]] 是 PT↔PD 分离，口诀"split 拆采与训，训推分离拆训与用"）
-- [[learner worker split]] — Megatron 也属于这里？DeepSpeed/FSDP/ZeRO 四个差别？（**行内型**：Megatron 属 learner 框架✓；但"四个"是误会——ZeRO 是 DeepSpeed 内的算法非独立框架，FSDP 是 PyTorch 原生版 ZeRO-3；真正三个框架 DeepSpeed/FSDP/Megatron-LM+一个算法 ZeRO；附四维对照表与"何时用哪个"选型经验）
-- [[learner worker split]] — 吞吐里的 trajectory 是什么？新起一章（明确统计完整回合、片段还是单条回答。同一窗口内以同一集合统计，生成 token/s 除以平均生成长度才等于回答数/s。训练实际消费量还要扣除缺组、过滤及积压的影响，见 [[trajectory generation]] 和 [[sampling throughput]]）
-- [[learner worker split]] — IMPALA V-trace 细说一下（用目标策略和行为策略之比构造两个截断系数。$\rho$ 修正当前 TD 误差，$c$ 控制后续误差传回的权重。PPO clip 作用在策略代理目标上）
-- [[训推分离]] — 新开一章节专门讲训推分离（**新建型**：[[训推分离]] 已建为第六章 §20 总览笔记——PT-PD 训练-部署分离，⊃ split；weight sync 版本级低频；撞名 [[PD分离]](Prefill-Decode)；整体目录 §20 已加双链）
-- [[learner worker split]] — 吞吐指的就是吐字的量吗？（按同一窗口分别数生成 token、返回的轨迹和实际训练量。统一单位后，串行耗时相加，充分重叠的稳态吞吐上界取较慢的一端）
-- [[learner worker split]] — split 与训推分离展开细说（**行内型**：两层嵌套训推分离⊃split；同=都分离+都 weight sync+都 stale；不同=分离两端/使用方/频率/产物；两条 weight sync 叠加内层 step 级外层版本级；图示+对比表；完整版见 [[训推分离]]）
-- [[learner worker split]] — 联网调研负载均衡业界进展（**行内型+联网**：四主线——AReaL 全异步主动均衡+staleness PPO 2.77×(arXiv:2505.24298)、HybridFlow 3D-HybridEngine reshard+自动设备映射 1.53-20.57×(arXiv:2409.19256)、vLLM continuous batching+length bucketing 解变长短板、Ray autoscaler+colocate 弹性调度；附对比表与来源）
-
-### [[rollout worker]]
-
-- [[rollout worker]] — 与 [[inference worker]] 的区别细说（**行内型**：七维对比表(目的/数据去向/θ/采样/优化/框架/所属)；同动作不同语境；判别小测验→去 4/5 仍是 rollout；口诀"rollout 为训采数据喂 learner，inference 为用服务喂用户"）
-- [[rollout worker]] — 多 worker 并行=多个 DP 吗？（**行内型**：只像一半——副本复制同构，但无梯度 all-reduce、不产梯度、weight sync 单向下发；是"模型副本并行/数据并行的采样侧"，与 learner 侧 DP 对称但不同质；类比"采蜜蜂不对账"；verl/OpenRLHF worker/learner 数独立配）
-- [[rollout worker]] — 从 learner 拿最新 θ 是什么？是权重吗？π_θ 是什么？（**行内型**：θ=全部可学习参数(model.parameters()/state_dict)✓；π_θ=装上这组权重的模型当作策略看，=softmax(logits_θ)的 token 分布；θ 静态参数值 vs π_θ 动态行为函数；改 θ→π_θ 变→sync 给 worker 用新策略采）
-- [[rollout worker]] — 不算步骤 4/5 就变成 inference worker 为部署服务用户？（**行内型**：否，判别看四件套(输出去哪/θ变不变/采样策略/优化目标)不看附加任务；去 4/5 仍四条全占训练侧；GRPO 无 ref/rule-based reward/reward 外置都是去 4/5 的现实场景，身份不变）
-- [[rollout worker]] — 这两个 worker 干什么的？另起 reward worker / reference worker？（**行内型**：reference model=冻结的初始 actor 算 logp_ref 给 KL 防 reward hacking；reward model=偏好数据训的 RM 算 reward；两者只前向但占显存算力→常独立成 reward worker 省 rollout 显存；三种部署模式 A 合并/B 独立 reward worker/C learner 端补算对比表；reward worker 仍属 PT 侧非 inference worker）
-
-### [[训推分离]]（新建章节笔记）
-
-- [[训推分离]] — 训练-部署分离总览（PT-PD disaggregation；⊃ [[learner worker split]]；weight sync 版本级；撞名 [[PD分离]]；蓝绿/canary 版本管理；colocate vs 分离；RLHF 在线服务高频 sync 场景）
-- [[PD分离]] — pd分离也应该新建一个md 我是说prefill decode 分离（第八章已收录，讨论 GPU 数、实例数和服务能力）
-- [[训推分离]] — 异步其实也属于一种训推分离？（**行内型**：抽象形式上"是"——同属"训/推解耦+weight sync"骨架，rollout侧真跑vLLM推理栈故形式同构+技术复用；严格语义上"不是本条PT-PD"——异步是learner-worker split的运行模式、split是训推分离PT内部子架构、二者嵌套训推分离⊃split∋{同步,异步}；差别锚点=推理侧服务谁：服务用户=训推分离、服务learner=split；三层分离对比表8维）
-
-### [[weight sync mechanism]]
-
-- [[weight sync mechanism]] — 现在主流传输的方法是什么？checkpoint engine？（区分交接接口和传输后端，按路径计算带宽下限）
-
-### [[asynchronous training]]
-
-- [[asynchronous training]] — 联网搜业内最新动态，提名 areal/asyncflow/fullyasync（**行内型+联网**：三大主流系统——AReaL(arXiv:2505.24298, 蚂蚁+清华, 全异步+decoupled PPO 容忍8步旧, 2.77×)、AsyncFlow(arXiv:2507.01663, verl-recipe, TransferQueue+CheckpointEngine, 3.81×)、verl fully_async_policy(主仓4模式 on-policy/stream/async-stale/partial-rollout, 2-2.35×)；另附 StreamRL/Magistral/StaleFlow(2026)/Laminar(EuroSys2026)；趋势=全异步解耦+staleness主动治理+数据中枢+权重sync工程化+agentic原生）
-- [[asynchronous training]] — KL这是什么（**行内型**：KL=Kullback-Leibler divergence 相对熵 D_KL(P‖Q)=ΣP log(P/Q)，非负不对称；RL/PPO 里三角色=①策略漂移监控 π_θ vs π_old ②target_kl 早停超则break ③KL penalty/控制 -β·KL(π_θ‖π_ref) 软约束；ratio clip 是单步防飞阀、KL 是累计漂移仪表，异步 stale 让 KL 更易涨故监控更关键；详见 [[KL penalty与KL control]]）
-
----
-
-## 八、推理系统 / 延迟与吞吐优化
-
-### [[batching tradeoff]]
-
-- [[batching tradeoff]] — perf/throughput 是什么指标 细说一下（吞吐要标明请求或 token、时间窗、卡数及是否满足 SLO）
+## 五、推理系统 / 缓存分页与前缀复用
 
 ### [[KV cache management]]
 
 - [[KV cache management]] — kvcache 能由调度器自动管理吗？自动把请求调度到更多命中的实例上？（**行内型+联网**：能——多实例层有 KV-cache-aware / prefix-aware router 把同前缀请求路由到命中高的 pod；近似路由按历史预测、精确路由(vLLM KVEvents/llm-d kvcache.Index)实时窥探 block-hash→pod；llm-d 实测精确路由 TTFT 快 57×、吞吐翻倍 vs 盲调度；选型梯度 random→load→approximate→precise；与 §2 三层管理的 ③ 调度器层在多实例维度的延伸正交叠加）
-- [[FP8量化方案]] — fp8 的不同量化方案展开（**新建型**：FP8=E4M3/E5M2 两格式 × per-tensor/per-channel/per-token/per-block(MX)/delayed scaling 缩放策略的组合；训练 TE 默认前向 E4M3+per-tensor delayed、反向 E5M2，推理 vLLM/TRT-LLM 权重 per-channel+激活 per-token+KV E4M3，方案不等价是 [[训推不一致]] 精度路径 TIM 主因；MXFP8 是训推统一希望；TE/vLLM 代码、per-tensor vs per-block 精度推导、6 条误区）
 - [[KV cache management]] — prefill 和 decode 本质都是算 KV，分两阶段只因"token 拿到的时机不同"对吗？（**行内型**：大方向对但只抓到表象——根本原因是自回归生成的**串行因果依赖**使 decode 无法并行（第 t 个 query 要等 t-1 步 argmax 出来才能算），非仅 prompt 提前给；并衍生 compute-bound vs memory-bound 两套截然不同的 kernel(GEMM vs GEMV)/调度/指标体系(TTFT vs TPOT)；prefill 一次性并行填 N 个 K/V 进 cache，decode 每步 append 1 个；两阶段抢资源冲突催生 chunked prefill / PD 分离 / continuous batching 等调度策略）
+
+### [[PagedAttention]]
+
+- [[PagedAttention]] — "在线（online）softmax"的"在线"体现在哪里？没看明白（**行内型**：online=算法术语 online algorithm，指数据流式逐块到来 + running 状态(m/l/acc)增量更新 + 单遍完成，区别传统"先扫一遍求全局 max 再扫一遍加权求和"的两遍扫描；动机=block 物理不连续只能逐块循环 + 数值稳定必须减 max 又不能两遍扫 → running max 把两遍合一；2 block × 2 score 小例子逐步推导 running 量演化，与传统全局 max 结果严格等价(36.36)只差访存遍数；与 [[FlashAttention|Flash Attention]] 同源；4 误区含"online 不是在线推理/在线训练""不是近似是精确""先求 max 和 running max 结果相同差访存""漏 e^(m_old-m_new) rescale 会错"）
+
+### [[prefix caching]]
+
+- [[prefix caching]] — 这个技术现在是不是已经很容易实现了？直接调 API 就行？训推框架开发人员感知吗？（区分托管 API、推理引擎与训练侧的权重切换和失效条件）
+- [[prefix caching]] — 我记得我的项目一打开很容易把显存打爆（区分启动显存预算、执行峰值、可回收缓存与在用块）
+
+## 五、推理系统 / 批处理与请求调度
+
+### [[batching tradeoff]]
+
+- [[batching tradeoff]] — perf/throughput 是什么指标 细说一下（吞吐要标明请求或 token、时间窗、卡数及是否满足 SLO）
 
 ### [[dynamic batching]]
 
@@ -352,55 +267,195 @@
 
 - [[continuous batching]] — 分块预填如何影响等待时间？（完整 prompt 的 prefill 后才能生成首 token，TTFT、ITL 和吞吐取决于调度与负载）
 
-### [[prefix caching]]
-
-- [[prefix caching]] — 这个技术现在是不是已经很容易实现了？直接调 API 就行？训推框架开发人员感知吗？（区分托管 API、推理引擎与训练侧的权重切换和失效条件）
-- [[prefix caching]] — 我记得我的项目一打开很容易把显存打爆（区分启动显存预算、执行峰值、可回收缓存与在用块）
-
-### [[PD分离]]
-
-- [[PD分离]] — 为什么要把 gpu 叫做实例？（实例是路由单位，可以包含多个 worker 和 GPU）
-- [[PD分离]] — 这两个比例一样吗？1 个 node 8 卡 prefill 8 卡 decode 会不会 P 阻塞 D？（卡数比、实例数比和容量比要分开。D 仍依赖本请求的 KV 就绪）
+## 五、推理系统 / 多卡推理与昇腾排障
 
 ### [[GPU utilization]]
 
 - [[GPU utilization]] — gpu-memory-utilization 为何设 0.8/0.9 不设 1.0？要留给谁？（这是实例显存预算，需考虑权重、运行峰值与其他进程）
 - [[GPU utilization]] — 为什么推理 OOM 反而要降低 gpu 利用率？（自动推算缓存容量时可腾出临时空间，先确认 OOM 发生阶段）
 
-## 八、推理系统 / 高级推理技术
+## 五、推理系统 / 预填充与解码分离
 
-### [[beam search]]
+### [[PD分离]]
 
-- [[beam search]] — beam search 用在哪？什么是序列解码 decoding？这是在加速 decoding 吗？（**行内型**：①用在序列生成质量优先场景——NMT/摘要/image captioning/ASR/结构化输出(SQL/代码),LLM 时代对话创作被 sampling 取代退守窄场景；②序列解码=从模型每步输出分布里挑 token 拼序列的后处理,argmax 贪心/sampling/beam/speculative 是不同 decoding 策略,同模型同权重不同策略产出不同输出；③**不是加速反而慢 B 倍**——beam 每步算 B 条候选剪枝是拿时间换质量近似全局最优,加速的是 speculative decoding(一次 forward 多 token 保分布无损),二者正交 beam 是搜索提质 spec 是采样加速；防混口诀"beam=慢但更准的搜索,speculative=快且无损的加速"）
+- [[PD分离]] — pd分离 展开一下 新建一个章节（预填充与解码分池部署，含 KV 交接与容量计算）
+- [[PD分离]] — pd分离也应该新建一个md 我是说prefill decode 分离（推理系统篇已收录，讨论 GPU 数、实例数和服务能力）
+- [[PD分离]] — 为什么要把 gpu 叫做实例？（实例是路由单位，可以包含多个 worker 和 GPU）
+- [[PD分离]] — 这两个比例一样吗？1 个 node 8 卡 prefill 8 卡 decode 会不会 P 阻塞 D？（卡数比、实例数比和容量比要分开。D 仍依赖本请求的 KV 就绪）
+
+## 五、推理系统 / 推理量化与低比特计算
+
+### [[FP8量化方案]]
+
+- [[FP8量化方案]] — fp8 的不同量化方案展开（**新建型**：FP8=E4M3/E5M2 两格式 × per-tensor/per-channel/per-token/per-block(MX)/delayed scaling 缩放策略的组合；训练 TE 默认前向 E4M3+per-tensor delayed、反向 E5M2，推理 vLLM/TRT-LLM 权重 per-channel+激活 per-token+KV E4M3，方案不等价是 [[训推不一致]] 精度路径 TIM 主因；MXFP8 是训推统一希望；TE/vLLM 代码、per-tensor vs per-block 精度推导、6 条误区）
+
+## 五、推理系统 / 并行解码与投机采样
 
 ### [[speculative decoding]]
 
 - [[speculative decoding]] — 联网搜索该领域新进展 verl-speco/eagle/medusa 等（**行内型+联网**：2024-2026 演进主线=独立 draft→轻量 head→预测 feature→动态树+训练时对齐。方法家族表(vanilla 2-2.8× / Medusa K 并行头 1.8-2.5× 正被取代 / EAGLE-1 预测 hidden state 2.5-3× / EAGLE-2 动态树 3-3.5× / EAGLE-3 改回 token+多层 hidden 聚合+training-time test 3.5-4×(13B 5.6×) 2026 生产默认 / EAGLE-3.1 vLLM+TorchSpec 协作 2026-05 / NanoSpec 动态词表裁剪 40× 再省 51.6%)；另有 n-gram 零成本首试/self-speculation 跳层/streaming 重叠/MTP(DeepSeek V3/Llama4 原生)/Suffix+LSTM。2026 生产选型=新部署直接 EAGLE-3(预训练 head 拿来即用/vLLM 一行 --speculative-config/几乎零额外 VRAM/接受率最高),决策树 n-gram→EAGLE→draft model→Medusa。框架表(vLLM EAGLE-3/3.1 主推/SGLang/TensorRT-LLM Dynamic Tree+SA/HF/llama.cpp)。**RL rollout 新热点**(用户特别问)：verl PR#5925 EAGLE-3 加速 rollout ~15% 关键坑=weight sync 后重载 draft+重建 RoPE cache；**verl-SpeCo**(verl-speco,2026-06 pre-release)=co-training framework 训练时协同更新 draft 保持 policy 演化对齐；Decoupled Speculation(arXiv:2511.16193) draft/verify 异步流水线 verl issue#5559；MTP 训推一体 PR#6432；Speculator 训练框架 PR#4947。与训推一致性交汇=draft 须随 θ 对齐否则 acceptance 崩+logp 污染 TIM；无损性边界已复核：若仍按实际提议分布和当前 target 做精确验证及校正，固定 draft 遇到 target 演化主要影响接受效率。见 [[投机解码演进与源码导学]]。来源 EAGLE-3 arXiv:2503.01840/vLLM blog 2026-05/verl-SpeCo GitHub/verl PR#5925#5559#4947/NanoSpec arXiv:2605.26444/localaimaster/inference.net/vizuara 2026-07-12 核实）
 - [[speculative decoding]] — 细说 EAGLE-3：什么是 target / 什么是轻量 draft head / 什么是 hidden state / 为什么一次能验证多分支（**行内型+联网**：四问四答。①target=被加速的大模型本身(Llama-3.1-8B/70B),最终裁判+给 draft 喂 hidden state,输出分布严格=p 保证无损;vanilla 的 target 配独立小模型,EAGLE 的 target 配自家上的轻量 head 一体。②轻量 draft head=target 上挂的 1 层 Llama decoder+FC 投影+小 LM head,num_hidden_layers=1,checkpoint ~1.2GB(vs 8B target ~16GB,1/13),复用 target hidden state 作输入,词表缩小到 32k,预训练 head 拿来即用;轻量因只1层/参数几十之一/复用target/小词表。③hidden state=transformer 每层 forward 后每位置产出的连续向量(hidden_size 维),是内部表示;EAGLE-1 只用顶层 feature(只承载下token信息),EAGLE-3 抓 target 早/中/晚3层(如{2,N//2,N-3})hidden concat 3k 维→FC→k 维 g 融合低中高语义+training-time test 训练时模拟多步自回归喂 draft 输出 a 当下一步输入抗误差累积;连续平滑好预测=EAGLE 接受率 70-80% vs vanilla 50% 的根因。④一次验多分支=tree attention mask:整棵候选树 token 拼成一条序列一次 forward,mask[u,v]=0 当且仅当 v 是 u 的祖先(含自身)否则 -inf,每 token 只看自己祖先链不跨分支泄漏,等价于各自正确上下文,transformer 一次矩阵乘并行算出所有分支位置 logits 再接受-拒绝挑最长前缀;含可跑的 8 节点树 mask 构造代码。tree decoding 取舍:低并发最快但高 QPS 时验证 64 候选只为多接受1-2 token 不划算,vLLM 默认 greedy/TRT-LLM 用 dynamic tree 权衡。来源 arXiv:2503.01840§3.1/vLLM speculators eagle3 docs/HF thoughtworks GLM-4.7 config/Red Hat 2025-07/EAGLE-Pangu arXiv:2603.08088§2.4/TRT-LLM PR#12062 2026-07-12 核实）
+
+### [[投机解码原论文精读]]
+
 - [[投机解码原论文精读]] — 什么是投机？原本的投机原论文是什么（**新建型+联网**：投机=speculative decoding 的中文译名(推测解码/投机解码/speculative sampling)。奠基是两篇 2022-2023 独立同时工作——Google Leviathan/Kalman/Matias ICML 2023《Fast Inference from Transformers via Speculative Decoding》arXiv:2211.17192 与 DeepMind Chen 等《Accelerating LLM Decoding with Speculative Sampling》arXiv:2302.01318。核心思想=小 draft 串行猜 γ token + 大 target 一次 forward 并行验证 + 接受-拒绝采样(min(1,p/q) 接受、(p-q)+ 重采样)保证输出分布严格=p 无损加速 2-3×。类比 CPU 投机执行/分支预测、把投机执行从确定性推广到随机设置。无损证明 π(x)=min(q,p)+(p-q)+=p、接受率 α=1-TV(p,q)、加速 τ=(1-α^(γ+1))/(1-α)。实验 T5-XXL 2-3× 无输出变化。奠基意义=定义范式催生 EAGLE/Medusa/Lookahead、无损证明是 RL 安全用 spec 的数学根([[verl-SpeCo]] 据此说训 drafter 不 bias RL)。与本库 [[speculative decoding]] 概念笔记分工=本笔记论文精读视角、概念笔记 EAGLE-3 主线全貌）
 
----
+## 六、强化学习与后训练 / 策略梯度与方差控制
 
-## 十、性能分析与系统优化 / 监控指标
+### [[REINFORCE]]
 
-### [[常见指标]] / [[RLHF训练监控指标详解]]
+- [[REINFORCE]] — 策略梯度用 $\log\pi$ 而不是 $\pi$ 的好处在哪里？（用 $\nabla P=P\nabla\log P$ 把期望的导数改写成可采样的量。沿轨迹的概率连乘变为对数求和，环境项与策略参数无关时可从对数导数中消去）
+
+### [[baseline]]
+
+- [[baseline]] — 梯度样本的方差怎样受基线影响？状态价值在什么条件下是最优基线？
+
+### [[variance reduction]]
+
+- [[variance reduction]] — "方差"意味着什么？（这里指梯度估计量的随机波动。若各行独立同分布且方差有限，均值的方差等于单行方差除以行数。组内相关性会改变这一结论。另见 [[baseline]] §4.2）
+
+### [[Actor-Critic]]
+
+- [[Actor-Critic]] — 什么是 [[Actor-Critic]]？（actor 学习策略，critic 估计状态或动作价值。合适的基线能降方差，自举则可能引入偏差。见 A2C、PPO 和连续控制的 TD3、SAC 算例）
+- [[Actor-Critic]] — 什么是 advantage 什么是 reward？（执行 $a_t$ 后获得即时奖励 $r_{t+1}$，优势 $A^\pi=Q^\pi-V^\pi$ 衡量这个动作的期望回报比按策略选择高多少。对固定状态按同一策略取平均，真实优势为零）
+
+### [[advantage estimation]]
+
+- [[advantage estimation]] — §3 核心估计法对比表里的 MC / TD(0) / n-step / GAE 都是什么的缩写？什么意思？（MC（Monte Carlo）用蒙特卡洛回报。TD(0)（Temporal Difference）是一步时序差分自举，0 表示迹衰减参数。n-step 用前 n 步奖励和尾部估值，GAE（Generalized Advantage Estimation）用 $\lambda$ 加权串联 TD 误差。外部截断还要检查末观测）
+
+## 六、强化学习与后训练 / 组内优势与策略优化
+
+### [[DAPO]]
+
+- [[DAPO]] — Timely rollout 上的 prompt-group 级 dynamic sampling、pre-filter、post-filter、replay 和 refill 各指什么？哪些是论文要求，哪些取决于实现？
+
+## 六、强化学习与后训练 / 训推角色与部署
+
+### [[learner worker split]]
+
+- [[learner worker split]] — 训练就是 trainer？推理就是 worker？这是训推分离？（**行内型**：learner=trainer=训练器✓；worker 做的是"为采数据的前向"≠"为用户服务的前向"，后者叫 inference worker；split 是 PT 内部采训分离，[[训推分离]] 是 PT↔PD 分离，口诀"split 拆采与训，训推分离拆训与用"）
+- [[learner worker split]] — Megatron 也属于这里？DeepSpeed/FSDP/ZeRO 四个差别？（**行内型**：Megatron 属 learner 框架✓；但"四个"是误会——ZeRO 是 DeepSpeed 内的算法非独立框架，FSDP 是 PyTorch 原生版 ZeRO-3；真正三个框架 DeepSpeed/FSDP/Megatron-LM+一个算法 ZeRO；附四维对照表与"何时用哪个"选型经验）
+- [[learner worker split]] — 吞吐里的 trajectory 是什么？新起一章（明确统计完整回合、片段还是单条回答。同一窗口内以同一集合统计，生成 token/s 除以平均生成长度才等于回答数/s。训练实际消费量还要扣除缺组、过滤及积压的影响，见 [[trajectory generation]] 和 [[sampling throughput]]）
+- [[learner worker split]] — IMPALA V-trace 细说一下（用目标策略和行为策略之比构造两个截断系数。$\rho$ 修正当前 TD 误差，$c$ 控制后续误差传回的权重。PPO clip 作用在策略代理目标上）
+- [[learner worker split]] — 吞吐指的就是吐字的量吗？（按同一窗口分别数生成 token、返回的轨迹和实际训练量。统一单位后，串行耗时相加，充分重叠的稳态吞吐上界取较慢的一端）
+- [[learner worker split]] — split 与训推分离展开细说（**行内型**：两层嵌套训推分离⊃split；同=都分离+都 weight sync+都 stale；不同=分离两端/使用方/频率/产物；两条 weight sync 叠加内层 step 级外层版本级；图示+对比表；完整版见 [[训推分离]]）
+- [[learner worker split]] — 联网调研负载均衡业界进展（**行内型+联网**：四主线——AReaL 全异步主动均衡+staleness PPO 2.77×(arXiv:2505.24298)、HybridFlow 3D-HybridEngine reshard+自动设备映射 1.53-20.57×(arXiv:2409.19256)、vLLM continuous batching+length bucketing 解变长短板、Ray autoscaler+colocate 弹性调度；附对比表与来源）
+
+### [[训推分离]]
+
+- [[训推分离]] — 新开一章节专门讲训推分离（**新建型**：[[训推分离]] 已建为训推角色与部署小节的总览笔记——PT-PD 训练-部署分离，⊃ split；weight sync 版本级低频；撞名 [[PD分离]](Prefill-Decode)）
+- [[训推分离]] — 训练-部署分离总览（PT-PD disaggregation；⊃ [[learner worker split]]；weight sync 版本级；撞名 [[PD分离]]；蓝绿/canary 版本管理；colocate vs 分离；RLHF 在线服务高频 sync 场景）
+- [[训推分离]] — 异步其实也属于一种训推分离？（**行内型**：抽象形式上"是"——同属"训/推解耦+weight sync"骨架，rollout侧真跑vLLM推理栈故形式同构+技术复用；严格语义上"不是本条PT-PD"——异步是learner-worker split的运行模式、split是训推分离PT内部子架构、二者嵌套训推分离⊃split∋{同步,异步}；差别锚点=推理侧服务谁：服务用户=训推分离、服务learner=split；三层分离对比表8维）
+
+### [[rollout worker]]
+
+- [[rollout worker]] — 与 [[inference worker]] 的区别细说（**行内型**：七维对比表(目的/数据去向/θ/采样/优化/框架/所属)；同动作不同语境；判别小测验→去 4/5 仍是 rollout；口诀"rollout 为训采数据喂 learner，inference 为用服务喂用户"）
+- [[rollout worker]] — 多 worker 并行=多个 DP 吗？（**行内型**：只像一半——副本复制同构，但无梯度 all-reduce、不产梯度、weight sync 单向下发；是"模型副本并行/数据并行的采样侧"，与 learner 侧 DP 对称但不同质；类比"采蜜蜂不对账"；verl/OpenRLHF worker/learner 数独立配）
+- [[rollout worker]] — 从 learner 拿最新 θ 是什么？是权重吗？π_θ 是什么？（**行内型**：θ=全部可学习参数(model.parameters()/state_dict)✓；π_θ=装上这组权重的模型当作策略看，=softmax(logits_θ)的 token 分布；θ 静态参数值 vs π_θ 动态行为函数；改 θ→π_θ 变→sync 给 worker 用新策略采）
+- [[rollout worker]] — 不算步骤 4/5 就变成 inference worker 为部署服务用户？（**行内型**：否，判别看四件套(输出去哪/θ变不变/采样策略/优化目标)不看附加任务；去 4/5 仍四条全占训练侧；GRPO 无 ref/rule-based reward/reward 外置都是去 4/5 的现实场景，身份不变）
+- [[rollout worker]] — 这两个 worker 干什么的？另起 reward worker / reference worker？（**行内型**：reference model=冻结的初始 actor 算 logp_ref 给 KL 防 reward hacking；reward model=偏好数据训的 RM 算 reward；两者只前向但占显存算力→常独立成 reward worker 省 rollout 显存；三种部署模式 A 合并/B 独立 reward worker/C learner 端补算对比表；reward worker 仍属 PT 侧非 inference worker）
+
+## 六、强化学习与后训练 / 轨迹生成与奖励
+
+### [[trajectory generation]]
+
+- [[trajectory generation]] — 回答就回答呗 为什么要叫轨迹（轨迹记录按时间排列的状态、动作和反馈。episode 表示一个回合，rollout 是采集过程，也可只取片段。LLM 训练按目标补齐有效 token、概率、奖励及可选的价值估计）
+
+## 六、强化学习与后训练 / 采样吞吐与动态组批
+
+### [[batching strategy]]
+
+- [[batching strategy]] — 为什么要 padding 到桶长（分桶让相近长度的样本同批。固定桶上界便于复用形状，同一批按实际最长补齐更省位置。分页管理 KV 和训练时去填充是独立选择）
+
+### [[verl-SpeCo]]
+
+- [[verl-SpeCo]] — 什么是 verl-speco？投机解码在 RL 训练里怎么用（**新建型+联网**：verl-SpeCo=verl 上的轻量 drafter 协同训练 overlay(SpeCo=Speculative Co-training)，把 [[speculative decoding]] 的 draft model 训练嵌入 RL 循环——三个 hook：Collect(rollout/old-logprob pass 存 target hidden states) / Train(策略 update 后同 GPU 训 drafter 10 步 lr 1e-5) / Publish(随策略 weight sync 热更新到 rollout 引擎+清 KV cache)。动机=RL 每步更新 policy → 静态 drafter 模仿的旧 checkpoint 过时 → acceptance α 掉 → τ 掉 → 加速萎缩(α 0.9→0.85 就丢 10% 速度)；rollout 占 RL 训练 70% 时间。关键洞察=drafter 训练数据(hidden states + target 下 token 分布)RL 循环本就在 old-logprob pass 算了然后扔掉，且 spec decode 无损所以训 drafter 不 bias RL。hidden states 两来源=vLLM 只能用 old-logprob pass、SGLang 可用生成时但 pre-norm 与训练 post-norm 不一致须声明。各 drafter loss：DFlash 块位置指数衰减权重 CE、EAGLE-3 复制 lm_head 算教师分布 CE、DSpark 0.1 CE+0.9 L1(直接缩小 ‖q-p‖₁ 提 acceptance)。支持 EAGLE-1/2/3、DFlash、DFlash2、DSpark、Domino、P-EAGLE，vLLM+SGLang，GPU+Ascend NPU。benchmark=Qwen3-8B+EAGLE-3 Ascend NPU 100 步 GRPO，rollout 快 ~20%、端到端快 ~11% 无 accuracy 回归(远小于 serving 4.4× 因含开销/大 batch/单链 3 token/生成只占四阶段之一)。对比 slime/Miles(joint MTP 仅自带 MTP 模型、最简 0 步滞后)、SpecForge(disaggregated 独立 GPU 训 drafter 从 live server 抓 hidden states)。来源 verl-SpeCo GitHub/verl blog 2026-08/Vincent Zhong 2026-10/verl PR#5925 2026-11-04 核实）
+
+## 六、强化学习与后训练 / 异步调度与权重发布
+
+### [[asynchronous training]]
+
+- [[asynchronous training]] — 联网搜业内最新动态，提名 areal/asyncflow/fullyasync（**行内型+联网**：三大主流系统——AReaL(arXiv:2505.24298, 蚂蚁+清华, 全异步+decoupled PPO 容忍8步旧, 2.77×)、AsyncFlow(arXiv:2507.01663, verl-recipe, TransferQueue+CheckpointEngine, 3.81×)、verl fully_async_policy(主仓4模式 on-policy/stream/async-stale/partial-rollout, 2-2.35×)；另附 StreamRL/Magistral/StaleFlow(2026)/Laminar(EuroSys2026)；趋势=全异步解耦+staleness主动治理+数据中枢+权重sync工程化+agentic原生）
+- [[asynchronous training]] — KL这是什么（**行内型**：KL=Kullback-Leibler divergence 相对熵 D_KL(P‖Q)=ΣP log(P/Q)，非负不对称；RL/PPO 里三角色=①策略漂移监控 π_θ vs π_old ②target_kl 早停超则break ③KL penalty/控制 -β·KL(π_θ‖π_ref) 软约束；ratio clip 是单步防飞阀、KL 是累计漂移仪表，异步 stale 让 KL 更易涨故监控更关键；详见 [[KL penalty与KL control]]）
+
+### [[weight sync mechanism]]
+
+- [[weight sync mechanism]] — 现在主流传输的方法是什么？checkpoint engine？（区分交接接口和传输后端，按路径计算带宽下限）
+
+## 六、强化学习与后训练 / 训推不一致与概率诊断
+
+### [[训推不一致]]
+
+- [[训推不一致]] — 细说一下 什么时候会有训推不一致 怎么衡量（pearson）会有什么影响 新建一个md（**新建型**：TIM=训推双引擎同权重算出不同 logp；来源分层=精度路径/算子实现/kernel融合/归约顺序/KV量化/RoPE base/MoE路由，分数值型与MoE结构型；衡量指标=逐 token 绝对差、Pearson 与同配置基线、带采样口径的 KL 指标、$F(\tau)$+JS+ratio偏移，Pearson看形状max_abs_diff保绝对；影响四级=噪声→有偏→KL爆炸→崩溃(MoE)；与staleness区分=同θ引擎差异vs不同θ权重滞后；消除手段分层=精度/算子/超参对齐/bitwise/R3/KV量化对齐）
+
+## 六、强化学习与后训练 / 精度对齐与路由回放
+
+### [[R3 rollout routing replay]]
+
+- [[R3 rollout routing replay]] — 补充（原文件仅批注"补充"；R3=Rollout-Routing-Replay，按 RL rollout 路由与回放补全并移至精度对齐与路由回放；含 routing 策略 / replay buffer / 重要性采样修正 / 与推理系统复用）
+- [[R3 rollout routing replay]] — 这章感觉在胡扯，联网搜一下，这是保证训推一致性的手段（**纠错重写**：之前把 R3 误读为"rollout/routing/replay 三段流水线"是错的；R3 实为 Ma et al. 2025 arXiv:2510.11370 的具体方法，在推理引擎记录 MoE router 专家选择、训练时回放，保证训推走同一专家子网络，消除 MoE 的 Training-Inference Mismatch 稳定 RL 训练；R1/R2/R3 分档；dense 模型不需要；工程坑见 vLLM/verl 修复 PR；与 weight sync/重要性采样正交）
+- [[R3 rollout routing replay]] — 假设项目里落地 要记录训练端的什么？记录路由选择？怎么记录（**行内型**：纠正方向——R3 在**推理端**记录、训练端回放，只有 R2 才训练端记录；记录对象=每token每MoE层TopK专家**索引**(int32)，不记logits/gating；张量契约`(seq-1,n_layers,topk)`；SGLang `--enable-return-routed-experts`原生/vLLM需patch+`--no-async-scheduling`；随轨迹经TransferQueue/packing/CP切片传到Megatron的`RouterReplay`安装mask，gating仍用softmax(s_train)保梯度；落地8步清单；工程坑见EPLB逻辑ID/dense层偏移/捕获时机）
+
+## 六、强化学习与后训练 / 质量验收与故障恢复
+
+### [[RLHF训练监控指标详解]]
 
 - [[RLHF训练监控指标详解]] — 这些都是什么指标 详细展开 补充完整 新起一个md（critic/rewards/mean、actor/pg_loss、actor/grad_norm、actor/kl_loss、response_length/mean、actor/pg_clipfrac、actor/ppo_kl、critic/advantages/mean、training/rollout_actor_probs_pearson_corr）（**新建型**：逐条拆"是什么/怎么算/看什么/坏了说明什么"；PPO总目标公式+GAE+Pearson推导；verl风格最小复现代码；三KL区分表(ppo_kl/kl_loss/kl_ref)；健康绿区参考表+调参联动决策表；与异步staleness治理对应；另附verl/OpenRLHF/TRL命名对照）
 
----
+## 七、AI基础设施与性能工程 / 设备计算与主机开销
 
-## 九、Ray / 分布式调度 / 工程问题
+### [[memory bandwidth]]
 
-### [[placement group]]
+- [[memory bandwidth]] — 联网查询一下 HBM 规格表正确性（**行内型+联网**：原表四行(V100 900/A100 2039/H100 3350/H200 4800)全部正确，来源 NVIDIA 官方 datasheet；订正=A100 应区分 40GB(1555 GB/s)/80GB(2039 GB/s)；2025 新增 Blackwell 应补入——B200 192GB HBM3e 8.0TB/s、B300 288GB HBM3e 8.0TB/s、NVLink 1.8TB/s；2026-07-12 核实；带宽墙从 A100 2039→B200 8000 GB/s，7B decode 理论上限 145→571 tokens/s 但仍 memory-bound 因算术强度 I=2 不变）
 
-- [[placement group]] — 两个 4 卡 actor 分占两个 8 卡节点，怎么排查？检查 PG 和逐节点余量。需要同机时把两个 bundle 放进同一个 STRICT_PACK 组并分别绑定。同一资源池可以有多个 PG。
+## 七、AI基础设施与性能工程 / 进程组与通信原语
+
+### [[rank与world size]]
+
+- [[rank与world size]] — master rank/rank 0 有什么特殊？为什么要知道谁是 0？（**行内型**：rank 0 计算上平等，只在 IO/协调上被约定挑出来当"管事的"；必须知道谁是 0 才能写 `if rank==0` 守卫和 `broadcast(src=0)`；master 是社区约定非框架强制）
+- [[rank与world size]] — 为什么叫 nnode/nnodes？（**行内型**：`nnodes`=number of nodes="节点数=机器数"；`n` 前缀=数量约定，node=一台机器；附三个 n 的关系表与误区）
+- [[rank与world size]] — §8.3 两种绑卡流派是什么意思？（**行内型**：A 流派 `CUDA_VISIBLE_DEVICES` 隔离可见性每进程只见一卡 local_rank 恒 0；B 流派 torchrun 全可见+`set_device(local_rank)` 绑定，主流；对比表+为什么选 B+误区）
+
+### [[torch.distributed]]
+
+- [[torch.distributed]] — huawei hccl 有什么区别和联系？（**行内型**：HCCL 是华为 Ascend NPU 对标 NCCL 的集合通信库，CANN 栈里同位体；硬件/互联/算法/容错/开源/生态对比表；`torch_npu` 把 hccl 适配为 `torch.distributed` 后端，同接口不同实现；互不兼容、不能直接换 import）
+
+### [[RPC]]
+
+- [[RPC]] — [[Distributed Data Parallel|DDP]]/[[Fully Sharded Data Parallel|FSDP]]/[[RPC]]/[[Ray与分布式调度]]/集合通信原语 新建补全（**新建型**：DDP/FSDP 已有全名笔记，加 `aliases` frontmatter 让短名解析；新建 [[RPC]]、[[broadcast]]、[[Ray与分布式调度]] 总览；整体目录已加双链）
+
+### [[all-reduce]]
+
+- [[all-reduce]] — 普通信号适合用 all-reduce 传递吗？性能影响如何？（**行内型**：不适合——all-reduce 是"大块张量归约"原语非"传消息"原语；语义不对(归约抹原值,要原值用 broadcast)、性能浪费(小消息 launch 开销 10-100μs 主导,大炮打蚊子)、同步过重(集合通信自带 barrier 绑架异步)、NCCL 只管 GPU tensor CPU 信号该走 gloo/Ray；正确做法表=状态用 broadcast/点对点用 send-recv/CPU 用 gloo·Ray·RPC/指标聚合才用 all-reduce；口诀"要原值用 broadcast,要归约用 all-reduce"）
+
+## 七、AI基础设施与性能工程 / 集合通信库与故障定位
+
+### [[NCCL backend]]
+
+- [[NCCL backend]] — gloo 是什么？第一次听说 CPU 训练（**行内型**：gloo=Meta 开源 CPU 集合通信库，`torch.distributed` 的 `backend="gloo"`；与 NCCL 并列、按张量设备二选一；CPU 训练真实场景=小模型/调试/无GPU集群/DDP逻辑单元测试；gloo vs NCCL 对比表+代码+误区"GPU 张量→nccl，CPU 张量→gloo"）
+
+### [[NCCL核心机制]]
+
+- [[NCCL核心机制]] — NCCL 五点核心价值展开/新建文件（**新建型**：①ring all-reduce 算法（通信量 $\frac{2(N-1)}{N}M\to2M$ 与 N 无关、无单点瓶颈）②拓扑感知（探测 NVLink/PCIe/IB 建 channel、自动选 ring/tree/collnet/nvls）③GPUDirect RDMA（跨机 GPU 直达网卡不绕 CPU 内存）④CUDA kernel 融合+stream overlap（async_op 独立 stream）⑤算子丰富全套（all-reduce/all-gather/reduce-scatter/broadcast/all-to-all/send-recv）+ async；附带宽量级表与调优经验值）
+
+### [[HCCL与昇腾通信栈]]
+
+- [[HCCL与昇腾通信栈]] — 联网扩展新一章 介绍华为的UB、HCCL（**新建型+联网**：华为昇腾 NPU 通信栈完整展开——HCCL=华为对标 NCCL 的集合通信库，CANN 组件，原语/算法与 NCCL 高度对齐（AllReduce/AllGather/ReduceScatter/AlltoAll/Send/Recv + Ring/Mesh/RHD）；UB（Unified Bus/灵衢）=华为从物理层到事务层统一互联协议，替代 PCIe+NVLink+RoCE 拼接，全对等架构+URMA 内存语义+Jetty/TP Channel 双层状态 O(N+M) vs RoCE O(N·M)、64B 远程读取 500 ns vs RoCE 2186 ns（4.37×）；UB-Mesh nD-FullMesh 拓扑 8192 NPU、单 lane 118 Gbps 以规模补单 lane 带宽；C-AQM 近零队列拥塞控制；HCCL_OP_RETRY_ENABLE 算子级重执行 L0/L1/L2 ~95% 成功率；两个 UB 误区（Unified Bus≠Unified Buffer、UB≠HCCS）；HCCS→UB 演进路线 910/920→950）
+
+## 七、AI基础设施与性能工程 / Ray 执行与资源调度
 
 ### [[Ray与分布式调度]]
 
 - [[Ray与分布式调度]] — 各个 actor 之间怎么传递信息？需要传递信息吗？主控是怎么控制各个 actor 的？（Ray 负责远程调度，张量和元数据通路随框架及后端变化）
 - [[Ray与分布式调度]] — 这里能展开讲讲吗 verl 的代码在 ray_trainer.py（保留历史入口，另列 verl v0.10.0 的 TaskRunnerV1、Trainer 与 TransferQueue）
 
-### [[Ray调试手段]]（新建笔记）
+### [[placement group]]
+
+- [[placement group]] — 两个 4 卡 actor 分占两个 8 卡节点，怎么排查？检查 PG 和逐节点余量。需要同机时把两个 bundle 放进同一个 STRICT_PACK 组并分别绑定。同一资源池可以有多个 PG。
+
+## 七、AI基础设施与性能工程 / Ray 调试与阻塞排查
+
+### [[Ray调试手段]]
 
 - [[Ray调试手段]] — 调试手段新建一章节吧 可以联网 ray debugger？（**新建型**：五层工具链——①Ray Dashboard(`8265` Web UI，Overview/Cluster/Jobs/Logs/Metrics/Events/Serve view) ②Ray Distributed Debugger(2026-04 GA VSCode 扩展，跨 actor 交互式断点 attach) ③ray timeline(Chrome tracing/Perfetto 看调度排队/搬运/exec 时序) ④ray list state APIs(`ray list actors/tasks/nodes/cluster-events` CLI) ⑤代码级 `ray.get(timeout)` + RayTaskError/GetTimeoutError 异常；调度延迟公式各项对应工具；verl RLHF 调试 5 步流程；与 torch profiler/nsys 四层分工表；8 条误区；来源 Anyscale blog 2026-04/05、Ray docs 2.55/2.56）
 
@@ -408,56 +463,3 @@
 
 - [[actor deadlock]] — 细说一下规避方法（**行内型**：六种规避——①避免循环依赖/无环 DAG ②single-controller 主控编排消除多主控互等 ③async actor `max_concurrency>1` 线程池并发破死锁 ④不要嵌套 `ray.get`/future 直接传递不阻塞 ⑤`ray.get(timeout)` + 超时熔断 ⑥callback/continuation `.continue_with` 不等返回 ⑦watchdog 周期性健康探测自愈；每条含机制/代码/适用场景/RLHF 落点；优先级口诀"无环>单主控>异步>非阻塞>超时>回调>看门狗"）
 - [[actor deadlock]] — `max_concurrency` 是什么意思？（**行内型**：Ray actor 并发度参数，决定同一 actor 同时能跑几个方法调用；默认 1 串行保证状态一致但易死锁/低吞吐；设 N 配 N 线程池并发执行，循环等待被打破不死锁但并发改状态须自己加锁、一致性责任从 Ray 转开发者；取值表（训练 actor 1/推理 10-100/编排 1/需响应回调 >1）；更优解是 asyncio actor 协程并发不阻塞又不数据竞争；RLHF 推理常调大训练保默认，verl single-controller 无环设计使大多数 actor 不需调大）
-
----
-
-## 十、性能分析与系统优化 / GPU性能
-
-### [[memory bandwidth]]
-
-- [[memory bandwidth]] — 联网查询一下 HBM 规格表正确性（**行内型+联网**：原表四行(V100 900/A100 2039/H100 3350/H200 4800)全部正确，来源 NVIDIA 官方 datasheet；订正=A100 应区分 40GB(1555 GB/s)/80GB(2039 GB/s)；2025 新增 Blackwell 应补入——B200 192GB HBM3e 8.0TB/s、B300 288GB HBM3e 8.0TB/s、NVLink 1.8TB/s；2026-07-12 核实；带宽墙从 A100 2039→B200 8000 GB/s，7B decode 理论上限 145→571 tokens/s 但仍 memory-bound 因算术强度 I=2 不变）
-
----
-
-## 七、分布式系统与并行计算 / 通信机制
-
-### [[all-reduce]]
-
-- [[all-reduce]] — 普通信号适合用 all-reduce 传递吗？性能影响如何？（**行内型**：不适合——all-reduce 是"大块张量归约"原语非"传消息"原语；语义不对(归约抹原值,要原值用 broadcast)、性能浪费(小消息 launch 开销 10-100μs 主导,大炮打蚊子)、同步过重(集合通信自带 barrier 绑架异步)、NCCL 只管 GPU tensor CPU 信号该走 gloo/Ray；正确做法表=状态用 broadcast/点对点用 send-recv/CPU 用 gloo·Ray·RPC/指标聚合才用 all-reduce；口诀"要原值用 broadcast,要归约用 all-reduce"）
-
-## 十三、GPU 架构与 CUDA 编程 / CUTLASS
-
-### [[CUTLASS与GEMM]]
-
-- [[CUTLASS与GEMM]] — 什么是GEMM？（**行内型**：GEMM=GEneral Matrix Multiply，BLAS Level 3 的 `xGEMM`（SGEMM/DGEMM/HGEMM），标准形式 $C=\alpha AB+\beta C$，带 alpha/beta 的 fused multiply-add 而非单纯 $C=AB$；LLM ~70% FLOP 在 GEMM（QKV/O 投影、FFN MLP、logits），算术强度 $I\approx 2M$ 是 compute-bound 典范（[[Roofline模型]]）；三层加速=tiling 进 smem + double buffer 流水 + epilogue 融合，正是 CUTLASS 模板化的事；`torch.mm`=β=0，`torch.addmm`=完整 xGEMM，内部走 cuBLAS（内核源自 CUTLASS）；四误区——以为只有 C=AB 漏 α/β、混 elementwise 与 reduce、混 GEMM 与 cuBLAS、把 grouped GEMM 当多次普通 GEMM）
-
----
-
-## 十三、GPU 架构与 CUDA 编程 / GPU执行模型与内存层级
-
-### [[GPU执行模型]]
-
-- [[GPU执行模型]] — kernel 和执行模型是什么关系？launch 开销 ~2-5 μs 对吗？（**行内型**：①kernel=你写的 GPU 函数 + `<<<grid, block>>>` launch 配置，执行模型=硬件按 grid→block→warp→SIMT 把这个 kernel 跑起来的抽象机制，两者是"被运行的程序 vs 运行它的机制"关系；本笔记 §3.5 kernel launch 到执行的链路就是把两者串起来；②数字偏乐观——driver API 最薄 ~2-5μs、runtime API `<<<>>>` 默认 ~3-10μs、Windows WDDM 模式 ~20-50μs，生产常见 3-10μs；③5μs 花在参数打包(~0.5-1μs)+runtime→driver 跳转(~1-2μs)+driver 写命令队列 doorbell(~1-2μs)+GPU front-end 取指 block 分发(~1-2μs)，CPU 写完队列就返回(async)≠GPU 启动延迟；④小 kernel 被 launch 开销吃掉→用 CUDA Graph capture / fused kernel 治；⑤一句话=吞吐优先执行模型的固有代价，大 kernel 摊平可忽略小 kernel 暴露）
-
-## 十三、GPU 架构与 CUDA 编程 / CUDA stream与event
-
-### [[异步memcpy与pinned memory]]
-
-- [[异步memcpy与pinned memory]] — data loader 是什么？（**行内型**：PyTorch/框架的训练数据迭代器——把 Dataset 按 batch_size/shuffle/num_workers/pin_memory/collate_fn 自动切成一批批 batch 喂训练循环，并把"取样本+拼 batch+拷到 GPU"放到后台 worker 与 GPU 计算并发藏延迟；关键参数表(num_workers/pin_memory/drop_last/collate_fn/prefetch_factor)；与本笔记关系=它是 pinned+async 的用户层入口，三件套=num_workers>0 + pin_memory=True + .to('cuda', non_blocking=True) 缺一不可；四误区——pin_memory 单独不快要 worker 配、num_workers 不是越多越好挤 RAM、DataLoader 还管 shuffle+collate+padding+DistributedSampler 不只取数据、推理也用 DataLoader；LLM 训练数据管线 Arrow/Parquet→tokenize→IterableDataset→DataLoader→non_blocking .to('cuda)→与 forward 并发，pipeline bottleneck 时 GPU 利用率 95%→60%）
-## 十六、推理引擎源码 / PagedAttention
-
-### [[PagedAttention]]
-
-- [[PagedAttention]] — "在线（online）softmax"的"在线"体现在哪里？没看明白（**行内型**：online=算法术语 online algorithm，指数据流式逐块到来 + running 状态(m/l/acc)增量更新 + 单遍完成，区别传统"先扫一遍求全局 max 再扫一遍加权求和"的两遍扫描；动机=block 物理不连续只能逐块循环 + 数值稳定必须减 max 又不能两遍扫 → running max 把两遍合一；2 block × 2 score 小例子逐步推导 running 量演化，与传统全局 max 结果严格等价(36.36)只差访存遍数；与 [[FlashAttention|Flash Attention]] 同源；4 误区含"online 不是在线推理/在线训练""不是近似是精确""先求 max 和 running max 结果相同差访存""漏 e^(m_old-m_new) rescale 会错"）
-
----
-
-## 十七、RL 训推一体框架 / trainer 与 rollout
-
-### [[verl-SpeCo]]
-
-- [[verl-SpeCo]] — 什么是 verl-speco？投机解码在 RL 训练里怎么用（**新建型+联网**：verl-SpeCo=verl 上的轻量 drafter 协同训练 overlay(SpeCo=Speculative Co-training)，把 [[speculative decoding]] 的 draft model 训练嵌入 RL 循环——三个 hook：Collect(rollout/old-logprob pass 存 target hidden states) / Train(策略 update 后同 GPU 训 drafter 10 步 lr 1e-5) / Publish(随策略 weight sync 热更新到 rollout 引擎+清 KV cache)。动机=RL 每步更新 policy → 静态 drafter 模仿的旧 checkpoint 过时 → acceptance α 掉 → τ 掉 → 加速萎缩(α 0.9→0.85 就丢 10% 速度)；rollout 占 RL 训练 70% 时间。关键洞察=drafter 训练数据(hidden states + target 下 token 分布)RL 循环本就在 old-logprob pass 算了然后扔掉，且 spec decode 无损所以训 drafter 不 bias RL。hidden states 两来源=vLLM 只能用 old-logprob pass、SGLang 可用生成时但 pre-norm 与训练 post-norm 不一致须声明。各 drafter loss：DFlash 块位置指数衰减权重 CE、EAGLE-3 复制 lm_head 算教师分布 CE、DSpark 0.1 CE+0.9 L1(直接缩小 ‖q-p‖₁ 提 acceptance)。支持 EAGLE-1/2/3、DFlash、DFlash2、DSpark、Domino、P-EAGLE，vLLM+SGLang，GPU+Ascend NPU。benchmark=Qwen3-8B+EAGLE-3 Ascend NPU 100 步 GRPO，rollout 快 ~20%、端到端快 ~11% 无 accuracy 回归(远小于 serving 4.4× 因含开销/大 batch/单链 3 token/生成只占四阶段之一)。对比 slime/Miles(joint MTP 仅自带 MTP 模型、最简 0 步滞后)、SpecForge(disaggregated 独立 GPU 训 drafter 从 live server 抓 hidden states)。来源 verl-SpeCo GitHub/verl blog 2026-08/Vincent Zhong 2026-10/verl PR#5925 2026-11-04 核实）
-
----
-
-相关: [[整体目录]]、[[整体目录#1. 张量与自动微分|张量与自动微分]]、[[整体目录#2. 优化器|优化器]]、[[整体目录#3. 训练工程基础|训练工程基础]]、[[整体目录#4. Transformer基础|Transformer基础]]、[[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
