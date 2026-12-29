@@ -20,7 +20,7 @@
 
 ### 2.1 memory-bound 的普遍性
 
-算力增长快于带宽（§memory bandwidth 的剪刀差），ridge point 升（A100 ~153、H100 ~296 FLOP/Byte），越来越多 kernel 落在 memory-bound 区。LLM 推理 decode 是典型：每 token 读全部权重（14GB for 7B）算少（~28 GFLOP），$I=2 \ll 153$，严重 memory-bound。throughput 被带宽限（~145 tokens/s 理论上限）。这是 LLM 推理慢的根因。
+算力增长快于带宽（§memory bandwidth 的剪刀差），ridge point 升（A100 ~153、H100 ~296 FLOP/Byte），越来越多 kernel 落在 memory-bound 区。LLM 推理 decode 是典型：每 token 读全部权重（14GB for 7B）算少（~14 GFLOP），$I=1 \ll 153$，严重 memory-bound。throughput 被带宽限（~145 tokens/s 理论上限）。这是 LLM 推理慢的根因。
 
 ### 2.2 优化方向：减数据量
 
@@ -39,7 +39,7 @@ memory-bound kernel 的算力够用（数据供不上，算力闲置），加算
 
 ### 2.4 LLM 的 memory-bound 场景
 
-- **推理 decode**：batch 1，每 token 读权重算少，$I=2$，memory-bound。throughput = 2 × 2039 = 4 TFLOPS（远低于 312 算力）。优化：量化（提 $I$）、[[continuous batching]]（多请求复用权重，提 $I$ 到 $2B$）、[[prefix caching]]（省重复 prefix）。
+- **推理 decode**：batch 1，每 token 读权重算少，$I=1$，memory-bound。throughput = 1 × 2039 ≈ 2 TFLOPS（远低于 312 算力）。优化：量化（提 $I$）、[[continuous batching]]（多请求复用权重，提 $I$ 到 $B$）、[[prefix caching]]（省重复 prefix）。
 - **elementwise**（activation、scale、residual add）：每元素算 1 次、读 1 个，$I=1$，memory-bound。优化：kernel fusion（多 elementwise 合一，减中间 HBM 读写）。
 - **attention 小 batch**：QK^T、softmax、PV，中间结果大、读多算少，memory-bound。[[FlashAttention]] 的 tiling 优化。
 
@@ -129,12 +129,13 @@ int4（$D=3.5$GB）→ 4×。量化是 memory-bound LLM 推理最有效的优化
 
 ### 4.5 continuous batching 的 $I$ 提升
 
-batch 1 decode：$I=2$（读 14GB 算 28 GFLOP）。batch $B$：读 14GB（权重复用）算 $28B$ GFLOP，$I = 2B$。
+batch 1 decode：$I=1$（读 14GB 算 14 GFLOP）。batch $B$：读 14GB（权重复用）算 $14B$ GFLOP，$I = B$。
 
-- $B=64$：$I=128$，仍 < 153 → memory-bound 但 throughput 升 64×。
-- $B=128$：$I=256 > 153$ → 转向 compute-bound。
+- $B=64$：$I=64 < 153$ → 仍 memory-bound，但一次权重读取摊给 64 个 token，总吞吐升 64×。
+- $B=128$：$I=128 < 153$ → 仍 memory-bound（已接近转折点）。
+- 转折点 $B \approx 153$（= A100 ridge point $312/2039$），超过后 decode 转 compute-bound。
 
-[[continuous batching]] 把 $I$ 从 2 提到 $2B$，是 memory-bound 优化的核心。
+[[continuous batching]] 把 $I$ 从 1 提到 $B$，是 memory-bound 优化的核心。
 
 
 ## 5. 代码示例（可选
@@ -195,7 +196,7 @@ print(f'  (加算力不提 memory-bound throughput, 带宽是瓶颈)')
 > memory-bound kernel 的 throughput $= I \cdot \text{BW} \cdot U_{\text{bw}}$。$U_{\text{bw}}$ 低（访问模式差）时 throughput 远低于 $I \cdot \text{BW}$。需 coalesced/避免 bank conflict 把 $U_{\text{bw}}$ 提到 >80%。
 
 > [!warning] 误区 4：LLM 全程 memory-bound
-> 不是。decode（小 batch）memory-bound，但 prefill（大 batch）和训练（大 batch）compute-bound。同模型不同阶段不同瓶颈。continuous batching 把 decode 的 $I$ 提到 $2B$，大 B 时转 compute-bound。
+> 不是。decode（小 batch）memory-bound，但 prefill（大 batch）和训练（大 batch）compute-bound。同模型不同阶段不同瓶颈。continuous batching 把 decode 的 $I$ 提到 $B$，B 超过 ridge point（A100 约 153）后转 compute-bound。
 
 > [!warning] 误区 5：量化只减显存
 > 量化减显存（存放），但 memory-bound 推理的更大收益是**减带宽**（读取快），throughput 升。显存是静态，带宽是动态性能。memory-bound 场景量化的带宽收益 > 显存收益。
@@ -213,7 +214,7 @@ print(f'  (加算力不提 memory-bound throughput, 带宽是瓶颈)')
 ### 8.2 LLM decode 的优化栈
 
 - **量化**：fp16→int8/int4，减数据量 2-4×。
-- **[[continuous batching]]**：多请求复用权重，$I$ 从 2 提到 $2B$。
+- **[[continuous batching]]**：多请求复用权重，$I$ 从 1 提到 $B$。
 - **[[prefix caching]]**：重复 prefix 的 KV 留 L2/内存，不重算。
 - **[[FlashAttention]]**：attention 的 HBM 访问减。
 - **speculative decoding**：draft 生成多 token 一次验证，摊权重读取。

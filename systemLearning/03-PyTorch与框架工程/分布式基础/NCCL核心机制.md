@@ -153,8 +153,8 @@ $$
 
 ### 4.2 all-gather / reduce-scatter 通信量
 
-- **all-gather**：每 rank 发自己那 $M/N$、收其他 $N-1$ 段共 $M$，总 $M$ per rank；
-- **reduce-scatter**：每 rank 发全量 $M$ 给环上累加、最后收自己负责段的和 $M/N$，总 $M$ per rank。
+- **all-gather**：每 rank 累计发 $\frac{N-1}{N}M\approx M$（环上 N-1 步、每步发一段 M/N——只发一段是**每步**的量，不是总量）、收 $\frac{N-1}{N}M\approx M$；
+- **reduce-scatter**：每 rank 累计发 $\frac{N-1}{N}M\approx M$、收 $M/N$（自己负责的那段）。
 
 FSDP 每 step：all-gather 参数（$M$）+ reduce-scatter 梯度（$M$）= $2M$，与 DDP 的 all-reduce $2M$ 相当，但分片后峰值显存大降（见 [[Fully Sharded Data Parallel|FSDP]] §4）。
 
@@ -168,13 +168,15 @@ FSDP 每 step：all-gather 参数（$M$）+ reduce-scatter 梯度（$M$）= $2M$
 
 | 链路 | 单向带宽 | 8GB 梯度 all-reduce 理论时延 |
 |---|---|---|
-| NVLink（Hopper） | ~300 GB/s | ~27 ms |
-| NVLink（A100） | ~200 GB/s | ~40 ms |
-| PCIe Gen4 x16 | ~32 GB/s | ~250 ms |
-| IB 400Gbps + GPUDirect RDMA | ~50 GB/s | ~160 ms |
-| IB 200Gbps | ~25 GB/s | ~320 ms |
-| 以太网 100Gbps | ~12 GB/s | ~680 ms |
-| TCP socket（无 IB） | ~数 GB/s | 数秒 |
+| NVLink（Hopper） | ~300 GB/s | ~53 ms |
+| NVLink（A100） | ~200 GB/s | ~80 ms |
+| PCIe Gen4 x16 | ~32 GB/s | ~500 ms |
+| IB 400Gbps + GPUDirect RDMA | ~50 GB/s | ~320 ms |
+| IB 200Gbps | ~25 GB/s | ~640 ms |
+| 以太网 100Gbps | ~12 GB/s | ~1.3 s |
+| TCP socket（无 IB） | ~数 GB/s | 数秒以上 |
+
+时延按 §4.1 公式 $\frac{2(N-1)}{N}\cdot\frac{M}{B}$ 取 $N\gg1$ 极限 $\frac{2M}{B}$ 计算（ring 两阶段各传一遍，不是单程 $\frac{M}{B}$；$N=8$ 时为 $\frac{1.75M}{B}$，略小）。
 
 这就是为什么"有 NVLink 就别跨节点 TP""跨机必须 IB+GPUDirect RDMA"。
 
@@ -207,11 +209,12 @@ s = torch.randn(10_000_000, device="cuda").sum()    # 模拟计算
 work.wait()                                          # 等通信完成
 if rank == 0: print("async all-reduce + overlap OK")
 
-# 机制⑤ 全套原语
+# 机制⑤ 全套原语（输入/输出列表长度须 = world_size）
 g = torch.randn(5_000_000, device="cuda")
-dist.all_gather([g], g)                              # all-gather(FSDP 用)
-rs = torch.empty_like(g)
-dist.reduce_scatter([rs], [g])                       # reduce-scatter(ZeRO 用)
+gathered = [torch.empty_like(g) for _ in range(world)]   # all-gather 输出列表长度须 = world_size
+dist.all_gather(gathered, g)                             # all-gather(FSDP 用)
+rs = torch.empty(5_000_000 // world, device="cuda")      # 输出 = 输入/world_size
+dist.reduce_scatter_tensor(rs, g)                        # reduce-scatter(ZeRO 用):各 rank 全量求和后按段分发
 if rank == 0: print("all-gather / reduce-scatter OK")
 
 dist.destroy_process_group()

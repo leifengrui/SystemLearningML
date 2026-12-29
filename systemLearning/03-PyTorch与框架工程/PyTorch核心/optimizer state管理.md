@@ -130,10 +130,10 @@ opt.state        # defaultdict, 键是 Parameter 对象，值是 dict
 
 > [!tip] LLM 训练显存账（"4P"经验公式）
 > 混合精度训练（bf16 参数+bf16 梯度+fp32 master+fp32 AdamW 状态）大致：
-> - 参数 bf16: $2P$（或 fp32 master: $4P$）
+> - 参数 bf16: $2P$；fp32 master: $4P$（混合精度下两者并存，见 §8.1）
 > - 梯度 bf16: $2P$
 > - AdamW 状态 fp32: $8P$（$m$ $4P$ + $v$ $4P$）
-> - 合计 ≈ $12P$ 左右（含 master 与激活则更多）。优化器状态占大头 → [[Fully Sharded Data Parallel|FSDP]]/[[ZeRO (DeepSpeed)|ZeRO]] 把它分片到多卡。详见 [[整体目录#34. 显存结构|显存结构]]/[[ZeRO (DeepSpeed)|ZeRO]]。
+> - 合计：**含 fp32 master $\approx 16P$ + 激活**（统一口径，见 §8.1）；不含 master 的下界也至少 $12P$。优化器状态占大头 → [[Fully Sharded Data Parallel|FSDP]]/[[ZeRO (DeepSpeed)|ZeRO]] 把它分片到多卡。详见 [[整体目录#34. 显存结构|显存结构]]/[[ZeRO (DeepSpeed)|ZeRO]]。
 
 ### 3.4 `param_groups` 与分组
 
@@ -268,7 +268,7 @@ print("groups:", [(g["lr"], g["weight_decay"]) for g in opt3.param_groups])
 > 3. **改了 `model.parameters()` 顺序再加载** → `state_dict` 整数索引错位，$m,v$ 灌到错参数。
 > 4. **以为 `zero_grad` 会清优化器状态** → 不会，它只清 `param.grad`；$m,v$ 是长期复用的。
 > 5. **新增层后用旧 optimizer ckpt** → 新参数没有对应 state，`load_state_dict` 会静默忽略（这些参数按"无状态"从 0 步开始，bias correction 退化）。
-> 6. **显存估算漏算 optimizer state** → 以为 fp32 模型只要 $4P$，实际 AdamW 训练要 $4P+4P+8P+\cdots$，常被低估一个量级。
+> 6. **显存估算漏算 optimizer state** → 以为 fp32 模型只要 $4P$，实际混合精度 AdamW 训练含 master 要 $\approx16P$（master $4P$ + bf16 参数/梯度各 $2P$ + $m,v$ 各 $4P$，见 §8.1），不含 master 的下界也有 $12P$，常被低估一个量级。
 > 7. **`set_to_none=True` vs `False`**：True 省显存且下次 backward 重新分配；False 置 0 保留张量。现代默认 True。
 > 8. **梯度累积后忘记 `zero_grad`** → 下一批梯度叠到旧的，等效 batch 翻倍、loss 翻倍。
 
@@ -285,7 +285,7 @@ print("groups:", [(g["lr"], g["weight_decay"]) for g in opt3.param_groups])
 | Adam $v$ | fp32 | $4P$ |
 | 激活 | bf16 | 与序列长度/层数相关 |
 
-合计 ≈ $16P$ + 激活。优化器状态（$8P$）几乎占一半，这是 [[Fully Sharded Data Parallel|FSDP]] 优先分片 optimizer state 的原因（对应 ZeRO-1）。
+合计 ≈ $16P$ + 激活（**全库统一口径：含 fp32 master $16P$；不含 master 的 $12P$ 是下界**）。优化器状态（$8P$）几乎占一半，这是 [[Fully Sharded Data Parallel|FSDP]] 优先分片 optimizer state 的原因（对应 ZeRO-1）。
 
 ### 8.2 ZeRO 三级分片
 

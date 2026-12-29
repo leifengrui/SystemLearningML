@@ -32,12 +32,12 @@ $$
 |---|---|---|
 | 每步 $K/V$ 投影 | $O(t \cdot d)$（全部历史） | $O(1 \cdot d)$（仅当前） |
 | $n$ 步总投影 | $\sum_{t=1}^{n} t = O(n^2)$ | $O(n)$ |
-| 每步 attention scores | $O(t \cdot d)$（query 对全部 key） | 同左（无法省） |
-| $n$ 步总 attention | $O(n^2)$ | $O(n^2)$ |
+| 每步 attention scores | $O(t^2 \cdot d)$（重算全部 $t$ 个 query，各对 $\le$ 自身位置的历史 key） | $O(t \cdot d)$（仅当前 query 对全部 key） |
+| $n$ 步总 attention | $\sum_{t=1}^{n} t^2 = O(n^3 \cdot d)$ | $O(n^2 \cdot d)$ |
 | **显存** | 低（不存历史） | **高**（存全部历史 $K/V$） |
 
 > [!tip] KV cache 省的是"投影重算"，省不掉"attention 本身"
-> attention scores $Q K^\top$ 每步仍要对全部历史 key 算（新 query 要看所有旧 key），这部分 $O(n^2)$ 是 attention 机制固有的，cache 无法消除。**KV cache 用显存换的是"重复的 $W_K, W_V$ 线性投影计算"**。所以长序列下 attention 的 $O(n^2)$ 计算（[[FlashAttention]] 优化）和 KV cache 的 $O(n)$ 显存是两个并行的瓶颈。
+> attention scores $Q K^\top$ 每步仍要对全部历史 key 算（新 query 要看所有旧 key），这部分 $O(n^2 d)$ 是 attention 机制固有的，cache 无法消除（它只把每步"重算全部 query"降为"只算新 query"）。**KV cache 用显存换的是"重复的 $W_K, W_V$ 线性投影计算"**。所以长序列下 attention 的 $O(n^2)$ 计算（[[FlashAttention]] 优化）和 KV cache 的 $O(n)$ 显存是两个并行的瓶颈。
 
 ### 2.2 没有它会怎样
 
@@ -486,7 +486,7 @@ block table:        → 物理block#5  → #2  → #9  → #1
 
 ### 8.2 KV cache 与带宽瓶颈（decode 阶段）
 
-decode 每步只算 1 个 token 的 forward（计算量极小），但要**读整个 KV cache**进 SRAM 算 attention。对 7B 模型 batch=1，每步读 ~1GB cache → 受 HBM 带宽限制（A100 1.5TB/s → 约 1.5ms/token → ~660 tok/s 上限，实际更低）。这是 decode 阶段 [[GPU utilization]] 低、必须靠 [[continuous batching]] 凑大 batch 提升带宽利用率的根因。
+decode 每步只算 1 个 token 的 forward（计算量极小），但每步要**读权重 + 整个 KV cache**进 SRAM 算 attention。对 7B 模型 batch=1：权重 14 GB（7B×FP16）每步都要读，加 ~1 GB cache → 共 ~15 GB/步。A100 HBM 1.5TB/s：$15\,\text{GB}/1.5\,\text{TB/s}\approx10$ ms/token → **~100 tok/s 上限**（仅 cache 一项是 $1/1.5\approx0.67$ ms，不是 1.5 ms；权重读取才是 batch=1 decode 的主项，同口径算例见 [[投机解码原论文精读]]）。这是 decode 阶段 [[GPU utilization]] 低、必须靠 [[continuous batching]] 凑大 batch 摊薄权重读取、提升带宽利用率的根因。
 
 ### 8.3 KV 量化与 offload
 

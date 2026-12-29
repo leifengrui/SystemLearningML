@@ -94,8 +94,9 @@ V2 优化长序列（split-K 把 block 并行度提），减 decode 的尾延迟
 ### 3.6 按需分配 block
 
 ```
-请求 A prefill 100 token -> 需 ceil(100/16)=7 block
-请求 A decode 到 101 -> 需第 8 个 block (第 7 block 满 16, 新 token 需新 block)
+请求 A prefill 100 token -> 6 个满块 (token 0-95) + 第 7 块装 4 个 (token 96-99)
+请求 A decode 第 101 个 token -> 仍落第 7 块 (还剩 12 空位), 不需新块
+生成到 token 序号 112 (0 基, 即第 113 个) 第 7 块才满, 需第 8 个 block
 block manager 从 free list 给 block, 记入 A 的 block table
 请求 A 结束 -> block 回收 free list
 ```

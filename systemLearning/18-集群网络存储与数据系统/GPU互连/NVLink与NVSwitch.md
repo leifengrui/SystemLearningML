@@ -53,10 +53,10 @@ NVLink 是**点对点**串行链路,单 GPU 的 NVLink 引脚数有限(P100 4 li
 
 ### 3.2 NVSwitch:NVLink 的 crossbar
 
-- **DGX-1(V100)** 用混合拓扑:6 NVLink × 部分 GPU 两两直连,**不是全连接**(每对 GPU 只有 2-6 NVLink,带宽不均)。
-- **DGX A100/H100** 引入 **NVSwitch 芯片**:8 GPU 各 12(A100)/18(H100) link 全打到 6 颗 NVSwitch,NVSwitch 片上 crossbar 让**任意两 GPU 间聚合到全部 link 带宽**(A100 600、H100 900 GB/s),**全连接无空洞**。
-- **NVSwitch 3.0(H100)**:36 路 NVLink 4.0 端口,总交换容量 1.8 TB/s(注意:这是"对外总端口带宽",非单对带宽);每颗 NVSwitch 接所有 8 GPU。
-- **第四代 NVSwitch(Blackwell)**:集成到同一 baseboard,B200 18 NVLink 全连,机内全连接无独立 NVSwitch 芯片(SXM baseboard 集成)。
+- **DGX-1(V100)** 用混合拓扑:6 NVLink × 部分 GPU 两两直连,**不是全连接**(每对 GPU 只有 2-6 NVLink,带宽不均)。NVSwitch 芯片首次出现在 **DGX-2**(V100,一代 NVSwitch:18 端口 × 50 GB/s,16 卡全连接用 12 颗)。
+- **DGX A100/H100**(二代/三代 NVSwitch):8 GPU 各 12(A100)/18(H100) link 全打到 6(A100)/4(H100) 颗 NVSwitch,NVSwitch 片上 crossbar 让**任意两 GPU 间聚合到全部 link 带宽**(A100 600、H100 900 GB/s),**全连接无空洞**。
+- **NVSwitch 三代(H100)**:64 路 NVLink 4.0 端口,总交换容量 3.2 TB/s(注意:这是"对外总端口带宽",非单对带宽);DGX H100 用 4 颗,每 GPU 18 link 分散打到 4 颗。
+- **第四代 NVSwitch / NVLink Switch(Blackwell)**:HGX B200 baseboard 上**仍有 4 颗 NVSwitch 芯片**实现机内 8 卡全连接(NVLink 5.0,1.8 TB/s/GPU);GB200 NVL72 则用 9 个**独立 NVLink Switch tray**(每 tray 2 颗 NVSwitch5 ASIC)把 72 卡全连接。
 
 ### 3.3 NVSwitch domain 与跨机
 
@@ -102,7 +102,7 @@ $$
 
 ### 4.3 全连接所需 NVSwitch 端口数
 
-8 卡全连接,每 GPU 有 $L$ link,需把这些 link 全打到 NVSwitch。NVSwitch 需 $\ge 8L$ 个 NVLink 端口(每 GPU $L$ 条上 NVSwitch)。A100: $8\times12=96$ 端口 → 用 6 颗 16-port NVSwitch? 实际 DGX A100 用 6 颗 NVSwitch 3.0,每颗 18 端口(实际每 GPU 每 NVSwitch 分到 2 link × 6 = 12 ✓)。逻辑:$L=12$ 拆成 6 组各 2 link,每组打 1 颗 NVSwitch,每颗 NVSwitch 接 8 GPU × 2 link = 16 端口。$C_8^2=28$ 对中每对在某颗 NVSwitch 上有 2 link 通路,6 颗 NVSwitch 全覆盖且每对 12 link 全打通。
+8 卡全连接,每 GPU 有 $L$ link,需把这些 link 全打到 NVSwitch。NVSwitch 需 $\ge 8L$ 个 NVLink 端口(每 GPU $L$ 条上 NVSwitch)。A100: $8\times12=96$ link → DGX A100 用 6 颗二代 NVSwitch(每颗 36 个 NVLink 3.0 端口,实际每颗只接 8 GPU × 2 link = 16 端口,余量备用)。逻辑:$L=12$ 拆成 6 组各 2 link,每组打 1 颗 NVSwitch,每颗 NVSwitch 接 8 GPU × 2 link = 16 端口。$C_8^2=28$ 对中每对在某颗 NVSwitch 上有 2 link 通路,6 颗 NVSwitch 全覆盖且每对 12 link 全打通。
 
 ### 4.4 TP all-reduce 时间(NVLink 打满)
 
@@ -115,10 +115,12 @@ $$
 A100 TP8,$M=768$ MB(一层激活),$B_{\text{dir}}=300$ GB/s,$\alpha=1.5\mu s$:
 
 $$
-T \approx 1.5 + \frac{14}{8}\cdot\frac{768}{300}\times10^3\mu s \approx 1.5 + 448 = 450\,\mu s
+T \approx 1.5 + \frac{14}{8}\cdot\frac{768}{300}\times10^3\mu s \approx 1.5 + 4480 \approx 4480\,\mu s \approx 4.48\,ms
 $$
 
-同数据 PCIe Gen4($B_{\text{dir}}=31.5$, $\alpha=6$):$T\approx 6 + 1.75\times 24381 \approx 42673\mu s$ ≈ 95× 慢。这就是 TP 必须用 NVLink 的量化依据。
+（易错点:768 MB ÷ 300 GB/s = 2560 μs,再乘 $\frac{2(N-1)}{N}=\frac{14}{8}=1.75$ 得 4480 μs——是 4.48 ms 量级,不是 448 μs,别丢 10×。）
+
+同数据 PCIe Gen4($B_{\text{dir}}=31.5$, $\alpha=6$):$T\approx 6 + 1.75\times 24381 \approx 42673\mu s$ ≈ 9.5× 慢（$42673/4480\approx 9.5$）。这就是 TP 必须用 NVLink 的量化依据。
 
 
 ## 5. 代码示例
@@ -188,13 +190,12 @@ NCCL_DEBUG=INFO ./all_reduce_perf ... 2>&1 | grep -E "Channel|via|NV"
 
 | NVSwitch 代 | 配套 GPU | 端口/带宽 | 平台 |
 |---|---|---|---|
-| NVSwitch 1.0 | V100 | 18 端口 × 50 GB/s | DGX-1 |
-| NVSwitch 2.0 | —— | —— | (跳过,A100 直接 3.0) |
-| NVSwitch 3.0 | A100 | 36 端口 NVLink 3.0,1.8 TB/s 交换容量 | DGX A100,6 颗 |
-| NVSwitch 4.0 | H100 | 64 端口 NVLink 4.0,3.2 TB/s | DGX H100,4 颗(集成) |
-| NVSwitch 5.0 / NVLink Switch | Blackwell | NVLink-Network,跨机柜 | GB200 NVL72 |
+| NVSwitch 一代 | V100 | 18 端口 × 50 GB/s | DGX-2,12 颗(16 卡全连接) |
+| NVSwitch 二代 | A100 | 36 端口 NVLink 3.0,1.8 TB/s 交换容量 | DGX A100,6 颗(每颗实接 16 端口) |
+| NVSwitch 三代 | H100 | 64 端口 NVLink 4.0,3.2 TB/s | DGX H100,4 颗 |
+| NVSwitch 四代 / NVLink Switch | Blackwell | NVLink 5,1.8 TB/s/GPU | HGX B200 baseboard 4 颗;GB200 NVL72 用 9 个独立 NVLink Switch tray(跨机柜) |
 
-> 端口与交换容量数为 NVIDIA 官方 NVSwitch datasheet / 产品页标称。NVSwitch 5.0/NVLink-Network 跨机柜规格随 NVL72/GB200 NVL576 等产品变化,**具体端口数以官方最新文档为准**。
+> 端口与交换容量数为 NVIDIA 官方 NVSwitch datasheet / 产品页标称。代际口径:**一代=DGX-2(Volta)、二代=A100、三代=H100(64 端口 3.2TB/s)、四代=Blackwell**——不存在"2.0 跳过"的说法。NVLink Switch 跨机柜(NVL72 之外如 NVL576 等)规格随产品变化,**具体端口数以官方最新文档为准**。
 
 ### 8.2 NVLink 单 link 物理层
 

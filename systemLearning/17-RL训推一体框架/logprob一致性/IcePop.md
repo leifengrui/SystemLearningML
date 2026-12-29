@@ -9,7 +9,7 @@
 
 ## 1. 一句话定义
 
-**IcePop** 是 Ring-1T 提出的 **token 级"训推概率比"双边 masking** 方法：对每个 token 算训练引擎与推理引擎在**同一旧权重 $\theta_{old}$** 下算出的概率比 $k=\pi_{\text{train}}(a;\theta_{old})/\pi_{\text{infer}}(a;\theta_{old})$，若 $k$ 落在 $[\alpha,\beta]$ 之外（训推分歧过大）就把该 token 的**梯度贡献置零**（mask=0），从而抑制 [[训推不一致]]（TIM）带来的噪声梯度，稳定 MoE/大模型 RL 训练。
+**IcePop** 是 Ring-1T 提出的 **token 级"训推概率比"双边截断 IS 权重**方法：对每个 token 算训练引擎与推理引擎在**同一旧权重 $\theta_{old}$** 下算出的概率比 $k=\pi_{\text{train}}(a;\theta_{old})/\pi_{\text{infer}}(a;\theta_{old})$，若 $k$ 落在 $[\alpha,\beta]$ 之外（训推分歧过大）就把该 token 的**梯度贡献置零**，区间内的 token 保留权重 $k$ 本身作 IS 校正（非纯 1/0 门控，见 §3.2），从而抑制 [[训推不一致]]（TIM）带来的噪声梯度，稳定 MoE/大模型 RL 训练。
 
 > [!note] 关键区分
 > IcePop 作用在**训推概率比 $k$**（衡量两套引擎的数值分歧），**不是** PPO 的 importance ratio $r_{i,t}=\pi_\theta/\pi_{\theta_{old}}$（衡量权重更新）。两套 ratio 正交：$k$ 管"同权重下引擎算得准不准"，$r$ 管"权重动没动"。详见 [[rollout train reference logprob一致性]] §3.7。
@@ -46,19 +46,20 @@ $$k=\frac{\pi_{\text{train}}(a;\theta_{old})}{\pi_{\text{infer}}(a;\theta_{old})
 
 $$M(k;\alpha,\beta)=\begin{cases}k,& k\in[\alpha,\beta]\\0,&\text{otherwise}\end{cases}$$
 
-- $\alpha=0.5,\ \beta=5.0$（Ring-1T 默认）：训推概率比在 $[0.5,5]$ 内的 token 保留，超出则梯度置零
+- $\alpha=0.5,\ \beta=5.0$（Ring-1T 默认）：训推概率比在 $[0.5,5]$ 内的 token 保留**权重 $k$ 本身**（IS 校正），超出则置零（梯度丢弃）
 - 双边 = 既截"训远大于推"（$k>\beta$）也截"训远小于推"（$k<\alpha$）
+- 区间内取 $k$ 本身而非取 1 的纯门控：论文原式（arXiv:2510.18855）与 verl 实现同此——`rollout_is_threshold="0.5_5.0"`（lo_hi 字符串）走 `torch.where(in_range, w, 0)`，见 [[rollout correction与IS weight]] §3.3
 
 ### 3.3 IcePop 目标
 
-$$J_{\text{IcePop}}(\theta)=\mathbb{E}\left[\frac1G\sum_i\frac1{|y_i|}\sum_t\left[M\!\left(\frac{\pi_{\text{train}}(y_{i,t}|\cdot;\theta_{old})}{\pi_{\text{infer}}(y_{i,t}|\cdot;\theta_{old}};\alpha,\beta\right)\cdot\min\!\left(r_{i,t}\hat A_{i,t},\,\text{clip}(r_{i,t},1-\varepsilon,1+\varepsilon)\hat A_{i,t}\right)-\gamma D_{KL}(\pi_\theta\Vert\pi_{\text{ref}})\right]\right]$$
+$$J_{\text{IcePop}}(\theta)=\mathbb{E}\left[\frac1G\sum_i\frac1{|y_i|}\sum_t\left[M\!\left(\frac{\pi_{\text{train}}(y_{i,t}|\cdot;\theta_{old})}{\pi_{\text{infer}}(y_{i,t}|\cdot;\theta_{old})};\alpha,\beta\right)\cdot\min\!\left(r_{i,t}\hat A_{i,t},\,\text{clip}(r_{i,t},1-\varepsilon,1+\varepsilon)\hat A_{i,t}\right)-\gamma D_{KL}(\pi_\theta\Vert\pi_{\text{ref}})\right]\right]$$
 
 - $r_{i,t}=\pi_{\text{train}}(y_{i,t}|\cdot;\theta)/\pi_{\text{train}}(y_{i,t}|\cdot;\theta_{old})$：标准 PPO ratio（分子分母都出自训练引擎，无 TIM）
 - $M(\cdot)$ 乘在 PPO clip 项之前：训推分歧大的 token 整项被置零
 - Ring-1T 配置：$\gamma=0$（无 KL）、温度 1.0、480 prompts×8 rollouts/step、max_len 65536
 
 > [!tip] 为什么用 $M$ 乘 PPO 项而不是改 $\rho$
-> 若直接把 $\rho=\pi_\theta/\pi_{\text{infer}}$ 用训推混合比，会把引擎数值差混进策略更新信号。IcePop 只用训练引擎算的 $r$ 做策略更新，另用 $k$ 做"这个 token 该不该信"的 gate——把"可信度"与"策略梯度"解耦。
+> 若直接把 $\rho=\pi_\theta/\pi_{\text{infer}}$ 用训推混合比，会把引擎数值差混进策略更新信号。IcePop 只用训练引擎算的 $r$ 做策略更新，另用 $k$ 做"这个 token 信多少"的权重（区间内乘 $k$ 做 IS 校正、区间外置零）——把"可信度加权"与"策略梯度"解耦。
 
 ## 4. 数学原理 / 公式
 
@@ -94,12 +95,13 @@ Ring-1T 实测：默认 $[\alpha,\beta]=[0.5,5.0]$ 下只裁剪 **~1–2‰（0.
 ```python
 import torch
 
-def icepop_mask(k, alpha=0.5, beta=5.0):
-    """双边 token 级 ratio masking.
+def icepop_weight(k, alpha=0.5, beta=5.0):
+    """双边 token 级 IS 权重: M(k) = k·1[k∈[α,β]].
     k: (T,) 训推概率比 π_train/π_infer (同 θ_old)
-    返回 mask: (T,) ∈ {1, 0}（保留/置零梯度）
+    返回权重: (T,) 区间内 = 比率 k 本身 (IS 校正), 区间外 = 0 (梯度置零)
     """
-    return torch.where((k >= alpha) & (k <= beta), 1.0, 0.0)
+    in_range = (k >= alpha) & (k <= beta)
+    return torch.where(in_range, k, 0.0)
 
 # 模拟: θ 未动, 纯引擎数值差
 torch.manual_seed(0)
@@ -108,8 +110,9 @@ logp_train = torch.randn(T) * 2 - 5          # trainer 算的 logp
 tim_noise = torch.randn(T) * 0.3            # 引擎分歧 (MoE 路由边界 token 偏大)
 logp_infer = logp_train - tim_noise          # vLLM 算的 logp
 k = torch.exp(logp_train - logp_infer)       # 训推概率比
-mask = icepop_mask(k, alpha=0.5, beta=5.0)
-print(f"masking 比例: {(1-mask).mean():.4f} (期望 ~0.2%)")
+w = icepop_weight(k, alpha=0.5, beta=5.0)
+print(f"masking 比例: {(w == 0).float().mean():.4f} (期望 ~0.2%)")
+# 区间内 token 权重 = k 本身 (IS 校正, 与论文原式/verl lo_hi 实现一致), 区间外置零 (梯度丢弃)
 # 被裁的是 k 超出 [0.5,5] 的 token, 即训推分歧大的边界/路由跳变 token
 ```
 

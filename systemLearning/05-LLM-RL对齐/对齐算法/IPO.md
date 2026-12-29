@@ -18,7 +18,7 @@
 - 实践中 DPO 倾向把 $\log\frac{\pi_\theta(y_w)}{\pi_{\text{ref}}(y_w)}-\log\frac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}$ 推到很大，**margin 过大 → 过拟合偏好数据 → 泛化差**；
 - 这叫**概率过拟合**：BT 损失最优解在 $m\to\infty$，但实际偏好数据有噪声，不该无限推。
 
-IPO 的动机：**给 margin 一个有界 target**。用 squared loss $(m-\frac{1}{2\beta})^2$，当 $m=\frac{1}{2\beta}$ 时 loss=0、梯度=0，自然停。这等价于"偏好数据告诉我 chosen 比 rejected 好 $\frac{1}{2\beta}$ 这么多就够了，别再推了"。IPO 来自一个更一般的理论框架（IPS，Identity Preference Shift），把偏好优化看成在重参数化空间做回归，target 由 β 决定。
+IPO 的动机：**给 margin 一个有界 target**。用 squared loss $(m-\frac{1}{2\beta})^2$，当 $m=\frac{1}{2\beta}$ 时 loss=0、梯度=0，自然停。这等价于"margin 到 $\frac{1}{2\beta}$ 就够了，别再推了"（该 target 由 KL 约束最优解推导而来，见 §3.3/§4.1）。IPO 来自 Azar et al. 2023 更一般的理论框架 **ΨPO（Ψ-Preference Optimization）**，IPO 是取 Ψ 为恒等映射（Identity）的特例，把偏好优化看成在重参数化空间做回归。
 
 ## 3. 核心概念详解
 
@@ -39,14 +39,19 @@ $$
 \mathcal{L}_{\text{IPO}}=\bigl(\underbrace{\log\tfrac{\pi_\theta(y_w)}{\pi_{\text{ref}}(y_w)}-\log\tfrac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}}_{\text{log-ratio 差 }m'}-\underbrace{\tfrac{1}{2\beta}}_{\text{target}}\bigr)^2
 $$
 
-- **target margin** $\frac{1}{2\beta}$：偏好数据暗示的"理想 log-ratio 差"；
+- **target margin** $\frac{1}{2\beta}$：由 KL 约束最优解推导出的"理想 log-ratio 差"（推导见 §3.3/§4.1）；
 - **squared loss**：当 $m'=\frac{1}{2\beta}$ 时 loss=0、梯度=0，**自然停**；
 - 不再无限推，防过拟合；
 - β 控制 target：β 小 → target 大 → 偏移强；β 大 → target 小 → 偏移弱（与 DPO 的 β 角色一致）。
 
-### 3.3 IPO 的理论框架（IPS）
+### 3.3 IPO 的理论框架（ΨPO 的恒等特例）
 
-IPO 来自 Azar et al. 的 **Identity Preference Shift (IPS)** 框架：把 RLHF 目标的闭式解 $\pi^*=\pi_{\text{ref}}\exp(r/\beta)/Z$ 取恒等变换（identity），得 $\log\frac{\pi^*}{\pi_{\text{ref}}}=\frac{r}{\beta}-\log Z$。对一对 $(y_w,y_l)$，理想 log-ratio 差 $=\frac{r_w-r_l}{\beta}$。若假设偏好数据的"真实 reward 差"约 $1/2$（归一化假设），则 target $=\frac{1}{2\beta}$。这给了 squared loss 的回归 target。DPO 用 BT 是另一种选择（概率建模），IPO 用 squared 是回归建模——后者有界、防过拟合。
+IPO 来自 Azar et al. 2023 的 **ΨPO（Ψ-Preference Optimization）** 框架，IPO = **Identity-PO**（取 Ψ 为恒等映射的特例）。推导脉络（细节见 §4.1）：
+- KL 正则目标的最优策略满足恒等式：最优 log-ratio 差 $h^*$ 由偏好概率决定，$h^*=\frac{1}{\beta}(g(y_w)-g(y_l))$；
+- 偏好标签按 Bernoulli 建模（$I=1$ 的概率为 $p^*(y_w\succ y_l)$），把上式右端换成可采样的 Bernoulli 目标 $\frac{1}{\beta}I$；
+- 同一对 $(y_w,y_l)$ 贡献两个对称方向（$I=1$ 与 $I=0$），对两个平方项取平均，target 即 $\frac{1}{2\beta}$。
+
+即 $\frac{1}{2\beta}$ 是 **KL 约束最优解 + Bernoulli 偏好标签**推导出来的量，**不是**假设"偏好数据的真实 reward 差恰为 1/2"。DPO 用 BT 是概率建模，IPO 用 squared 是回归建模——后者有界、防过拟合。
 
 ### 3.4 IPO vs DPO 的损失对比
 
@@ -76,7 +81,7 @@ IPO 来自 Azar et al. 的 **Identity Preference Shift (IPS)** 框架：把 RLHF
 
 ## 4. 数学原理 / 公式
 
-### 4.1 IPO 损失推导（从 IPS 框架）
+### 4.1 IPO 损失推导（从 ΨPO 框架）
 
 由 [[DPO]] §4.2 的闭式解 $\pi^*(y|x)=\pi_{\text{ref}}(y|x)\exp(r(x,y)/\beta)/Z(x)$，取恒等变换：
 $$
@@ -88,7 +93,7 @@ $$
 \log\frac{\pi^*(y_w|x)}{\pi_{\text{ref}}(y_w|x)}-\log\frac{\pi^*(y_l|x)}{\pi_{\text{ref}}(y_l|x)}=\frac{r(x,y_w)-r(x,y_l)}{\beta} \tag{2}
 $$
 
-IPO 假设偏好数据蕴含的"真实 reward 差" $r(x,y_w)-r(x,y_l)$ 归一化为 $1/2$（即 chosen 比 rejected 在 reward 上高半个单位），则理想 log-ratio 差 target 为：
+Azar et al. 2023（ΨPO 框架，Ψ 取恒等）不走"假设 reward 差 $=\frac{1}{2}$"这条路：他们证明 KL 正则最优策略满足恒等式（式 2 的推广），并把右端换成**可采样的 Bernoulli 偏好标签** $\frac{1}{\beta}I$（$I=1$ 的概率为 $p^*(y_w\succ y_l)$）；同一对 $(y_w,y_l)$ 贡献两个对称样本（$I=1$ 与 $I=0$），对两个平方项取平均即把回归 target 定在 $\frac{1}{\beta}\cdot\frac{1+0}{2}$：
 $$
 \log\frac{\pi^*(y_w)}{\pi_{\text{ref}}(y_w)}-\log\frac{\pi^*(y_l)}{\pi_{\text{ref}}(y_l)}=\frac{1}{2\beta} \tag{3}
 $$
@@ -190,7 +195,7 @@ print("IPO 训练完成:margin 收敛到 target 1/(2β),防 DPO 的过推")
 > [!warning] 误区清单
 > 1. **"IPO 是新目标"**：错。与 DPO 同一 KL-constrained 目标，只改损失函数。
 > 2. **"IPO 用 hinge loss"**：不完全。原始 IPO 是 squared loss $(m'-\frac{1}{2\beta})^2$，hinge 是变体。
-> 3. **"IPO 一定比 DPO 好"**：不一定。IPO 防 margin 过推，但 target $\frac{1}{2\beta}$ 假设 reward 差归一化为 $1/2$，若实际偏好 reward 差与此假设偏离大，IPO 也可能欠拟合。实践中 DPO 仍主流，IPO 是特定场景的改进。
+> 3. **"IPO 一定比 DPO 好"**：不一定。IPO 防 margin 过推，但 target $\frac{1}{2\beta}$ 是从 KL 约束最优解推导的**单一** target，若实际偏好强弱差异大（有的容易有的难），统一 target 不适配，IPO 也可能欠拟合。实践中 DPO 仍主流，IPO 是特定场景的改进。
 > 4. **"IPO 的 target 是 $\frac{1}{2}$"**：要看空间。在 $m'$（log-ratio 差）空间 target 是 $\frac{1}{2\beta}$；在 $m=\beta m'$ 空间 target 是 $\frac{1}{2}$。别混。
 > 5. **"IPO 不需要 β"**：错。β 决定 target margin 与偏离 ref 强度，仍需调。
 > 6. **"IPO 不会漂移"**：会，但比 DPO 轻。squared loss 在达 target 后梯度为 0，但若 lr 大或数据偏差，仍会漂离 ref。
@@ -204,7 +209,7 @@ print("IPO 训练完成:margin 收敛到 target 1/(2β),防 DPO 的过推")
 
 ### 8.2 IPO 的假设局限
 
-IPO 的 target $\frac{1}{2\beta}$ 假设偏好数据的真实 reward 差归一化为 $1/2$。若：
+IPO 的 target $\frac{1}{2\beta}$ 由 KL 约束最优解 + Bernoulli 偏好标签推导而来，对所有偏好对用同一个 target。若：
 - 偏好数据 reward 差异大（有的容易有的难）：单一 target 不准；
 - 偏好有噪声：target 被噪声拉偏；
 - β 选不对：target 偏离实际。

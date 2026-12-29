@@ -164,11 +164,14 @@ mlxup -i eth1                                     # NIC 健康 + PFC 状态
 ### 5.4 NCCL over RoCE
 
 ```bash
-NCCL_DEBUG=INFO NCCL_NET=SOCKET NCCL_IB_DISABLE=0 \
-  NCCL_IB_GID_INDEX=3 NCCL_IB_QPS_PER_GPI=2 \
+# 注意: 验证 RoCE 时不能设 NCCL_NET=SOCKET——那会强制走 socket, 恰好绕过 RoCE。
+# 要走 RoCE 须让 NET 用 IB verbs (RoCE 网卡对 NCCL 呈现为 mlx5 ibv 设备):
+NCCL_DEBUG=INFO NCCL_IB_DISABLE=0 \
+  NCCL_IB_GID_INDEX=3 NCCL_IB_QPS_PER_CONNECTION=2 \
   ./build/all_reduce_perf -g 8 ...
-# 日志: "via NET/Socket"(若 IB_DISABLE) 或 "via NET/IB/RoCE"(RoCEv2)
+# 日志: "via NET/IB/RoCE"(RoCEv2, link_layer=Ethernet) 或 "via NET/IB"(纯 IB)
 # RoCEv2 需正确 GID_INDEX 选 RoCEv2 GID (非 IB GID)
+# NCCL_IB_QPS_PER_CONNECTION: 每 IB/RoCE 连接的 QP 数(默认 1), 多 QP 提大消息并行度
 ```
 
 

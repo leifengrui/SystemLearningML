@@ -1,6 +1,6 @@
 # Megatron distributed checkpoint
 
-> **所属章节**: [[整体目录#64. distributed checkpoint|distributed checkpoint]]
+> **所属章节**: [[整体目录#63. distributed checkpoint|distributed checkpoint]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **版本**: 以下以 Megatron Core core_v0.15.0 源码为例，具体格式与恢复支持随版本和配置变化。
 

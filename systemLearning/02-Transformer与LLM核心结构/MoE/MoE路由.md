@@ -119,10 +119,10 @@ $$
 设 batch 共 $T$ 个 token，$E$ 个专家，每 token 选 $k$。理想均衡下每专家处理 $\frac{T k}{E}$ 个 token。定义**容量**：
 
 $$
-\text{cap}_e = \frac{T k}{E} \cdot \text{capacity\_factor}
+\text{cap}_e = \left\lceil \frac{T k}{E} \cdot c \right\rceil
 $$
 
-- $\text{capacity\_factor}$（容量因子）通常 1.0~1.5，给专家留余量；
+- $c$（容量因子，capacity factor）通常 1.0~1.5，给专家留余量；
 - 超过 $\text{cap}_e$ 的 token 被**丢弃**（dropped）或走残差（直接传），影响质量；
 - 详见 [[负载均衡损失]] §3.3。
 

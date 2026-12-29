@@ -69,9 +69,9 @@ $$
 
 causal mask 使 token 间信息流是**有向无环图**（DAG）：信息只从过去流向未来，无反向。这是自回归生成的数学保证——预测 $x_t$ 用的所有信息都来自 $x_{<t}$，无未来泄漏。
 
-### 严格下三角的线性代数视角
+### 下三角的线性代数视角
 
-把 attention 权重矩阵 $\Alpha$ 视为算子，causal mask 使 $\Alpha$ 严格下三角（对角含自身）→ 输出 $Y=\Alpha V$ 的第 $i$ 行只含 $V_{\le i}$ → 因果性。
+把 attention 权重矩阵 $\Alpha$ 视为算子，causal mask 使 $\Alpha$ 为下三角（对角含自身）→ 输出 $Y=\Alpha V$ 的第 $i$ 行只含 $V_{\le i}$ → 因果性。
 
 ## 5. 代码示例
 

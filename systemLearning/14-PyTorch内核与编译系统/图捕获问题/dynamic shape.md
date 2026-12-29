@@ -108,13 +108,19 @@ vs static guard `x.shape == [4, 4]`（精确值）。
 ### 3.5 mark_dynamic / 自动推断
 
 ```python
-@torch.compile(dynamic=True)   # 全部输入的动态维自动 symbolic
-# 或显式:
-@torch.compile(dynamic_shapes={'x': {0: True}})   # 只 x 的第 0 维 symbolic
-# Inductor 自动推断哪些维动态 (dynamic=True 全推断, 显式更精确)
+# 全部输入的动态维自动 symbolic:
+@torch.compile(dynamic=True)
+def f(x): return x * 2
+
+# 或显式 (在调用编译函数前, 对输入 tensor 标记哪一维 dynamic):
+x = torch.randn(4, 8)
+torch._dynamo.mark_dynamic(x, 0)   # 只 x 的第 0 维 symbolic, 其余维 static
+g = torch.compile(lambda t: t * 2)
+g(x)   # trace 时第 0 维按 symbolic 处理
+# 注意: torch.compile 本身没有 dynamic_shapes 参数, 那是 torch.export 的参数 (§3.10)
 ```
 
-显式 `dynamic_shapes` 指定哪些维 symbolic（其余 static），比 `dynamic=True` 全 symbolic 更精确（静态维仍可 hardcode）。
+显式 `torch._dynamo.mark_dynamic` 指定哪些维 symbolic（其余 static），比 `dynamic=True` 全 symbolic 更精确（静态维仍可 hardcode）。
 
 ### 3.6 bucket 策略（有限 shape）
 
@@ -189,13 +195,15 @@ for L in [4, 8, 12, 16]:
     f_dyn(torch.randn(L, 8))     # 只首次编译, 后续复用 (symbolic)
 ```
 
-### 5.2 显式 dynamic_shapes
+### 5.2 显式 mark_dynamic
 
 ```python
-@torch.compile(dynamic_shapes={'x': {0: True}})   # x 第 0 维 symbolic, 第 1 维 static
-def f(x): return x @ x.T
-f(torch.randn(4, 8))    # s0=4, 8 static
-f(torch.randn(7, 8))    # s0=7 valid, 复用 (第 1 维仍 8 static)
+import torch
+x = torch.randn(4, 8)
+torch._dynamo.mark_dynamic(x, 0)   # x 第 0 维 symbolic, 第 1 维 static
+f = torch.compile(lambda t: t @ t.T)
+f(x)                     # s0=4, 8 static
+f(torch.randn(7, 8))     # s0=7 valid, 复用 (第 1 维仍 8 static)
 ```
 
 ### 5.3 bucket 策略
@@ -225,7 +233,7 @@ for bs in [8, 16, 32, 64]:   # 4 种
 - **下游（应用）**: [[torch.compile]]（dynamic=True 选项）、[[Inductor]]（codegen symbolic kernel）、[[CUDA Graph与graph capture]]（与 dynamic 冲突）、[[continuous batching的调度实现]]（变长 batch 用 dynamic）、[[dynamic shape|bucket 策略]]（有限 shape 用 static bucket）、`torch.export`（dynamic_shapes 导出）。
 - **对比 / 易混**:
   - **dynamic shape vs [[graph break]]**：见 3.9，dynamic 是 shape 变的 guard 重编译；graph break 是结构不支持回退。dynamic 减 shape 相关 break，但非全部 break。
-  - **dynamic=True vs dynamic_shapes**：前者全维 symbolic（粗）；后者显式指定哪些维（精）。显式更优（静态维仍 hardcode）。
+  - **dynamic=True vs mark_dynamic**：前者全维 symbolic（粗）；后者用 `torch._dynamo.mark_dynamic` 显式指定哪些维（精）。显式更优（静态维仍 hardcode）。
   - **dynamic vs max-autotune**：见 3.7，dynamic 无法 autotune（shape 变），static 才 max-autotune 拿满。
   - **dynamic vs reduce-overhead**：见 3.8，dynamic 与 CUDA Graph 冲突，需 bucket 或放弃 graph。
 
@@ -248,7 +256,7 @@ for bs in [8, 16, 32, 64]:   # 4 种
 > dynamic 是 shape 变的 guard 重编译（同代码不同 shape）；graph break 是结构不支持回退 eager。dynamic 减 shape 相关 break，但 data-dependent control flow 等结构 break 仍需改代码。
 
 > [!warning] 误区 6：dynamic=True 全维最优
-> `dynamic=True` 全维 symbolic 粗（可能不必要维也 symbolic 损失优化）。用 `dynamic_shapes` 显式指定哪些维（其余 static hardcode）更优。
+> `dynamic=True` 全维 symbolic 粗（可能不必要维也 symbolic 损失优化）。用 `torch._dynamo.mark_dynamic` 显式指定哪些维（其余 static hardcode）更优。
 
 > [!warning] 误区 7：symbolic kernel 与 static 性能一样
 > symbolic 多 mask + runtime 分块 + 不能 hardcode，性能 $\sim 0.9$ static。shape 种类少时 static 各份更优。dynamic 是"避免反复编译"的 trade-off，非免费。
@@ -262,7 +270,7 @@ PyTorch 的 `torch.fx`/`torch._subclasses` 支持 symbolic shape（shape 是 `Sy
 
 ### 8.2 自动 dynamic 推断
 
-PyTorch 实验自动推断哪些维动态（不需手动 `dynamic_shapes`）：基于 trace 时见到的 shape 变化推断。但保守（可能误标 static）。手动 `dynamic_shapes` 更精确。
+PyTorch 实验自动推断哪些维动态（不需手动 `mark_dynamic`）：基于 trace 时见到的 shape 变化推断。但保守（可能误标 static）。手动 `mark_dynamic` 更精确。
 
 ### 8.3 与 FSDP2/DTensor 的关系
 

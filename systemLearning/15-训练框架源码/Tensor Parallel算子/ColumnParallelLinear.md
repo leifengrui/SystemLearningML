@@ -143,7 +143,7 @@ class _ColumnParallelLinear(nn.Linear):
 
 ### 3.9 bias 的处理
 
-bias $b \in \mathbb{R}^{d_{\text{out}}}$ 也列切（每 rank $b_i \in \mathbb{R}^{d_{\text{out}}/T}$）。$y_i = xW_i + b_i$。bias 小，通常 replicate 也可（但列切与 weight 对齐）。`skip_bias_add` 参数（融合 kernel 内部加 bias）。
+bias $b \in \mathbb{R}^{d_{\text{out}}}$ 与 weight 一样**沿输出维列切**（每 rank $b_i \in \mathbb{R}^{d_{\text{out}}/T}$），$y_i = xW_i + b_i$。Megatron 实现即沿输出维切（与 weight 分片对齐，各 rank 只加自己列片的 bias）。`skip_bias_add` 参数可把 bias 延迟到下游融合 kernel 内加（仍是本 rank 的列片段）。
 
 ### 3.10 与 DTensor 的对照
 

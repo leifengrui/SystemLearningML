@@ -6,7 +6,7 @@
 
 ## 1. 一句话定义
 
-**asynchronous training（异步训练）** 是 [[learner worker split]] 的**运行模式**：worker 采样与 learner 训练**并行流水线**，不互相等待——worker 持续采数据进 buffer，learner 持续从 buffer 取训，两者时间重叠。对比**同步训练**（worker 采完 batch 等 learner 训完再采，互相等、利用率低），异步**吞吐趋近 $\max(T_w, T_l)$**（重叠采训时间）。代价是 **stale data**：worker 用 $\theta_t$ 采的数据，learner 已更新到 $\theta_{t+k}$ 才消费，**staleness = $k$ 步**，导致 PPO ratio $\rho=\pi_{\theta_{t+k}}/\pi_{\theta_t}$ 失真（[[stale policy problem]]）。防法：[[weight sync mechanism]] 定期同步新 $\theta$ 给 worker + ratio clip / V-trace 修正。IMPALA（DeepMind 2018）是经典异步架构，RLHF 中 verl 支持同步/异步两种模式。
+**asynchronous training（异步训练）** 是 [[learner worker split]] 的**运行模式**：worker 采样与 learner 训练**并行流水线**，不互相等待——worker 持续采数据进 buffer，learner 持续从 buffer 取训，两者时间重叠。对比**同步训练**（worker 采完 batch 等 learner 训完再采，互相等、利用率低），异步**吞吐趋近 $\min(T_w, T_l)$**（采训时间重叠，上限由瓶颈侧决定；若按快侧算，buffer 会无限积压）。代价是 **stale data**：worker 用 $\theta_t$ 采的数据，learner 已更新到 $\theta_{t+k}$ 才消费，**staleness = $k$ 步**，导致 PPO ratio $\rho=\pi_{\theta_{t+k}}/\pi_{\theta_t}$ 失真（[[stale policy problem]]）。防法：[[weight sync mechanism]] 定期同步新 $\theta$ 给 worker + ratio clip / V-trace 修正。IMPALA（DeepMind 2018）是经典异步架构，RLHF 中 verl 支持同步/异步两种模式。
 
 > [!note] 异步 vs 同步
 > - **同步**：worker 采 → 等 learner 训 → 同步新 θ → worker 再采。利用率 < 1（快的等慢的），但无 stale data。
@@ -17,11 +17,11 @@
 
 [[learner worker split]] 的同步模式有利用率问题：
 1. **互相等**：worker 采完 batch 等 learner 训完，learner 训完等 worker 采完，GPU 互相闲置；
-2. **利用率低**：快的等慢的，吞吐 = $\min(T_w, T_l)$，低于理论上限；
+2. **利用率低**：每轮采训串行，吞吐 $=\frac{T_w T_l}{T_w+T_l}$（调和平均，低于 $\min(T_w, T_l)$）；
 3. **大模型 RL 尤甚**：生成（worker）与训练（learner）耗时都长（秒级），互相等的浪费大；
 4. **在线 RL 需持续采**：PPO 每轮需新 rollout，采训并行流水线才能匹配 RL 的数据需求。
 
-异步训练解此：worker 与 learner 各自持续工作，通过 buffer 解耦时序，吞吐趋近 $\max(T_w, T_l)$。代价是 stale data，需修正。这是大模型 RL 提吞吐的关键模式。
+异步训练解此：worker 与 learner 各自持续工作，通过 buffer 解耦时序，吞吐趋近 $\min(T_w, T_l)$（瓶颈侧决定，重叠消掉的是串行等待）。代价是 stale data，需修正。这是大模型 RL 提吞吐的关键模式。
 
 ## 3. 核心概念详解
 
@@ -83,7 +83,7 @@
 > 详见 [[KL penalty与KL control]]、[[PPO clipped objective]]、[[KL divergence control]]。
 ### 3.4 异步的吞吐优势
 
-同步吞吐 $=\min(T_w, T_l)$、利用率 $<1$；异步 $\to\max(T_w, T_l)$（公式与数值例见 §4.1）。$T_w\approx T_l$ 时约 2×；一侧远快于另一侧时优势小（瓶颈侧决定）。RLHF 中生成（$T_w$）常是瓶颈且慢，异步让训练与生成重叠，吞吐提升显著。
+同步吞吐 $=\frac{T_w T_l}{T_w+T_l}$（调和平均，$<\min$）、利用率 $<1$；异步 $\to\min(T_w, T_l)$（瓶颈侧决定；公式与数值例见 §4.1，与 [[learner worker split]] §4.1 同口径）。$T_w\approx T_l$ 时约 2×；一侧远快于另一侧时，重叠消掉了等待但吞吐上限仍由慢侧决定（快侧的多余产出会在 buffer 积压，需背压/限流/丢弃）。RLHF 中生成（$T_w$）常是瓶颈且慢，异步让训练与生成重叠，吞吐提升显著。
 
 ### 3.5 IMPALA 与 V-trace
 
@@ -159,7 +159,7 @@ RLHF 的异步 PPO 借鉴此思想（ratio clip + weight sync）。
 记 worker 采样吞吐 $T_w$（trajectory/秒），learner 训练吞吐 $T_l$（batch/秒）。
 
 - **同步**：每轮时间 $= 1/T_w + 1/T_l$，吞吐 $=\frac{1}{1/T_w+1/T_l}=\frac{T_w T_l}{T_w+T_l}$（调和平均，$<\min$）；
-- **异步**：吞吐 $\to\max(T_w, T_l)$（瓶颈侧决定，另一侧重叠）。
+- **异步**：吞吐 $\to\min(T_w, T_l)$（瓶颈侧决定；快的一侧重叠工作，其超出慢侧的产出在 buffer 积压而非抬高整体吞吐——否则 buffer 无限膨胀，见 §8.5 buffer 积压监控）。
 
 例：$T_w=T_l=1$，同步吞吐 $=0.5$，异步 $\to 1$（2× 提升）。
 

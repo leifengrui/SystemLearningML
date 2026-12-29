@@ -60,4 +60,4 @@
 **验证范围**。CPU 上从该 tag 提取过期判断、就绪判断、终态集合差和组排序四个原方法，注入上表状态及预设同分集合，验证 drop 选 A、E，wait 被 C 阻塞。未启动 Ray、TransferQueue 或模型。上游另有 [补采去重测试](https://github.com/verl-project/verl/blob/v0.10.0/tests/trainer/ppo/v1/test_replay_buffer_on_cpu.py#L1187-L1212)。
 
 ---
-相关: [[verl V1架构与训练流程]]、[[V1 async trainer]]、[[TransferQueue源码导读]]、[[verl V1 Worker与执行引擎]]
+相关: [[verl V1架构与训练流程]]、[[V1 async trainer]]、[[TransferQueue源码导读]]、[[verl V1 Worker与执行引擎]]、[[异步RL数据偏差与质量验收]]、[[异步RL的背压与恢复]]

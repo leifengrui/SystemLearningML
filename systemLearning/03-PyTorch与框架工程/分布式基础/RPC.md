@@ -4,7 +4,7 @@
 > **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
 > **难度**: 中高（分布式模型/流水并行的旧基础设施）
 > **别名**: `torch.distributed.rpc`、分布式远程调用 
-> 请阅 [[Ray与分布式调度|Ray]] `ray.remote`**：概念同（远程调用+远程对象），实现独立。Ray 通用、生态广；
+> **对比**：[[Ray与分布式调度|Ray]] `ray.remote`——概念同（远程调用+远程对象），实现独立。Ray 通用、生态广；PyTorch RPC 绑 NCCL、为模型并行定制，新项目倾向 Ray。
 
 ## 1. 一句话定义
 
@@ -75,9 +75,7 @@ rpc.init_rpc(
     name=f"worker{rank}",
     rank=rank,
     world_size=world,
-    rpc_backend_options=rpc.ProcessGroupRpcBackendOptions(
-        rpc_backend_options... # 底层走 ProcessGroup (nccl/gloo)
-    )
+    rpc_backend_options=rpc.ProcessGroupRpcBackendOptions(),  # 底层走 ProcessGroup (nccl/gloo)
 )
 # ... 远程调用 ...
 rpc.shutdown()

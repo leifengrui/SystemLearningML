@@ -9,10 +9,10 @@
 
 ## 1. 一句话定义
 
-**GPTQ（Generalized Post-Training Quantization，基于 Hessian 的后训练量化）** 是一种 **one-shot 后训练量化（PTQ）方法**——它把最优脑外科（OBS）/最优脑量化（OBQ）的二阶误差补偿思路用于 LLM 权重量化：用一小批校准数据前向算出每层的 **Hessian 矩阵 $H = 2XX^\top$**（$X$ 是该层输入，二阶信息刻画权重间耦合），对权重矩阵**逐列（沿输入维度）量化**到 int4/int3，每量化一列就**用 $H$ 的逆把该列的量化误差"补偿"到尚未量化的剩余列**（让剩余列预先吸收误差，使最终输出误差最小），并用 **Cholesky 分解**保证大模型下数值稳定（这是 GPTQ 相对原始 OBQ 的核心改进）。一次校准（128~1024 样本前向）即完成，不训练、不反传，精度在 4-bit 下接近 fp16（<1% ppl 退化），是 AutoGPTQ / vLLM / TRT-LLM 上 int4 LLM 推理的另一事实标准。核心思想：**量化不是独立地逐个权重 round，而是带着"补偿后续"的序列决策——用二阶信息指导误差分配**。
+**GPTQ（Generalized Post-Training Quantization，基于 Hessian 的后训练量化）** 是一种 **one-shot 后训练量化（PTQ）方法**——它把最优脑外科（OBS）/最优脑量化（OBQ）的二阶误差补偿思路用于 LLM 权重量化：用一小批校准数据前向算出每层的 **Hessian 矩阵 $H = 2X^\top X$**（$X \in \mathbb{R}^{n\times d_{in}}$ 是该层输入（样本×输入通道），二阶信息刻画权重间耦合），对权重矩阵**逐列（沿输入维度）量化**到 int4/int3，每量化一列就**用 $H$ 的逆把该列的量化误差"补偿"到尚未量化的剩余列**（让剩余列预先吸收误差，使最终输出误差最小），并用 **Cholesky 分解**保证大模型下数值稳定（这是 GPTQ 相对原始 OBQ 的核心改进）。一次校准（128~1024 样本前向）即完成，不训练、不反传，精度在 4-bit 下接近 fp16（<1% ppl 退化），是 AutoGPTQ / vLLM / TRT-LLM 上 int4 LLM 推理的另一事实标准。核心思想：**量化不是独立地逐个权重 round，而是带着"补偿后续"的序列决策——用二阶信息指导误差分配**。
 
 > [!note] 三句话定位
-> - **是什么**：基于 Hessian 的逐列量化 + 误差补偿 PTQ。算 $H=2XX^\top$，逐列量化，每列误差用 $H^{-1}$ 补偿到剩余列，Cholesky 保稳定。
+> - **是什么**：基于 Hessian 的逐列量化 + 误差补偿 PTQ。算 $H=2X^\top X$（$X$ 为 $[n, d_{in}]$ 校准输入），逐列量化，每列误差用 $H^{-1}$ 补偿到剩余列，Cholesky 保稳定。
 > - **为什么**：朴素逐个 round 权重误差独立累积、大；GPTQ 用二阶信息把误差"推"到尚可调的权重上，序列化最小化输出误差，4-bit 几乎无损。
 > - **与 [[AWQ]] 关系**：GPTQ 二阶（重、校准慢、精度略好）；AWQ 一阶（轻、校准秒级、精度接近）。两者 int4 PTQ 双主流。
 
@@ -34,7 +34,7 @@
 
 ## 3. 核心概念详解
 
-### 3.1 Hessian $H = 2XX^\top$
+### 3.1 Hessian $H = 2X^\top X$
 
 对线性层 $Y = XW$（$X\in\mathbb{R}^{n\times d_{in}}$ 校准输入，$W\in\mathbb{R}^{d_{in}\times d_{out}}$，$Y\in\mathbb{R}^{n\times d_{out}}$），量化损失 $L = \|XW - X\hat W\|_F^2 = \sum_j \|Xw_j - X\hat w_j\|^2 = \text{tr}((W-\hat W)^\top H (W-\hat W))$，其中 **Hessian**：
 
@@ -195,7 +195,7 @@ python -m vllm.entrypoints.openai.api_server \
 | 维度 | GPTQ | AWQ |
 |---|---|---|
 | 理论基础 | OBS/OBQ 二阶 Hessian 误差补偿 | 激活幅值一阶 + per-channel scaling |
-| Hessian | 算 $H=2XX^\top$，用 $H^{-1}$ 补偿 | 不算 Hessian |
+| Hessian | 算 $H=2X^\top X$，用 $H^{-1}$ 补偿 | 不算 Hessian |
 | 校准成本 | 中（算 H + Cholesky，分钟级） | 低（前向统计，秒级） |
 | 逐列补偿 | 是（误差推到剩余列） | 否（只 scale 保护显著列） |
 | 精度 int4 | 略优（二阶补偿） | 略逊（0.1~0.5% ppl 差） |
@@ -208,7 +208,7 @@ python -m vllm.entrypoints.openai.api_server \
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：GPTQ 是训练时量化（QAT）
-> 不是。GPTQ 是**后训练量化（PTQ）**——模型训完，用校准数据前向算 Hessian 逐列量化，不训练、不反传、不更新权重梯度。虽涉及 Hessian（二阶信息），但 Hessian 由校准前向统计 $H=2XX^\top$ 得到，不是反传算的。PTQ 与 QAT 的区别见 [[mixed precision training]]。
+> 不是。GPTQ 是**后训练量化（PTQ）**——模型训完，用校准数据前向算 Hessian 逐列量化，不训练、不反传、不更新权重梯度。虽涉及 Hessian（二阶信息），但 Hessian 由校准前向统计 $H=2X^\top X$ 得到，不是反传算的。PTQ 与 QAT 的区别见 [[mixed precision training]]。
 
 > [!warning] 误区 2：GPTQ 量化激活
 > GPTQ 是 **weight-only int4**（W4A16），激活 fp16/bf16 不量化。"用 Hessian"指指导**权重**量化误差分配，不是量化激活。要量化激活走 [[INT8推理]] W8A8 / SmoothQuant 或 [[FP8量化方案]]。

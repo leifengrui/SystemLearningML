@@ -6,7 +6,7 @@
 
 ## 1. 一句话定义
 
-**NCCL 通信拓扑** 是 NVIDIA 的 **NCCL（NVIDIA Collective Communications Library）** 库实现的 GPU 集合通信**底层拓扑与算法**：自动根据 GPU 互联层次（**NVLink 节点内** ~300-900GB/s、**InfiniBand 节点间** ~100-400GB/s、**PCIe 兜底** ~32GB/s）选 **ring**（带宽优，大消息）或 **tree**（延迟优，小消息）拓扑，多 ring 并行充分利用带宽。它实现 [[all-reduce]]/[[AllGather]]/[[reduce-scatter]] 等原语，是 [[torch.distributed]] 的 [[NCCL backend]] 底层引擎、[[Data Parallel|DP]]/[[Tensor Parallel|TP]]/[[3D parallelism]] 通信基石。PyTorch `dist.init_process_group(backend='nccl')` 即调用它。
+**NCCL 通信拓扑** 是 NVIDIA 的 **NCCL（NVIDIA Collective Communications Library）** 库实现的 GPU 集合通信**底层拓扑与算法**：自动根据 GPU 互联层次（**NVLink 节点内** ~300-900GB/s、**InfiniBand 节点间** 单端口 ~25-50GB/s（HDR 200Gb/s≈25GB/s、NDR 400Gb/s≈50GB/s，注意 Gb/s≠GB/s 差 8×；多网卡聚合可至数百 GB/s）、**PCIe 兜底** ~32GB/s）选 **ring**（带宽优，大消息）或 **tree**（延迟优，小消息）拓扑，多 ring 并行充分利用带宽。它实现 [[all-reduce]]/[[AllGather]]/[[reduce-scatter]] 等原语，是 [[torch.distributed]] 的 [[NCCL backend]] 底层引擎、[[Data Parallel|DP]]/[[Tensor Parallel|TP]]/[[3D parallelism]] 通信基石。PyTorch `dist.init_process_group(backend='nccl')` 即调用它。
 
 > [!note] NCCL 通信拓扑 vs [[NCCL backend]]
 > - **NCCL 通信拓扑（本篇）**：NCCL 库的底层拓扑/算法（ring/tree，互联层次）。
@@ -38,7 +38,7 @@ NCCL 是当前 GPU 分布式训练的事实标准（与 MPI 的关系见 §8.6�
 | 互联 | 带宽 | 层次 | 用途 |
 |---|---|---|---|
 | **NVLink** | ~300-900 GB/s | 节点内 GPU 间 | TP（每层通信，需最快） |
-| **InfiniBand (IB)** | ~100-400 GB/s | 节点间 | DP/PP（跨节点） |
+| **InfiniBand (IB)** | ~25-50 GB/s（单口 HDR/NDR） | 节点间 | DP/PP（跨节点） |
 | **PCIe** | ~32 GB/s | 节点内（兜底） | 无 NVLink 时 |
 | **以太网** | ~1-25 GB/s | 节点间（慢） | 不推荐训练 |
 
@@ -164,7 +164,7 @@ comm_ring = (N-1)/N * V * 4  # FP32
 print(f"\n{N} GPU all-reduce {V/1e6}M 元素(FP32):")
 print(f"  ring 每卡通信: {comm_ring/1e9:.2f} GB")
 print(f"  NVLink ~600GB/s -> 耗时 ~{comm_ring/600e9*1000:.2f}ms(节点内)")
-print(f"  IB ~100GB/s -> 耗时 ~{comm_ring/100e9*1000:.2f}ms(跨节点)")
+print(f"  IB ~50GB/s(单口 NDR) -> 耗时 ~{comm_ring/50e9*1000:.2f}ms(跨节点)")
 print(f"  故 TP 节点内(NVLink), DP/PP 跨节点(IB)")
 ```
 
@@ -209,7 +209,7 @@ print(f"  故 TP 节点内(NVLink), DP/PP 跨节点(IB)")
 ### 8.2 InfiniBand 详解
 
 - 节点间高速互联，RDMA 支持；
-- 带宽：HDR 200GB/s，NDR 400GB/s；
+- 带宽（单端口）：HDR 200 Gb/s ≈ 25 GB/s，NDR 400 Gb/s ≈ 50 GB/s（**Gbit/s 与 GB/s 差 8×，勿混**；多端口聚合如 8×NDR 可达 ~400 GB/s）；
 - GPUDirect RDMA：IB 直达 GPU 内存（不经 CPU），减延迟；
 - 是跨节点 DP/PP 的标准；
 - 以太网（RoCE）替代，但性能稍逊。

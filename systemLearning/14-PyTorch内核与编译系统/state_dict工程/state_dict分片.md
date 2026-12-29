@@ -151,11 +151,11 @@ FULL all-gather 所有 param 到 rank 0。通信 $\propto N$（聚合完整）�
 ```python
 import torch
 import torch.distributed.checkpoint as DCP
-from torch.distributed.checkpoint import FileSystemWriter
+from torch.distributed.checkpoint import FileSystemWriter, FileSystemReader
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 from torch.distributed.fsdp import StateDictType
 
-model = FSDP(MyModel().cuda(), ...)  # FSDP2
+model = FSDP(MyModel().cuda(), ...)  # 注意: 这是 FSDP1 API; FSDP2 用 fully_shard (见 [[distributed checkpoint]])
 writer = FileSystemWriter("/ckpt")
 
 # 保存 SHARDED
@@ -167,7 +167,7 @@ with FSDP.state_dict_type(model, StateDictType.SHARDED_STATE_DICT):
 model_new = FSDP(MyModel().cuda(), ...)
 with FSDP.state_dict_type(model_new, StateDictType.SHARDED_STATE_DICT):
     sd = model_new.state_dict()
-    DCP.load(sd, writer)  # DCP resharding
+    DCP.load(sd, FileSystemReader("/ckpt"))  # DCP resharding (load 用 reader, 不是 writer)
     model_new.load_state_dict(sd)
 ```
 

@@ -85,7 +85,7 @@ t.join();                       // 等结束 (或 detach 分离, 或 move 到容
 // 警告: 析构未 join/detach 的 thread 会 std::terminate (崩溃)
 ```
 
-- `std::thread` 析构前必须 `join()`（等子线程）或 `detach()`（分离独立跑）。析构一个 `joinable()` 的 thread 是 UB/crash。
+- `std::thread` 析构前必须 `join()`（等子线程）或 `detach()`（分离独立跑）。析构一个 `joinable()` 的 thread 是**定义好的 `std::terminate`**（非 UB，但程序同样直接终止，与误区 5 一致）。
 - 传递参数：默认按值拷（避免悬垂引用），要传引用用 `std::ref`。
 
 ### 3.5 data race（数据竞争）与 UB
@@ -290,7 +290,7 @@ void kernel_launch() {
 > 错。循环引用（A 持 B 持 A）会泄漏，需 weak_ptr 打断。还有"this 指针返 shared_ptr"陷阱——直接 `shared_ptr<this>` 会新建 control block，与原 shared_ptr 脱节→双重释放。要用 `enable_shared_from_this` + `shared_from_this()`。
 
 > [!warning] 误区3：data race 只是"同时写"
-> 错。一个写一个读、甚至两个读（若有写重排可见性）都算。更广 UB 包括：编译器/硬件重排导致读不到新值（缓存一致性问题）。要用 atomic（带正确 memory_order）或 mutex 保可见性。
+> 不准确。data race 的构成条件是同一位置**至少一个写**——"一个写一个读"、"两个写"都算；但**两个纯并发读不构成 data race**（无写则无竞争）。更广的 UB 还包括：无同步时编译器/硬件重排，让读线程看不到别线程的新写入（可见性问题，前提仍是有写）。要用 atomic（带正确 memory_order）或 mutex 保可见性。
 
 > [!warning] 误区4：UB 会抛异常
 > 错。UB 是**未定义**——可崩、可静默错、可"看起来对"。不抛异常。编译器可假设 UB 不发生做激进优化，行为不可预测。这是 UB 比"明确错误"更危险的原因。

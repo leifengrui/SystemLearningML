@@ -8,11 +8,11 @@
 
 ## 1. 一句话定义
 
-**async distributed checkpoint（异步 checkpoint）** 是把大模型 checkpoint 的**落盘（写 NVMe / 上传对象存储）放到后台线程或独立进程**、**训练不等它就继续跑下一 step** 的策略——因为大模型 ckpt 极大（70B bf16 权重 140 GB、含 fp32 master + Adam(m,v) 全状态约 700–980 GB，见 [[训练显存估计]]），**同步保存**会把训练卡住几十秒到分钟，GPU 空转烧钱；async ckpt 的机制是**先把当前参数/优化器状态做一个快照副本（snapshot copy，detach+clone 到独立显存/内存）**保证一致性（否则后台会读到"半新半旧"的更新中权重，见 §2.3），然后**后台线程把快照异步写盘 / 传对象存储**，落盘完成后再通知（回调 / 标志位）训练侧。与 [[distributed checkpoint]] 的关系是分工而非同义——后者是 **PyTorch DTensor 元数据跨拓扑 resharding 的保存格式**（解决"换 GPU 数/并行度时 ckpt 怎么存/载"），本条讲的是**落盘的异步调度策略**（解决"存盘不卡训练"），两者正交可叠加（对比见 §3.5）。
+**async distributed checkpoint（异步 checkpoint）** 是把大模型 checkpoint 的**落盘（写 NVMe / 上传对象存储）放到后台线程或独立进程**、**训练不等它就继续跑下一 step** 的策略——因为大模型 ckpt 极大（70B bf16 权重 140 GB、含 fp32 master + Adam(m,v) 全状态约 980 GB，见 [[训练显存估计]]），**同步保存**会把训练卡住几十秒到分钟，GPU 空转烧钱；async ckpt 的机制是**先把当前参数/优化器状态做一个快照副本（snapshot copy，detach+clone 到独立显存/内存）**保证一致性（否则后台会读到"半新半旧"的更新中权重，见 §2.3），然后**后台线程把快照异步写盘 / 传对象存储**，落盘完成后再通知（回调 / 标志位）训练侧。与 [[distributed checkpoint]] 的关系是分工而非同义——后者是 **PyTorch DTensor 元数据跨拓扑 resharding 的保存格式**（解决"换 GPU 数/并行度时 ckpt 怎么存/载"），本条讲的是**落盘的异步调度策略**（解决"存盘不卡训练"），两者正交可叠加（对比见 §3.5）。
 
 > [!note] 三句话定位
 > - **是什么**：ckpt 落盘放后台，训练不等就跑下一 step；落盘前先 snapshot 保证一致性。
-> - **为什么需要**：70B 全状态 ~700 GB，同步写盘几十秒~分钟，GPU 空转烧钱；异步让保存几乎不占 GPU 时间。
+> - **为什么需要**：70B 全状态 ~980 GB，同步写盘几十秒~分钟，GPU 空转烧钱；异步让保存几乎不占 GPU 时间。
 > - **与 [[distributed checkpoint]] 关系**：后者管"存什么格式/跨拓扑 reshard"，本条管"何时落盘/不阻塞训练"。正交可叠加。verl/Megatron 都支持。
 
 
@@ -20,11 +20,11 @@
 
 ### 2.1 大模型 ckpt 极大
 
-70B bf16 权重 = 140 GB。训练全状态（bf16 param + fp32 master + Adam m,v）≈ 70B×(2+4+4)B = **700 GB**（[[训练显存估计]]）。100B/175B 更大。这是 ckpt 落盘慢的根因。
+70B bf16 权重 = 140 GB。训练全状态（bf16 param 2B + fp32 master 4B + Adam m 4B + v 4B）≈ 70B×(2+4+4+4)B = **980 GB**（[[训练显存估计]]；漏算一个 4 会得 700 GB，错）。100B/175B 更大。这是 ckpt 落盘慢的根因。
 
 ### 2.2 同步保存卡 GPU
 
-$T_{\text{save}}=D/BW_{\text{w}}$。700 GB 写单盘 NVMe 3 GB/s → ~233 s；写对象存储并发 1.6 GB/s → ~7 min。这段时间**全集群 GPU 空转**。按每 1000 step 存一次、训练 10 万 step，累计 GPU 空闲可达数小时，烧钱可观。
+$T_{\text{save}}=D/BW_{\text{w}}$。980 GB 写单盘 NVMe 3 GB/s → ~327 s；写对象存储并发 1.6 GB/s → ~10 min。这段时间**全集群 GPU 空转**。按每 1000 step 存一次、训练 10 万 step，累计 GPU 空闲可达数小时，烧钱可观。
 
 ### 2.3 snapshot 保证一致性
 
@@ -55,7 +55,7 @@ $T_{\text{save}}=D/BW_{\text{w}}$。700 GB 写单盘 NVMe 3 GB/s → ~233 s；�
 
 ### 3.2 snapshot 的几种实现
 
-1. **clone 到 CPU/独立显存**：`{k: v.detach().clone().cpu() for k,v in sd.items()}`。简单通用，但 700 GB clone 占内存且 copy 也要几秒（带宽限）。verl/Megatron 多用此或变体。
+1. **clone 到 CPU/独立显存**：`{k: v.detach().clone().cpu() for k,v in sd.items()}`（optimizer.state_dict() 顶层是嵌套 dict/list，须递归处理，见 §5.1）。简单通用，但 980 GB clone 占内存且 copy 也要几秒（带宽限）。verl/Megatron 多用此或变体。
 2. **framework snapshot 接口**：PyTorch 的 `torch.distributed.checkpoint` / FSDP 提供 `_snapshot` / state_dict copy-on-write 语义，框架层高效快照。见 [[distributed checkpoint]]。
 3. **双 buffer**：维护两份 state，训练用 A 时保存 B 的上一版，轮换。省 clone 但翻倍显存。
 
@@ -105,7 +105,7 @@ ckpt 数据量 $D$，写带宽 $BW_{\text{w}}$，每 $N$ step 存一次，共 $S
 
 $$T_{\text{idle}}^{\text{sync}} = \frac{S}{N}\cdot\frac{D}{BW_{\text{w}}}$$
 
-例：$D=700\text{ GB}$、$BW_{\text{w}}=24\text{ GB/s}$（8 盘 NVMe stripe）、$N=1000$、$S=100000$ → $\frac{100000}{1000}\times\frac{700}{24}\approx 2917\text{ s}\approx 48.6\text{ min}$。
+例：$D=980\text{ GB}$、$BW_{\text{w}}=24\text{ GB/s}$（8 盘 NVMe stripe）、$N=1000$、$S=100000$ → $\frac{100000}{1000}\times\frac{980}{24}\approx 4083\text{ s}\approx 68\text{ min}$。
 
 ### 4.2 异步保存的 GPU 占用
 
@@ -113,7 +113,7 @@ $$T_{\text{idle}}^{\text{sync}} = \frac{S}{N}\cdot\frac{D}{BW_{\text{w}}}$$
 
 $$T_{\text{idle}}^{\text{async}} = \frac{S}{N}\cdot T_{\text{snap}}$$
 
-若 $T_{\text{snap}}=2\text{ s}$ → $\frac{100000}{1000}\times 2 = 200\text{ s}\approx 3.3\text{ min}$。省 $\approx 45\text{ min}$。
+若 $T_{\text{snap}}=2\text{ s}$ → $\frac{100000}{1000}\times 2 = 200\text{ s}\approx 3.3\text{ min}$。省 $\approx 65\text{ min}$。
 
 ### 4.3 落盘必须跑赢下次保存
 
@@ -135,6 +135,19 @@ snapshot 至少占一份 state 副本（clone 到 CPU 则占 CPU 内存 $D$，cl
 ```python
 import threading, queue, torch
 
+def snapshot(obj):
+    """递归快照: tensor 一律 detach+clone 到 CPU; dict/list 结构原样保留。
+    不能对 optimizer.state_dict() 顶层直接 .detach()——它是嵌套 dict/list
+    (param_groups 是 list、state 是 {param_id: {step/exp_avg/...}}),
+    顶层不是 tensor, 直接 .detach() 会 AttributeError。"""
+    if torch.is_tensor(obj):
+        return obj.detach().clone().cpu()
+    if isinstance(obj, dict):
+        return {k: snapshot(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(snapshot(v) for v in obj)
+    return obj   # int/float/str 等标量元数据原样
+
 class AsyncCheckpointer:
     def __init__(self, save_dir):
         self.save_dir = save_dir
@@ -154,10 +167,8 @@ class AsyncCheckpointer:
     def save(self, model, optimizer, step):
         # 关键: 先 snapshot (detach+clone), 不持有原始引用
         snap = {
-            "model": {k: v.detach().clone().cpu()     # clone 到 CPU, 显存释放
-                      for k, v in model.state_dict().items()},
-            "optimizer": {k: v.detach().clone().cpu()
-                           for k, v in optimizer.state_dict().items()},
+            "model": snapshot(model.state_dict()),
+            "optimizer": snapshot(optimizer.state_dict()),
             "step": step,
         }
         self.q.put((snap, step))      # 入队, 训练继续下一 step
@@ -170,7 +181,7 @@ for step, batch in enumerate(loader):
         ckpt.save(model, optimizer, step)   # 几乎不阻塞 (只 snapshot+入队)
 ```
 
-> [!warning] 上面 `.clone().cpu()` 把 700 GB 状态拷到 CPU 内存，单机内存可能放不下。实际用 sharded save：每 rank 只 clone 自己分片（[[state_dict分片]]），且可分块流式写盘避免整份占内存。Megatron/PyTorch DCP async save 即分片流式。
+> [!warning] 上面 `.clone().cpu()` 把 980 GB 状态拷到 CPU 内存，单机内存可能放不下。实际用 sharded save：每 rank 只 clone 自己分片（[[state_dict分片]]），且可分块流式写盘避免整份占内存。Megatron/PyTorch DCP async save 即分片流式。
 
 ### 5.2 用 PyTorch native async save（分片 + 后台）
 
@@ -214,7 +225,7 @@ def save_two_stage(state, step, local_dir, s3_bucket, s3_prefix):
 > 不够（机制见 §2.3）。参数每 step 在更新，必须先 snapshot（detach+clone）保证一致性，否则 ckpt 损坏。
 
 > [!warning] 误区 2：async ckpt 不占额外内存
-> snapshot 至少多一份 state 副本（700 GB 级），CPU 内存/显存要预留。分片 + 流式写盘可降低峰值，但仍有中转代价。
+> snapshot 至少多一份 state 副本（~1 TB 级），CPU 内存/显存要预留。分片 + 流式写盘可降低峰值，但仍有中转代价。
 
 > [!warning] 误区 3：后台落盘随便慢没事
 > 必须跑赢下次保存间隔 $D/BW < N\cdot T_{\text{step}}$，否则快照积压撑爆内存/磁盘。带宽不够要加 $N$ 或多盘。

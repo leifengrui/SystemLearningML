@@ -121,7 +121,7 @@ Ninja 的依赖图分析 O(1) 增量，大扩展首次编译几分钟、增量�
 
 ### 4.2 ABI 标志
 
-`_GLIBCXX_USE_CXX11_ABI` 是 0/1 的预处理宏，决定 `std::string`/`std::list` 的内存布局（旧 ABI `basic_string` vs 新 ABI COW）。PyTorch 与扩展必须同值，否则 mangled symbol（`_ZN...`）不同 → `undefined symbol`。
+`_GLIBCXX_USE_CXX11_ABI` 是 0/1 的预处理宏，决定 `std::string`/`std::list` 的内存布局（**=0 旧 ABI**：`std::string` 是 COW 的 `basic_string`；**=1 新 ABI**（C++11 起）：SSO 短字符串优化布局）。PyTorch 与扩展必须同值，否则 mangled symbol（`_ZN...`）不同 → `undefined symbol`。
 
 ### 4.3 缓存命中
 

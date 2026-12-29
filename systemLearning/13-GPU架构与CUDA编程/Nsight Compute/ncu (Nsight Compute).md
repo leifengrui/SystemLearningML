@@ -200,13 +200,15 @@ ncu --kernel-name regex:attn_kernel \
 ### 5.3 关键 metric 速查
 
 ```bash
+# 注意: 续行符 \ 后不能跟注释 (会破坏命令), metric 含义见注释
 ncu --metrics \
-  sm__warps_active.avg.pct_of_peak_sustained_active,\   # achieved occupancy
-  dram__bytes.sum.per_second,\                            # HBM 带宽
-  sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active,\  # tensor core 利用
-  l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum,\       # 全局访问量 (算 I)
-  launch__occupancy_limit_blocks \                        # 限制资源
+  sm__warps_active.avg.pct_of_peak_sustained_active, \
+  dram__bytes.sum.per_second, \
+  sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active, \
+  l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum, \
+  launch__occupancy_limit_blocks \
   --kernel-name regex:attn python train.py
+# 依次: achieved occupancy / HBM 带宽 / tensor core 利用 / 全局访问量(算 I) / 限制资源
 ```
 
 

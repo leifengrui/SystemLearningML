@@ -126,7 +126,7 @@ $$T_{\text{save}} = \frac{D}{BW_{\text{w}}}$$
 - 8 盘 stripe $BW_{\text{w}}\approx 24\text{ GB/s}$ → $T\approx 6\text{ s}$。
 - 对象存储单连接上传 $\approx 0.1\text{ GB/s}$，并发 16 路 $\approx 1.6\text{ GB/s}$ → $T\approx 90\text{ s}$（且不含每请求开销）。
 
-全训练状态（bf16 param + fp32 master + Adam m,v）$D \approx 70B\times(2+4+4)\text{B}=700\text{ GB}$，单盘 → ~233 s，8 盘 → ~30 s。这就是为什么必须**先快落本地、再异步上传**。
+全训练状态（bf16 param 2B + fp32 master 4B + Adam m 4B + v 4B）$D \approx 70B\times(2+4+4+4)\text{B}=980\text{ GB}$，单盘 → ~327 s，8 盘 → ~41 s。这就是为什么必须**先快落本地、再异步上传**。
 
 ### 4.2 异步上传的 GPU 空闲消除
 
@@ -154,7 +154,7 @@ ZeRO-Infinity 把 optimizer state 卸 NVMe，每 step 前 prefetch 回 GPU。需
 
 $$BW_{\text{need}} = \frac{D_{\text{state}}/P}{T_{\text{comp\_step}}}$$
 
-其中 $D_{\text{state}}/P$ 是每卡 state 量，$T_{\text{comp\_step}}$ 是该 step 计算时间。若 prefetch 与计算 overlap，要求 $BW_{\text{NVMe}}\ge BW_{\text{need}}$，否则 stall。70B、8 卡、$D_{\text{state}}=700\text{ GB}$、每卡 87.5 GB、step 0.5 s → 需 175 GB/s（单盘远不够，需多盘 stripe 或换 CPU 内存 offload）。详见 [[offloading (CPU-NVMe)]] §4。
+其中 $D_{\text{state}}/P$ 是每卡 state 量，$T_{\text{comp\_step}}$ 是该 step 计算时间。若 prefetch 与计算 overlap，要求 $BW_{\text{NVMe}}\ge BW_{\text{need}}$，否则 stall。70B、8 卡、$D_{\text{state}}=980\text{ GB}$、每卡 122.5 GB、step 0.5 s → 需 245 GB/s（单盘远不够，需多盘 stripe 或换 CPU 内存 offload）。详见 [[offloading (CPU-NVMe)]] §4。
 
 
 ## 5. 代码示例（可选）

@@ -130,9 +130,9 @@ print(start.elapsed_time(end), "ms")  # GPU 时间 (准确, 不含 host 端 gap)
 
 $$\text{MFU} = \frac{6PBL}{F_{\text{peak}} \cdot t}$$
 
-- $P=7\text{B}$, $L=2048$, $B=32$, $F_{\text{peak}}=312\text{TFLOPS}$（A100 BF16），$t=1\text{s}$：
-  $\text{FLOPs}=6\times7\times10^9\times2048\times32\approx 2.75\times10^{15}=2750\text{TFLOPS}$。
-  $\text{MFU}=2750/(312\times1)\approx 88\%$（不现实，实际 ~50-60% 因通信/padding/算子间隙）。
+- $P=7\text{B}$, $L=2048$, $B=32$, $F_{\text{peak}}=989\text{TFLOPS}$（H100 BF16），$t=5\text{s}$：
+  $\text{FLOPs}=6\times7\times10^9\times2048\times32\approx 2.75\times10^{15}=2750\text{TFLOP}$（注意单位：这是总计算量，除以时间才得 TFLOPS）。
+  $\text{MFU}=2750/(989\times5)\approx 55\%$（该负载在 H100 满算力下最少需 $2750/989\approx 2.8\text{s}$，$t=5\text{s}$ 自洽；若把 $t$ 设成 1s，MFU $=2750/989\approx 278\%>100\%$，物理上不成立——举例时先验算 $t \ge \text{FLOPs}/F_{\text{peak}}$）。
 - MFU 上限受通信/算子间隙/padding 限制，实际 50-60% 是优秀。
 
 ### 4.2 均值、方差、置信区间

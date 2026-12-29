@@ -156,7 +156,8 @@ for step in range(20):
             approx_kl = ((ratio-1)-torch.log(ratio+1e-8)).mean()
             if approx_kl > target_kl: break          # target_kl 早停
     with torch.no_grad():
-        kl = (actor.logp(x,x) - ref.logp(x,x)).mean().exp().sub(1).log()  # 近似 KL
+        delta = actor.logp(x, x) - ref.logp(x, x)         # log π_θ - log π_ref
+        kl = (delta.expm1() - delta).mean()               # k3 无偏低方差估计,与 [[PPO optimization]] §5 统一
         kl_history.append(kl.item())
     print(f"step{step} KL={kl:.3f} (target={target_kl})", "← 爆!" if kl > 5*target_kl else "")
 
@@ -207,7 +208,7 @@ KL 曲线是 RLHF 稳定性的"心电图"。
 
 ### 8.2 InstructGPT 与现代实践的 β 选择
 
-- InstructGPT 早期 fixed β=0.01（偏小，靠 K=2 + 小 lr 补偿）；
+- InstructGPT 用 fixed β=0.02（[论文附录 C.4](https://arxiv.org/pdf/2203.02155#page=42)，与 Stiennon et al. 2020 同法；附录 E.7 的 β 扫描显示最优在 0.01~0.02 附近，0 与 2 都差），配 K=2 + 小 lr；
 - 现代实践主流 adaptive β + target_kl=0.05~0.1 nats/token + K=2~4 + lr 1e-6~5e-6；
 - 大模型更敏感（小漂移即崩），β 与 target_kl 需更保守。
 

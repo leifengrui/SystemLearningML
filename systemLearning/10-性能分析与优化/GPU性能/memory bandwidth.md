@@ -29,7 +29,7 @@ GPU 算力增长快于带宽：A100 算力 312 TFLOPS（fp16）、带宽 2039 GB
 
 ### 2.2 memory-bound 的普遍性
 
-LLM 推理的 decode 阶段：每生成 1 token，需读全部权重（14GB for 7B）做一次前向，但只算少量 FLOP（每参数 ~2 FLOP）。算术强度 ~2 FLOP/Byte，远低于 ridge point 153 → 严重 memory-bound。throughput 被带宽限（2039 GB/s → ~145 tokens/s 理论上限，实际更低）。这是 LLM 推理慢的根因。
+LLM 推理的 decode 阶段：每生成 1 token，需读全部权重（14GB for 7B）做一次前向，但只算少量 FLOP（每参数 ~2 FLOP）。算术强度 = 2 FLOP/参数 ÷ 2 字节/参数 ≈ 1 FLOP/Byte，远低于 ridge point 153 → 严重 memory-bound。throughput 被带宽限（2039 GB/s → ~145 tokens/s 理论上限，实际更低）。这是 LLM 推理慢的根因。
 
 ### 2.3 带宽利用率的测量
 
@@ -83,7 +83,7 @@ bandwidth 通常指 HBM 带宽（最瓶颈层）。优化方向：尽量让数�
 > - 注意 B200 有"per-GPU 8TB/s"与"DGX 系统 64TB/s 总带宽"两种表述，后者是 8 卡聚合；单卡约 8TB/s。
 >
 > ### 一句话结论
-> 原表四行**正确**，但 **A100 应区分 40GB(1555)/80GB(2039)**，且建议补 **B200(192GB, 8TB/s)/B300(288GB, 8TB/s)** 两行——2026 年 LLM 推理 decode 的带宽天花板已从 A100 的 2039 GB/s 升到 B200 的 8000 GB/s，§4.2 算的 "7B decode ~145 tokens/s" 在 B200 上理论升到 ~571 tokens/s（带宽墙缓解但仍 memory-bound，因算术强度 I=2 没变）。来源：NVIDIA V100/A100/H100 datasheet、acecloud/exxact/cloud4y 2025 对比表（2026-07-12 核实）。
+> 原表四行**正确**，但 **A100 应区分 40GB(1555)/80GB(2039)**，且建议补 **B200(192GB, 8TB/s)/B300(288GB, 8TB/s)** 两行——2026 年 LLM 推理 decode 的带宽天花板已从 A100 的 2039 GB/s 升到 B200 的 8000 GB/s，§4.2 算的 "7B decode ~145 tokens/s" 在 B200 上理论升到 ~571 tokens/s（带宽墙缓解但仍 memory-bound，因算术强度 I=1 没变）。来源：NVIDIA V100/A100/H100 datasheet、acecloud/exxact/cloud4y 2025 对比表（2026-07-12 核实）。
 带宽增长靠 HBM 代际（HBM2→2e→3→3e）+ 堆叠层数 + 接口宽度。
 
 ### 3.2 roofline 模型
@@ -148,8 +148,8 @@ $$
 7B 模型 decode 1 token：
 
 - 读权重：$14 \times 10^9$ Byte（fp16）
-- 算：~$28 \times 10^9$ FLOP（每参数 ~2 FLOP）
-- $I = 28/14 = 2$ FLOP/Byte $\ll 153$ → memory-bound
+- 算：~$14 \times 10^9$ FLOP（每参数 ~2 FLOP，$7 \times 10^9$ 参数）
+- $I = 14/14 = 1$ FLOP/Byte $\ll 153$ → memory-bound
 
 throughput 上限（带宽限）：
 
@@ -160,7 +160,7 @@ $$
 实际 ~100 tokens/s（measured bandwidth ~70% peak）。这是 LLM decode 慢的数学根因——**带宽限，与算力无关**。
 
 > [!note] decode vs prefill 的带宽差异
-> decode（batch 1）：读 14GB 算 28 GFLOP，$I=2$，memory-bound。prefill（batch 512）：读 14GB 算 14 TFLOP（batch 复用权重），$I=500$，compute-bound。同模型不同阶段瓶颈不同——decode 看带宽，prefill 看算力。这是 [[batching tradeoff]] 的根因。
+> decode（batch 1）：读 14GB 算 14 GFLOP，$I=1$，memory-bound。prefill（batch 512）：读 14GB 算 ~7 TFLOP（batch 复用权重，512 token × 14 GFLOP），$I \approx 500$，compute-bound。同模型不同阶段瓶颈不同——decode 看带宽，prefill 看算力。这是 [[batching tradeoff]] 的根因。
 
 ### 4.3 带宽利用率
 
@@ -175,10 +175,10 @@ memory-bound kernel 的 $U_{\text{bw}}$ 是核心指标。>80% 算好（接近�
 数据从 HBM→L2→smem→register，每层带宽递增：
 
 $$
-\text{effective BW} = \text{HBM BW} \cdot \text{L2 hit rate} + \text{L2 BW} \cdot (1 - \text{L2 hit rate})
+\text{effective BW} = \text{L2 BW} \cdot \text{L2 hit rate} + \text{HBM BW} \cdot (1 - \text{L2 hit rate})
 $$
 
-L2 命中率高 → effective BW 接近 L2 BW（快）。优化让热数据留 L2。
+L2 命中率高 → effective BW 接近 L2 BW（快）；命中率低 → 退回 HBM BW（慢）。优化让热数据留 L2。
 
 
 ## 5. 代码示例（可选
@@ -192,7 +192,7 @@ def roofline(arithmetic_intensity, peak_compute=312e12, peak_bw=2039e9):
     return min(bw_limited, peak_compute), bw_limited >= peak_compute
 
 # A100: 312 TFLOPS (fp16), 2039 GB/s HBM
-kernels = [('decode_attn', 2), ('elementwise', 1), ('small_matmul', 50),
+kernels = [('decode_attn', 1), ('elementwise', 1), ('small_matmul', 50),
            ('prefill_matmul', 500), ('large_gemm', 2000)]
 for name, intensity in kernels:
     t, compute_bound = roofline(intensity)
@@ -237,7 +237,7 @@ print(f'7B decode 理论上限: {tokens_per_sec:.0f} tokens/s (带宽限)')
 > peak 是规格上限，实测 measured 通常 60-93%（stream benchmark ~93%，单 kernel 60-85%）。调优目标是让 measured 接近 peak，但不可能 100%。
 
 > [!warning] 误区 2：忽略算术强度直接说 memory-bound
-> 判断 memory-bound 需算术强度 $I$ vs ridge point。$I < I^*$ 才 memory-bound。LLM decode $I=2$ memory-bound，但 prefill $I=500$ compute-bound。同模型不同阶段不同瓶颈。
+> 判断 memory-bound 需算术强度 $I$ vs ridge point。$I < I^*$ 才 memory-bound。LLM decode $I=1$ memory-bound，但 prefill $I=500$ compute-bound。同模型不同阶段不同瓶颈。
 
 > [!warning] 误区 3：bandwidth 利用率高就最优
 > memory-bound kernel 的 bandwidth 利用率高（接近 peak）说明已接近硬件极限，进一步优化难。需从算法层减数据量（如 [[FlashAttention]] 减 HBM 访问），而非榨干带宽。
@@ -261,7 +261,7 @@ A100 L2 40MB、H100 50MB。热数据（如小 KV cache、频繁读的权重片�
 
 ### 8.3 LLM 推理的带宽优化
 
-- **[[continuous batching]]**：多请求拼 batch，复用权重读取，提算术强度（从 $I=2$ 到 $I=2B$）。
+- **[[continuous batching]]**：多请求拼 batch，复用权重读取，提算术强度（从 $I=1$ 到 $I=B$）。
 - **[[prefix caching]]**：prefix KV 留 L2/内存，重复 prefix 不重算。
 - **[[FlashAttention]]**：tiling 让 attention 中间结果留 smem，不写回 HBM。
 - **量化**：权重 fp16→int8，减半数据量，带宽限下吞吐翻倍。

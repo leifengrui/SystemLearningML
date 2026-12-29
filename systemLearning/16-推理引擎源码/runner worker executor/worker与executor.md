@@ -136,19 +136,20 @@ vLLM v1 worker 三层：
 | `update_max_model_len()` | 自适应显存后更新最大模型长度 |
 | `get_kv_connector_handshake_metadata()` | 跨节点 KV 传输（disaggregated prefill）握手 |
 
-### 3.4 TP 通信：linear all-reduce
+### 3.4 TP 通信：行切 linear 后 all-reduce
 
-[[Tensor Parallel]] 把每层 linear 的权重按列（output dim）切到 N 卡，每卡算自己那份得部分和，需 **all-reduce** 求和得完整激活。vLLM 用 NCCL process group，`init_worker_distributed_environment(backend='nccl')` 建组，linear 层后调 `tensor_model_parallel_all_reduce`。
+[[Tensor Parallel]] 每层配对两种切法：**列切（ColumnParallelLinear）**沿输出维切权重，输入全卡相同，各卡算自己那份输出列片，前向**零通信**；**行切（RowParallelLinear）**沿输入维切权重，输入也按输入维切到各卡，各卡算出**部分和**，需 **all-reduce** 求和得完整激活——"列切算 + 行切合"夹心，通信只在行切末尾（这正是 Megatron 式 TP 省通信的设计）。vLLM 用 NCCL process group，`init_worker_distributed_environment(backend='nccl')` 建组，行切 linear 层后调 `tensor_model_parallel_all_reduce`。
 
 ```
-TP=2, 某层 linear (X @ W):
-  GPU0: y0 = X @ W0   (部分和, [B, hidden/N])
-  GPU1: y1 = X @ W1   (部分和)
+TP=2, 行切 linear (X @ W, W 按输入维切):
+  GPU0: y0 = X0 @ W0   (部分和, [B, hidden])
+  GPU1: y1 = X1 @ W1   (部分和)
   all-reduce: y = y0 + y1  (每卡都拿到完整 [B, hidden])   <-- NCCL all-reduce
   -> 下层用完整 y
+(对照列切 linear: 各卡 y_i = X @ W_i 得不同输出列片, 前向零通信, 无需 all-reduce)
 ```
 
-attention 的 QKV 也按 head 切，attention 内各卡算自己的 head（不通信），O proj 后再 all-reduce。故 TP 每 transformer 层有 **2 次 all-reduce**（attention O proj 后、MLP down 后，实际 fused）。all-reduce 是 TP 的主要通信开销，走 NVLink/IB。
+attention 的 QKV 按列切（head 维，前向零通信），attention 内各卡算自己的 head（不通信），O proj 行切后再 all-reduce。故 TP 每 transformer 层有 **2 次 all-reduce**（attention O proj 后、MLP down 后，实际 fused）。all-reduce 是 TP 的主要通信开销，走 NVLink/IB。
 
 ### 3.5 PP 通信：stage 间 send/recv tensor
 
@@ -289,21 +290,21 @@ class AsyncIntermediateTensors(IntermediateTensors):
         return object.__getattribute__(self, name)
 ```
 
-### 5.3 TP all-reduce（线性层后）
+### 5.3 TP all-reduce（行切线性层后）
 
 ```python
 import torch.distributed as dist
 
 def tensor_model_parallel_all_reduce(x):
-    """TP: 各卡部分和 -> all-reduce 得完整激活"""
+    """TP: 行切各卡部分和 -> all-reduce 得完整激活"""
     dist.all_reduce(x, group=tp_group)     # NCCL, 走 NVLink/IB
     return x
 
-# 模型内 linear (TP 列切):
-class ColumnParallelLinear:
-    def forward(self, x):
-        y = x @ self.weight_this_rank     # [B, hidden/N], 部分和
-        return tensor_model_parallel_all_reduce(y)  # -> [B, hidden] 完整
+# 模型内行切 linear (TP 行切, 输入维切; 对照列切 linear 前向零通信):
+class RowParallelLinear:
+    def forward(self, x_shard):
+        y_partial = x_shard @ self.weight_this_rank  # [B, hidden], 部分和
+        return tensor_model_parallel_all_reduce(y_partial)  # -> [B, hidden] 完整
 ```
 
 

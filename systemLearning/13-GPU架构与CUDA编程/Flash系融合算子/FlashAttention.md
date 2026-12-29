@@ -64,11 +64,11 @@ HBM 读写：写 $S$（$N^2$）+ 读 $S$（$N^2$）+ 写 $P$（$N^2$）+ 读 $P$
 
 标准 softmax：$P_{ij} = \exp(S_{ij} - m)/\ell$，$m = \max_j S_{ij}$，$\ell = \sum_j \exp(S_{ij}-m)$。需整行 $S$ 才能算 $m,\ell$。
 
-online softmax 分块处理：
+online softmax 分块处理（$O$ 全程**未归一累加**，最后才除 $\ell$）：
 
-1. 处理 block 1：算 $S_1$，$m_1 = \max(S_1)$，$\ell_1 = \sum \exp(S_1-m_1)$，$O_1 = P_1 V_1$。
-2. 处理 block 2：算 $S_2$，$m_{12} = \max(m_1, m_2)$，修正 $\ell_{12} = \ell_1 e^{m_1-m_{12}} + \ell_2 e^{m_2-m_{12}}$，$O_{12} = O_1 e^{m_1-m_{12}} + P_2 V_2$（用新 max 修正旧 $O$）。
-3. 累加到全 $N$ 完成，得精确 $O$。
+1. 处理 block 1：算 $S_1$，$m_1 = \max(S_1)$，$\ell_1 = \sum \exp(S_1-m_1)$，$O_1 = \exp(S_1-m_1) V_1$（未除 $\ell_1$）。
+2. 处理 block 2：算 $S_2$，$m_{12} = \max(m_1, m_2)$，修正 $\ell_{12} = \ell_1 e^{m_1-m_{12}} + \sum \exp(S_2-m_{12})$，$O_{12} = O_1 e^{m_1-m_{12}} + \exp(S_2-m_{12}) V_2$（用新 max 修正旧 $O$，仍不归一）。
+3. 累加到全 $N$ 完成，最终 $O = O_N/\ell_N$ 才是精确 attention 输出。
 
 每块只在 smem/register 内有部分 $S,P$，全 $N$ 累加后输出 $O$。**中间 $S,P$ 从不落 HBM**。
 
@@ -132,10 +132,10 @@ m_k = \max(m_{k-1}, \max(S_k)), \quad \ell_k = \ell_{k-1} e^{m_{k-1}-m_k} + \sum
 $$
 
 $$
-O_k = O_{k-1} e^{m_{k-1}-m_k} + \sum_j \frac{\exp(S_{k,j}-m_k)}{\ell_k} V_{k,j} \cdot \ell_k'
+O_k = O_{k-1} e^{m_{k-1}-m_k} + \sum_j \exp(S_{k,j}-m_k)\, V_{k,j}
 $$
 
-（$\ell_k'$ 为本块未归一的部分和，最终除以 $\ell_N$。）最终 $O_N/\ell_N$ 即精确 attention 输出。**关键：每步只用本块 $S_k$，不需全 $S$ 行**。
+（$O_k$ 是**未归一**的累加：$\exp(S_k-m_k)$ 不除 $\ell$，唯一的修正因子来自 running max 的更新 $e^{m_{k-1}-m_k}$；$\ell$ 只是独立地递推维护。）全部块处理完后，最终 $O = O_N/\ell_N$ 即精确 attention 输出。**关键：每步只用本块 $S_k$，不需全 $S$ 行**。
 
 ### 4.3 IO 复杂度对比
 
@@ -167,6 +167,7 @@ Flash 不改 FLOP（仍 $4N^2d$），只改 HBM byte（$N^2\to N$）。$I$ 升 �
 
 ```python
 import math
+import numpy as np
 def flash_attention_ref(Q, K, V, block_c=4):
     """分块 online softmax 模拟 FlashAttention (数值与标准一致)."""
     N, d = Q.shape
@@ -178,6 +179,7 @@ def flash_attention_ref(Q, K, V, block_c=4):
         alpha = np.exp(m - m_new)                    # 旧 O/l 修正因子
         l = l * alpha + np.exp(S - m_new[:, None]).sum(-1)
         O = O * alpha[:, None] + (np.exp(S - m_new[:, None]) @ V[k0:k0+block_c])
+        m = m_new                                    # 更新 running max
     O = O / l[:, None]                              # 最终归一
     return O
 

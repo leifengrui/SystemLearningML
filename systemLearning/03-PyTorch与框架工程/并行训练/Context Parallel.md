@@ -227,9 +227,9 @@ print(f"单卡 attn FLOPs(128K): {flops_single/1e12:.1f} TFLOPs/层  ← 单卡�
 # CP=8
 C = 8
 print(f"CP=8 每卡: {flops_single/C/1e12:.1f} TFLOPs/层  ← 线性降 8 倍")
-# KV 显存
-kv_mem_single = B * H * S * d * 2 * 2 / 1e9  # 2(K&V) * 2(fp16)
-print(f"单卡 KV 显存: {kv_mem_single:.1f} GB  ← 80GB 卡单层就吃紧")
+# KV 显存（d = H*d_head 已含 head 维，勿再乘 H）
+kv_mem_single = B * S * d * 2 * 2 / 1e9  # 2(K&V) * 2(fp16)
+print(f"单卡 KV 显存: {kv_mem_single:.1f} GB  ← 单层 4.3 GB；几十层即上百 GB，80GB 卡吃不消")
 print(f"CP=8 每卡 KV: {kv_mem_single/C:.1f} GB  ← 线性降 8 倍")
 ```
 

@@ -177,8 +177,12 @@ class FakeLM:
         return torch.randn(self.vocab)
 
 def beam_search(model, prompt, beam_width=3, max_len=10, eos=0, alpha=0.7):
-    """简化 beam search (教学)."""
-    beams = [(0.0, list(prompt), False)]  # (score, tokens, finished)
+    """简化 beam search (教学).
+    beam 内保存 raw 累积 log 概率, 只在比较(剪枝/最终排序)时临时做 length normalization
+    —— 若每步把已归一化的 score 再除一次 n^alpha, 从第 3 步起就是双重归一化(错误)."""
+    def norm(score, gen_len):                       # 比较用归一化分数
+        return score / (gen_len ** alpha)
+    beams = [(0.0, list(prompt), False)]            # (raw score, tokens, finished)
     finished = []
     for step in range(max_len):
         candidates = []
@@ -189,19 +193,15 @@ def beam_search(model, prompt, beam_width=3, max_len=10, eos=0, alpha=0.7):
             topk = torch.topk(logp, beam_width)
             for v, idx in zip(topk.values.tolist(), topk.indices.tolist()):
                 new_tokens = tokens + [idx]
-                # length-normalized score (按当前生成长度归一)
-                gen_len = len(new_tokens) - len(prompt)
-                norm_score = (score + v) / (gen_len ** alpha)
-                is_eos = (idx == eos)
-                candidates.append((norm_score, new_tokens, is_eos))
-        # 剪枝: 取 top-B, 已完成的单列
-        candidates.sort(key=lambda x: x[0], reverse=True)
+                candidates.append((score + v, new_tokens, idx == eos))  # 累加 raw logp
+        # 剪枝: 取 top-B(按归一化分数比较), 已完成的单列
+        candidates.sort(key=lambda c: norm(c[0], len(c[1]) - len(prompt)), reverse=True)
         active = [c for c in candidates if not c[2]][:beam_width]
         finished += [c for c in candidates if c[2]]
         beams = active if active else finished[:beam_width]
         if not active: break
     all_seqs = finished + [(s, t, True) for s, t, _ in beams]
-    all_seqs.sort(key=lambda x: x[0], reverse=True)
+    all_seqs.sort(key=lambda c: norm(c[0], len(c[1]) - len(prompt)), reverse=True)
     best = all_seqs[0][1]
     return best[len(prompt):]
 

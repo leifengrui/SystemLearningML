@@ -221,7 +221,7 @@ $$
 
 ### 4.3 一个具体例子（Mixtral 8×7B 量级）
 
-设 $d=4096$，$d_{\text{ff}}=14336$（SwiGLU，$\frac{8}{3}d$），$E=8$，$k=2$，$L=32$ 层：
+设 $d=4096$，$d_{\text{ff}}=14336$（SwiGLU，Mixtral 真实取值 $\approx 3.5d$），$E=8$，$k=2$，$L=32$ 层：
 
 - 单个 SwiGLU 专家参数 $\approx 3 \cdot d \cdot d_{\text{ff}} = 3 \times 4096 \times 14336 \approx 176\text{M}$；
 - 8 个专家 FFN 总参数 $\approx 8 \times 176\text{M} \approx 1.4\text{B}$/层；

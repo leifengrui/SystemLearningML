@@ -317,14 +317,18 @@ actor_rollout_ref:
 
 同步 RL 里 speculative 缩短 $T_{\text{gen}}$ 直接缩短 step。异步 RL（[[V1 async trainer]]）移除了生成与训练的 barrier——trainer 不等最慢 rollout。此时 spec 的收益从"$T_{\text{gen}}$ 缩短"变为**"finished rollout 到达训练 buffer 的速率提高"**。但引擎仍要逐 token 解码每条 rollout，异步不加速解码本身；且更快 rollout 让权重滞后步数更短（每条 rollout 解码期间跨越的 trainer step 更少）→ **off-policy 程度更低**。所以异步 RL + speculative 是天然搭配（Miles 框架两者都用：GLM-5.2 744B，64 GB300，rollout 权重平均滞后 1.7 步）。
 
-### 8.2 benchmark（2026-10 核实）
+### 8.2 benchmark（2026-10 首核，2026-12-28 增补 v0.2.2 并核对 PR #5925 原文）
 
 | 配置 | 结果 |
 |---|---|
 | Qwen3-8B + EAGLE-3，vLLM-Ascend/NPU，100 步 GRPO | co-training 的 mean acceptance length **高于**固定 drafter；vs baseline **rollout 快 ~20%、端到端快 ~11%**，accuracy 无回归 |
-| verl PR #5925 静态 EAGLE-3（qwen3-8b + RedHatAI speculator） | rollout 提速 ~15%（无 co-training，仅静态挂载） |
+| verl PR #5925 静态 EAGLE-3（qwen3-8b + RedHatAI speculator，vLLM rollout，静态挂载无 co-training） | rollout 阶段提速 ~15%（作者自报"rollout phase can already be accelerated by roughly 15%"，2026-12-28 PR 原文核对） |
+| v0.2.2（2026-12-25）SpecOPD 在线蒸馏：从完整草稿提议（接受前缀 + 拒绝后缀）蒸馏，DSpark + vLLM，verl 0.9 V1 同步模式 | rollout 吞吐 **+7.9%、端到端 +3.9%**（公开 benchmark，未实测；[仓库](https://github.com/verl-project/verl-SpeCo) / [releases](https://github.com/verl-project/verl-SpeCo/releases)） |
 
-> GPU 上的 verl-SpeCo 数字仓库称后续补（截至 2026-10 benchmark 跑在 Ascend NPU）。
+> GPU 上的早期 SpeCo benchmark 跑在 Ascend NPU；v0.2.2 起 GPU 公开数字如上表。功能时间线（v0.2.0 → v0.2.1 → v0.2.2）与版本锚点见 10 章 [[端到端性能归因与对照实验]] §7。
+
+> [!note] 口径互认（与 10 章 [[端到端性能归因与对照实验]] §3 对齐）
+> 上表 ~11% 是 2026-10 早期报告口径（Qwen3-8B + EAGLE-3、100 步 GRPO、co-training vs baseline）。verl-SpeCo v0.2.1 README 另报 GPU 1.50× / NPU **1.58×** 端到端，但那是 "async Train+Freeze 对同步无投机基线" 的**三变量混合**（异步执行 + 投机解码 + 在线适应），含适应成本、不含 checkpoint I/O 与验证，不能拆成单项收益。两套数字的 drafter、执行模式、版本与基线条件都不同，互不可直接比较；归因拆解与单变量实验设计见 [[端到端性能归因与对照实验]] §2-§3。
 
 ### 8.3 三种 drafter 训练放置的对比（设计空间）
 

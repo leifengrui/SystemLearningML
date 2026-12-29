@@ -8,7 +8,7 @@
 
 ## 1. 一句话定义
 
-**Radix Tree prefix cache**（RadixAttention）是 SGLang 的**自动前缀 KV 复用**机制——用一个 **Radix Tree（基数树/压缩前缀树）** 做"**token 序列前缀 → KV block**"的索引：树的每条边是一段 token 子串，每节点存该前缀对应的 KV block（多请求共享同前缀则共享 block，引用计数管理），新请求来时**沿树匹配最长公共前缀**（如多请求都以 "System: You are a helpful assistant" 开头），命中则**直接复用该前缀已算的 KV**（不重算 prefill，省算力+降 TTFT），分叉处 copy-on-write（新 token 出现则 copy 新 block）；树带 **LRU 驱逐**（显存满时淘汰最近最少用的前缀节点，回收 block）。相比 vLLM 的**显式 prefix caching**（block-hash 匹配，需 block 对齐有粒度损失），RadixAttention 是**任意长度前缀自动复用**（树匹配，无对齐损失，复用率更高）。是 SGLang 的护城河技术（vs vLLM），prefill 快 3-5×、吞吐高 29%。与 [[prefix caching]]（ch08 概念层）互为表里：ch08 讲为什么复用前缀、复用什么，本笔记讲 SGLang 怎么用 Radix Tree 自动高效复用。
+**Radix Tree prefix cache**（RadixAttention）是 SGLang 的**自动前缀 KV 复用**机制——用一个 **Radix Tree（基数树/压缩前缀树）** 做"**token 序列前缀 → KV block**"的索引：树的每条边是一段 token 子串，每节点存该前缀对应的 KV block（多请求共享同前缀则共享 block，引用计数管理），新请求来时**沿树匹配最长公共前缀**（如多请求都以 "System: You are a helpful assistant" 开头），命中则**直接复用该前缀已算的 KV**（不重算 prefill，省算力+降 TTFT），分叉处 copy-on-write（新 token 出现则 copy 新 block）；树带 **LRU 驱逐**（显存满时淘汰最近最少用的前缀节点，回收 block）。相比 vLLM 的 **prefix caching（V1 起默认开启，block-hash 匹配）**（树匹配粒度更细，但两者命中都受 KV page 对齐约束），RadixAttention 是**任意长度前缀自动复用**（树匹配，命中截断到 page 边界——page_size=1 时才真正零对齐损失，复用率更高）。是 SGLang 的护城河技术（vs vLLM），prefill 快 3-5×、吞吐高 29%。与 [[prefix caching]]（ch08 概念层）互为表里：ch08 讲为什么复用前缀、复用什么，本笔记讲 SGLang 怎么用 Radix Tree 自动高效复用。
 
 > [!note] 三句话定位
 > - **是什么**：Radix Tree 索引 token 前缀→KV block，新请求沿树匹配最长公共前缀复用 KV（不重算），分叉 copy-on-write，LRU 驱逐。SGLang 默认开零配置。
@@ -34,13 +34,13 @@ LLM serving 多请求常共享前缀：
 
 vLLM 的 prefix caching 用 block-hash（每 block_size token 算 hash 匹配）。需 block 对齐（前缀必须是 block_size 倍数才有命中）。有粒度损失（前缀非 block 倍数则不命中）。
 
-### 2.4 RadixTree 无对齐损失
+### 2.4 RadixTree 匹配粒度更细（但同受 page 对齐约束）
 
-RadixTree 沿树匹配任意长度前缀（边是任意子串，不要求 block 倍数）。无对齐损失，复用率更高。是 SGLang 的优势。
+RadixTree 沿树匹配任意长度前缀（边是任意子串，匹配不要求 block 倍数），粒度比 vLLM block-hash 细。但**命中复用仍要截断到 KV page 边界**：KV 以 page（block）为分配单位，前缀复用只能到页边界，页内尾 token 不复用（page_size>1 时有页粒度损失，page_size=1 才真正零对齐损失）。是 SGLang 的优势（匹配粒度细），但"无任何对齐损失"说过头了。
 
 ### 2.5 自动零配置
 
-SGLang 的 RadixAttention 默认开（零配置）。vLLM 需 `--enable-prefix-caching` 显式开。是易用性优势。
+SGLang 的 RadixAttention 默认开（零配置）。vLLM V1 起 prefix caching 也**默认开启**（`--no-enable-prefix-caching` 才显式关闭；V0 旧版才需 `--enable-prefix-caching` 显式开）。易用性已趋同，差异主要在匹配粒度。
 
 
 ## 3. 核心概念详解
@@ -117,13 +117,13 @@ LRU 驱逐最近最少用的前缀。block 回 free list（refcount 归零）。
 | 维度 | vLLM block-hash | SGLang RadixTree |
 |---|---|---|
 | 索引 | block_size token 算 hash | RadixTree 子串 |
-| 对齐 | 需 block 倍数（粒度损失） | 任意长度（无损失） |
-| 复用率 | 中（对齐损失） | 高（无损失） |
-| 配置 | `--enable-prefix-caching` | 默认开（零配置） |
+| 对齐 | 命中需 block 倍数（粒度损失） | 任意长度匹配，复用截断到 page 边界（page_size=1 才零损失） |
+| 复用率 | 中（对齐损失） | 高（匹配粒度细） |
+| 配置 | V1 默认开（`--no-enable-prefix-caching` 才关） | 默认开（零配置） |
 | prefill 速度 | 基线 | 快 3-5× |
 | 吞吐 | 基线 | 高 29% |
 
-SGLang RadixTree 复用率更高（无对齐损失），更快。
+SGLang RadixTree 匹配粒度更细（复用率更高），但两者命中都受 KV page 对齐约束。
 
 ### 3.7 与 PagedAttention 的关系
 
@@ -217,8 +217,8 @@ def match_and_insert(root, tokens):
 > [!warning] 误区 1：RadixAttention 是新 attention 算法
 > 不是。attention 的数学不变。RadixAttention 改的是 **KV cache 的复用索引**（RadixTree 前缀匹配）。是存储/工程优化，不是算法创新。
 
-> [!warning] 误区 2：需 block 对齐
-> 不需。RadixTree 沿子串匹配（任意长度）。是 vs vLLM block-hash（需 block 倍数）的优势。无对齐损失。
+> [!warning] 误区 2：RadixTree 完全无对齐损失
+> 匹配层面任意长度（不需 block 倍数），但**复用层面截断到 KV page 边界**——page_size>1 时页内尾 token 不复用，仍有页粒度损失（page_size=1 才零损失）。vs vLLM block-hash 的差别在**匹配粒度**（子串 vs 整块 hash），不是"有损失 vs 零损失"。
 
 > [!warning] 误区 3：前缀复用免一切 prefill
 > 只免**共享前缀**的 prefill。新部分（请求独有）仍需算。前缀长则省多，前缀短则省少。
@@ -229,8 +229,8 @@ def match_and_insert(root, tokens):
 > [!warning] 误区 5：RadixTree 不驱逐
 > 显存满时 LRU 驱逐最近最少用的前缀节点。是显存管理。不驱逐会 OOM。
 
-> [!warning] 误区 6：vLLM 不能 prefix caching
-> vLLM 能（`--enable-prefix-caching`，block-hash）。只是 RadixTree 更高效（无对齐损失）。两者都支持 prefix caching，机制不同。
+> [!warning] 误区 6：vLLM 不能/默认不开 prefix caching
+> vLLM 能且 **V1 起默认开**（block-hash 匹配，`--no-enable-prefix-caching` 才关；旧教程"需 `--enable-prefix-caching` 显式开"是 V0 时代的说法）。只是 RadixTree 匹配粒度更细。两者都支持 prefix caching，机制不同。
 
 > [!warning] 误区 7：weight sync 后 prefix cache 仍有效
 > RLHF 中权重更新后，旧前缀 KV 失效（不同权重算不同 KV）。需失效 prefix cache（否则 staleness + TIM）。详见 [[weight sync mechanism]] 与 [[训推不一致]]。

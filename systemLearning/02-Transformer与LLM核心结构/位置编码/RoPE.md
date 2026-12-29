@@ -148,13 +148,18 @@ freqs = build_freqs(d_h)                        # (d_h/2,)
 q2, k2 = apply_rope(q, k, freqs)
 print(q2.shape)                                 # (2,8,16,64)
 
-# 验证相对性：q_t·k_j 应只依赖 j-t
-def dot_ij(q, k, i, j):
-    return (q[0,0,i] * k[0,0,j]).sum().item()
-# 旋转后
-q2r, k2r = apply_rope(q, k, freqs)
-# 对比 (i,j)=(2,5) 与 (i,j)=(7,10)，相对差都是 3，应相近
-print(dot_ij(q2r, k2r, 2, 5), dot_ij(q2r, k2r, 7, 10))
+# 验证相对性：固定同一对 q、k 内容，比较不同平移下的内积
+# （若取序列里不同的 q_t/k_j 向量去比，向量内容不同本就不该相等，验证不了相对性）
+q0, k0 = torch.randn(d_h), torch.randn(d_h)
+def rope_at(x, t):
+    """把固定向量 x 旋转到位置 t。"""
+    ang = torch.tensor(float(t)) * freqs        # (d_h/2,)
+    x1, x2 = x[0::2], x[1::2]
+    return torch.stack([ang.cos()*x1 - ang.sin()*x2,
+                        ang.sin()*x1 + ang.cos()*x2], dim=-1).flatten()
+# 相对距离同为 3 的两组位置 (2,5) 与 (7,10)：内积应相等（只依赖 j-t）
+print((rope_at(q0, 2) @ rope_at(k0, 5)).item(),
+      (rope_at(q0, 7) @ rope_at(k0, 10)).item())
 ```
 
 > [!tip] 工程实现

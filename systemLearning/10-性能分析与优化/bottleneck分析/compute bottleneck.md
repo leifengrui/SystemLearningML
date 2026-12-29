@@ -47,9 +47,9 @@ compute-bound kernel 的带宽够用（数据供得上算力），加带宽（�
 
 ### 2.4 LLM 的 compute-bound 场景
 
-- **训练**：大 batch matmul（如 batch 512 × seq 2048 的 forward），权重一次读、算很多次，$I \approx 2B \cdot \text{seq} \gg$ ridge point → compute-bound。throughput 受 tensor core 算力限。
-- **推理 prefill**：大 batch prompt 一次前向，权重复用高，$I \approx 2 \cdot \text{batch} \cdot \text{seq}$ 高 → compute-bound。
-- **推理 decode**：batch 1 每 token 读全部权重算少，$I \approx 2$ → memory-bound（非 compute）。
+- **训练**：大 batch matmul（如 batch 512 × seq 2048 的 forward），权重一次读、算很多次，$I \approx B \cdot \text{seq} \gg$ ridge point → compute-bound。throughput 受 tensor core 算力限。
+- **推理 prefill**：大 batch prompt 一次前向，权重复用高，$I \approx \text{batch} \cdot \text{seq}$ 高 → compute-bound。
+- **推理 decode**：batch 1 每 token 读全部权重算少，$I \approx 1$ → memory-bound（非 compute）。
 
 
 ## 3. 核心概念详解
@@ -63,13 +63,13 @@ $$
 - $I > \text{ridge point}$：compute-bound，throughput $= P_{\text{compute}}$。
 - $I < \text{ridge point}$：memory-bound。
 
-A100 ridge point $\approx 153$ FLOP/Byte（312 TFLOPS / 2039 GB/s）。LLM prefill（$I=500$）> 153 → compute-bound；decode（$I=2$）< 153 → memory-bound。
+A100 ridge point $\approx 153$ FLOP/Byte（312 TFLOPS / 2039 GB/s）。LLM prefill（$I=500$）> 153 → compute-bound；decode（$I=1$）< 153 → memory-bound。
 
 ### 3.2 tensor core 与有效算力
 
 | 精度 | A100 算力 | 用途 |
 |---|---|---|
-| fp32 | 9.7 TFLOPS | 标量计算 |
+| fp32 | 19.5 TFLOPS | 标量计算 |
 | tf32 | 156 TFLOPS | 训练（自动用） |
 | bf16/fp16 | 312 TFLOPS | 训练/推理主力 |
 | int8 | 624 TOPS | 量化推理 |
@@ -161,7 +161,7 @@ def classify_bottleneck(arithmetic_intensity, ridge_point=153,
 
 # LLM 场景
 cases = [('train_matmul', 1000), ('prefill_b64', 500), ('small_gemm', 100),
-         ('decode_b1', 2), ('elementwise', 1)]
+         ('decode_b1', 1), ('elementwise', 1)]
 for name, I in cases:
     bound, t = classify_bottleneck(I)
     print(f'{name:16s} I={I:5d} -> {bound:14s} throughput={t/1e12:6.1f} TFLOPS')
@@ -212,10 +212,10 @@ print(f'4096^3 matmul: {t*1e3:.2f}ms (compute-bound 理论下限)')
 > 无用。compute-bound 的 throughput 受算力限，带宽够用。加带宽（更快的 HBM）不提 throughput。优化方向是算力（tensor core），不是带宽。
 
 > [!warning] 误区 4：忽略精度
-> fp32 的 compute-bound kernel 用 bf16 能快 16×（tensor core）。先确认用的是 tensor core 友好的精度。fp32 matmul 在 A100 上算力仅 9.7 TFLOPS（CUDA core），bf16 是 312（tensor core）。
+> fp32 的 compute-bound kernel 用 bf16 能快 16×（tensor core）。先确认用的是 tensor core 友好的精度。fp32 matmul 在 A100 上算力仅 19.5 TFLOPS（CUDA core；9.7 是 FP64），bf16 是 312（tensor core）。
 
 > [!warning] 误区 5：LLM 全程 compute-bound
-> 不是。LLM 训练（大 batch）和 prefill（大 batch）compute-bound，但 decode（小 batch）memory-bound（$I=2$）。同模型不同阶段不同瓶颈，优化方向不同。
+> 不是。LLM 训练（大 batch）和 prefill（大 batch）compute-bound，但 decode（小 batch）memory-bound（$I=1$）。同模型不同阶段不同瓶颈，优化方向不同。
 
 
 ## 8. 延伸细节

@@ -229,7 +229,7 @@ def train_bpe(corpus, V):
 
 ### 8.3 minijoin 与 byte fallback
 
-SentencePiece 常配 **byte fallback**：词表里的 token 覆盖不到时回退到 UTF-8 字节，保证无 `<unk>`。Llama-2/3 用 SentencePiece + BPE + byte fallback。
+SentencePiece 常配 **byte fallback**：词表里的 token 覆盖不到时回退到 UTF-8 字节，保证无 `<unk>`。Llama-1/2 用 SentencePiece + BPE + byte fallback；Llama-3 起改用 tiktoken 风格的 byte-level BPE（见 §7 对照表）。
 
 ### 8.4 特殊的 token 化
 

@@ -96,7 +96,8 @@ logp_vllm   = logp_vexact + np.random.randn(1000)*0.01  # vLLM 引擎差
 r_corr = np.exp(logp_vexact - logp_vllm)       # 修正比
 delta_t = logp_vexact - logp_vllm
 print(f"r_corr mean={r_corr.mean():.4f} std={r_corr.std():.4f}")
-print(f"超出 τ_tok=2 的 token 占比: {((r_corr>2)|(r_corr<0.5)).mean():.4f}")
+# 双边诊断: r_corr > τ_tok=2 (训>推) 与 r_corr < 0.5 (推>训) 都算越界, 与 TIS 只截上限不同
+print(f"双边越界 (r_corr>2 或 r_corr<0.5) 的 token 占比: {((r_corr>2)|(r_corr<0.5)).mean():.4f}")
 # TIS: w_t = min(r_corr, 2.0); 序列拒绝: 若 sum(log r_corr) < log(0.001) 则丢整条
 ```
 

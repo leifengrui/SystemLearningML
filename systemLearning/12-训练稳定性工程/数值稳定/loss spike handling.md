@@ -102,7 +102,7 @@ spike 频发说明 lr 过大。**降 lr**（如 ×0.5）到稳定区间。LLM �
 - **gradient clip**：限梯度 norm（$c \sim 1.0$），防爆传权重。详见 [[clipping strategies]]。
 - **[[warmup]]**：前期 lr 从 0 线性增到 peak，防早期不稳（早期权重随机，梯度方向乱，大 lr 易炸）。
 - **bf16**：范围大（max ~3.4e38 vs fp16 65504），不易溢出。LLM 训练主流。
-- **QK-norm**：attention 的 Q, K 归一化后算 QK^T，控 logit 尺度，防 softmax 饱和。PaLM/Gemma 用。
+- **QK-norm**：attention 的 Q, K 归一化后算 QK^T，控 logit 尺度，防 softmax 饱和。ViT-22B/Gemma 2 用。
 
 
 ## 4. 数学原理 / 公式
@@ -216,7 +216,7 @@ if check_nan(weights):
 ### 8.1 LLM 预训练的 spike 案例
 
 - **GPT-3 (175B)**：OpenAI 报告训练中多次 spike，用 skip + lower lr 处理。
-- **PaLM (540B)**：Google 报告 spike，用 QK-norm + skip 处理。
+- **PaLM (540B)**：Google 报告 spike，做法是从更早的 good checkpoint 回滚并跳过引发 spike 的数据批次（非 QK-norm）。
 - **LLaMA**：Meta 报告 spike，主要前期（warmup 阶段），warmup 缓解。
 
 大模型 + 大 lr 的 spike 几乎不可避免，工程上需 watchdog 自动 detect + skip/rollback。
@@ -238,7 +238,7 @@ if check_nan(weights):
 
 ### 8.4 attention 数值不稳
 
-QK^T 的大 logit（大 vocab + 深层）致 softmax 饱和（某 token 概率 ~1，其余 ~0），梯度消失/不稳。QK-norm：Q, K 先 LayerNorm/RMSNorm 再算 QK^T，控 logit 尺度。PaLM、Gemma 2 等用。是 LLM 稳定性 trick。
+QK^T 的大 logit（大 vocab + 深层）致 softmax 饱和（某 token 概率 ~1，其余 ~0），梯度消失/不稳。QK-norm：Q, K 先 LayerNorm/RMSNorm 再算 QK^T，控 logit 尺度。ViT-22B、Gemma 2 等用。是 LLM 稳定性 trick。
 
 ### 8.5 RLHF 的 spike 诊断
 

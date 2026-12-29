@@ -56,12 +56,13 @@ kernel 用寄存器多 → SM 能驻留的 block 数少 → occupancy 跌。更�
 ### 3.2 ncu 关键 metric
 
 ```bash
+# 注意: 续行符 \ 后不能跟注释 (会破坏命令), metric 含义见下表
 ncu --metrics \
-  sm__warps_active.avg.pct_of_peak_sustained_active, \   # achieved occupancy %
-  sm__warps_active.avg.per_cycle_active, \                # 平均活跃 warp
-  launch__waves_per_multiprocessor, \                     # grid 占 SM 的波数 (越大越满)
-  launch__occupancy_limit_blocks, \                       # 哪资源限制 occupancy (reg/smem/hw)
-  ltsx__average_t_sectors_per_request_pipe_lsu_mem_global_op_ld \  # 全局访问合并度
+  sm__warps_active.avg.pct_of_peak_sustained_active, \
+  sm__warps_active.avg.per_cycle_active, \
+  launch__waves_per_multiprocessor, \
+  launch__occupancy_limit_blocks, \
+  ltsx__average_t_sectors_per_request_pipe_lsu_mem_global_op_ld \
   --set full python train.py
 ```
 
@@ -167,7 +168,7 @@ def occupancy_vs_regs(regs_per_thread, threads_per_block=256,
 
 for r in [32, 64, 96, 128, 255]:
     print(f"r={r:3d} -> occupancy {occupancy_vs_regs(r):.0%}")
-# r= 32 -> 100%, r=64 -> 50%, r=96 -> 33%, r=128 -> 25%, r=255 -> 12%
+# r= 32 -> 100%, r=64 -> 50%, r=96 -> 25% (65536//24576=2 个 block, 地板除), r=128 -> 25%, r=255 -> 12%
 ```
 
 ### 5.2 launch_bounds 效果模拟

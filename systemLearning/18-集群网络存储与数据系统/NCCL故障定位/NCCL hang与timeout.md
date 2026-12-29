@@ -39,6 +39,9 @@ PyTorch NCCL 后端默认 `wait()` 是**非阻塞**的（不阻塞 Python 线程
 
 跨机通信走 IB 时，IB RC 连接有**本地 ACK 超时**（`NCCL_IB_TIMEOUT`，默认 20 → 4.096μs × 2^20 ≈ 4.3s）× 重试次数（`NCCL_IB_RETRY_CNT` 默认 7）≈ **30 秒**后报 IB 网络错误（`ibv_poll_cq` error 12 等）。所以跨机 hang 通常 **30 秒左右报 IB 错误**，而不是等满 10 分钟。但若是机内 NVLink/PCIe hang 或 collective 顺序死锁（不涉及 IB RC 超时），就要等满 10 分钟 PyTorch timeout。
 
+> [!note] NCCL_IB_TIMEOUT 默认值的版本沿革（已核实官方文档）
+> 官方文档口径：**2.23 起默认 20**；2.14–2.22 曾默认 18（单次超时 4.096μs × 2^18 ≈ 1.07s，×7 重试 ≈ 7.5s）；2.14 之前默认 14。若在旧版 NCCL 上观察到 ~7.5s 报错而非 30s，即此因。
+
 
 ## 3. 核心概念详解
 

@@ -124,10 +124,12 @@ $$
 
 例：矩阵乘 $A_{m\times n} B_{n\times p}$（fp16）：
 - FLOP $= 2mnp$。
-- Bytes 读 $A$ ($mn \cdot 2$) + $B$ ($np \cdot 2$) + 写 $C$ ($mp \cdot 2$) $\approx 2(mn + np + mp) \approx 2np$（$m$ 大时 $A$ 一次读多次复用）。
-- 算术强度 $\approx 2mnp / (2np) = m$（大 $m$ 时高，compute-bound）。
+- Bytes 读 $A$ ($mn \cdot 2$) + $B$ ($np \cdot 2$) + 写 $C$ ($mp \cdot 2$) $= 2(mn + np + mp)$。
+- 算术强度 $I = \dfrac{2mnp}{2(mn + np + mp)} = \dfrac{mnp}{mn + np + mp}$。
 
-故**大矩阵乘算术强度高**（compute-bound），**小矩阵乘/向量乘算术强度低**（memory-bound）。这是 batch 越大 MFU 越高的根因。
+注意 $I$ 随 $m$ 增大但**饱和而非线性**：$m \to \infty$ 时 $I \to \dfrac{np}{n+p}$（$A$ 的读与 $C$ 的写摊不掉），不能近似成 $I \approx m$。例 $n = p = 4096$：饱和值 $\approx 2048$ FLOP/byte，$m$ 达百万级时 $I$ 已接近饱和；$m = 1$（decode 的 skinny GEMM）时 $I \approx 1$。
+
+故**大矩阵乘算术强度高**（compute-bound），**小矩阵乘/向量乘算术强度低**（memory-bound）。这是 batch 越大 MFU 越高的根因——但收益递减：$m$ 超过 $n{+}p$ 量级后 $I$ 封顶于 $np/(n+p)$。
 
 ### 4.2 Roofline
 

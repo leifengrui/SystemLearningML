@@ -80,7 +80,7 @@
 > | 残差相加前的两路 | 加法节点的梯度分流 |
 > | LayerNorm 的均值方差 | 反归一化梯度 |
 > 
-> 这些每层都要存，乘以层数、batch、序列长度，就是第 3 节那张表 `11·bsh + 3·bn_hs^2` 的来源——也是本笔记全篇在算的东西。所谓"activation memory"就是**前向算完留在显存里、等反向来取用**的那一整堆 $z$、$x$、QK^T、softmax probs…… 的总称。
+> 这些每层都要存，乘以层数、batch、序列长度，就是第 3 节那张表 `18·bsh + 3·bn_hs^2` 的来源——也是本笔记全篇在算的东西。所谓"activation memory"就是**前向算完留在显存里、等反向来取用**的那一整堆 $z$、$x$、QK^T、softmax probs…… 的总称。
 > 
 > ### 5. 一句话速记
 > 
@@ -196,7 +196,7 @@ attention 的 QK^T 和 softmax 矩阵是 $b \cdot n_{\text{head}} \cdot s \cdot 
 > 
 > 同一个 7B 模型：
 > 
-> - **训练峰值显存** ≈ 权重 14GB + 梯度 14GB + optimizer state 56GB + 激活 47GB（FA+ckpt 后）≈ **131GB**（详见 [[训练显存估计]] §16N 公式）。
+> - **训练峰值显存** ≈ 权重 14GB + 梯度 14GB + master 权重 28GB + optimizer state 56GB（合计 $16N$ = 112GB）+ 激活 4.3GB（FA+ckpt 后）≈ **116GB**（详见 [[训练显存估计]] §16N 公式）。
 > - **推理显存** ≈ 权重 14GB + KV cache（动态，2k 长度 batch=1 约 1GB 量级）≈ **15-20GB**。
 > 
 > 差一个数量级，差距主要来自"训练要算梯度 → 要存激活 → 还要存 optimizer state"这一整套反向链路的开销，正是你这次问到的因果。一句话：**推理不算梯度，所以不存激活；训练算梯度，所以必须存激活**。
@@ -226,7 +226,7 @@ attention 的 QK^T 和 softmax 矩阵是 $b \cdot n_{\text{head}} \cdot s \cdot 
 汇总：
 
 $$
-\text{per layer} \approx \underbrace{11 \cdot bsh}_{\text{非 attention 矩阵}} + \underbrace{3 \cdot bn_hs^2}_{\text{attention 矩阵}}
+\text{per layer} \approx \underbrace{18 \cdot bsh}_{\text{非 attention 矩阵}} + \underbrace{3 \cdot bn_hs^2}_{\text{attention 矩阵}}
 $$
 
 对 $h = n_h \cdot d_k$（如 $h=4096$, $d_k=128$, $n_h=32$），attention 项 $= 3b \cdot (h/d_k) \cdot s^2$。
@@ -258,7 +258,7 @@ activation 是**动态**（前向分配、反向释放，生命周期短但峰�
 ### 4.1 每层激活
 
 $$
-M_{\text{act/layer}} \approx (11 \cdot bsh + 3 \cdot bn_hs^2) \cdot p
+M_{\text{act/layer}} \approx (18 \cdot bsh + 3 \cdot bn_hs^2) \cdot p
 $$
 
 $p$ 是每元素字节数（fp16=2, fp32=4）。
@@ -266,7 +266,7 @@ $p$ 是每元素字节数（fp16=2, fp32=4）。
 ### 4.2 总激活
 
 $$
-M_{\text{act}} = L \cdot (11 \cdot bsh + 3 \cdot bn_hs^2) \cdot p
+M_{\text{act}} = L \cdot (18 \cdot bsh + 3 \cdot bn_hs^2) \cdot p
 $$
 
 $L$ 是层数。
@@ -276,18 +276,18 @@ $L$ 是层数。
 $b=8, s=2048$：
 
 $$
-M_{\text{act/layer}} = (11 \cdot 8 \cdot 2048 \cdot 4096 + 3 \cdot 8 \cdot 32 \cdot 2048^2) \cdot 2
+M_{\text{act/layer}} = (18 \cdot 8 \cdot 2048 \cdot 4096 + 3 \cdot 8 \cdot 32 \cdot 2048^2) \cdot 2
 $$
 
 $$
-= (7.4 \times 10^8 + 3.2 \times 10^9) \cdot 2 \approx 7.9 \text{ GB/layer}
+= (1.2 \times 10^9 + 3.2 \times 10^9) \cdot 2 \approx 8.9 \text{ GB/layer}
 $$
 
 $$
-M_{\text{act}} = 32 \cdot 7.9 \approx 253 \text{ GB}
+M_{\text{act}} = 32 \cdot 8.9 \approx 283 \text{ GB}
 $$
 
-约 253 GB（无 checkpointing，标准 attention，attention 矩阵的 $s^2$ 项占 ~81% 主导）。这是 7B 训练 batch=8 seq=2048 的激活峰值——远超权重 14GB。**activation 是大头，且 attention 的 $s^2$ 项主导**。这也说明为何长序列训练**必须**用 [[FlashAttention]]（去 $s^2$ 项）+ [[gradient checkpointing]]（减峰值）。
+约 283 GB（无 checkpointing，标准 attention，attention 矩阵的 $s^2$ 项占 ~73% 主导）。这是 7B 训练 batch=8 seq=2048 的激活峰值——远超权重 14GB。**activation 是大头，且 attention 的 $s^2$ 项主导**。这也说明为何长序列训练**必须**用 [[FlashAttention]]（去 $s^2$ 项）+ [[gradient checkpointing]]（减峰值）。
 
 ### 4.4 gradient checkpointing 后
 
@@ -297,17 +297,17 @@ $$
 M_{\text{act/ckpt}} \approx L \cdot bsh \cdot p = 32 \cdot 8 \cdot 2048 \cdot 4096 \cdot 2 \approx 4.3 \text{ GB}
 $$
 
-减 59×（253 GB → 4.3 GB）。代价：反向多一次前向重算，FLOP 增 ~33%。详见 [[gradient checkpointing]]。
+减 66×（283 GB → 4.3 GB）。代价：反向多一次前向重算，FLOP 增 ~33%。详见 [[gradient checkpointing]]。
 
 ### 4.5 FlashAttention 后
 
 [[FlashAttention]] 把 attention 中间（QK^T/softmax/PV，$3bn_hs^2$ 项）从 HBM 存储减到 $O(s)$ 流式计算（tiling 在 smem 内完成不写回 HBM）：
 
 $$
-M_{\text{act/FA}} = L \cdot (11 \cdot bsh + O(s)) \cdot p \approx L \cdot 11 \cdot bsh \cdot p
+M_{\text{act/FA}} = L \cdot (18 \cdot bsh + O(s)) \cdot p \approx L \cdot 18 \cdot bsh \cdot p
 $$
 
-减 attention 平方项。对 $s=2048$ 上面例子：$32 \cdot 11 \cdot 8 \cdot 2048 \cdot 4096 \cdot 2 \approx 47$ GB（vs 253 GB，减 5.4×）。长序列收益更大（去 $s^2$，$s=8192$ 时标准 3.5 TB vs FA 189 GB，减 18×）。
+减 attention 平方项。对 $s=2048$ 上面例子：$32 \cdot 18 \cdot 8 \cdot 2048 \cdot 4096 \cdot 2 \approx 77$ GB（vs 283 GB，减 3.7×）。长序列收益更大（去 $s^2$，$s=8192$ 时标准 3.6 TB vs FA 309 GB，减 11.7×）。
 
 
 ## 5. 代码示例（可选
@@ -316,15 +316,15 @@ $$
 
 ```python
 def activation_memory(batch, seq, hidden, n_layers, n_heads, dk=128,
-                      bytes_per_elem=2, factor=34, use_flash_attn=False):
-    """每层激活 ≈ (11*bsh + [3*bn_h*s^2 if 标准 else 0]) * bytes.
-    factor=34 是 Megatron 经验估算（含 attention 矩阵）."""
+                      bytes_per_elem=2, use_flash_attn=False):
+    """每层激活 ≈ (18*bsh + [3*bn_h*s^2 if 标准 else 0]) * bytes.
+    参考: Megatron 经验口径 34*bsh bytes（含 attention 矩阵）≈ 17*bsh 元素."""
     bsh = batch * seq * hidden
     if use_flash_attn:
-        per_layer = 11 * bsh * bytes_per_elem   # 无 attention 大矩阵
+        per_layer = 18 * bsh * bytes_per_elem   # 无 attention 大矩阵
     else:
         attn_mat = 3 * batch * n_heads * seq * seq * bytes_per_elem
-        per_layer = 11 * bsh * bytes_per_elem + attn_mat
+        per_layer = 18 * bsh * bytes_per_elem + attn_mat
     return per_layer * n_layers
 
 # 7B: h=4096, L=32, n_h=32
@@ -366,7 +366,7 @@ print(f'7B checkpointing 后: {ckpt/1e9:.1f} GB (vs 全激活 {fa/1e9:.1f}, {fa/
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：activation 只存每层输出
-> 不止。每层存多个中间（QKV、QK^T、softmax、MLP 扩大层等），因子约 11×bsh（标准）或更多。只存层输出是 [[gradient checkpointing]] 后的简化，非默认。
+> 不止。每层存多个中间（QKV、QK^T、softmax、MLP 扩大层等），因子约 18×bsh（标准，Megatron 口径 17×bsh 元素）。只存层输出是 [[gradient checkpointing]] 后的简化，非默认。
 
 > [!warning] 误区 2：激活与 batch 无关
 > 有关。激活线性于 batch（所有项含 $b$）。大 batch 训练显存压力大，部分因激活。但 gradient/optimizer 与 batch 无关，区分清楚。
@@ -388,7 +388,7 @@ print(f'7B checkpointing 后: {ckpt/1e9:.1f} GB (vs 全激活 {fa/1e9:.1f}, {fa/
 
 ### 8.1 Megatron 的激活估算
 
-Megatron-LM 论文给的标准估算：每层激活约 $34 \cdot b \cdot s \cdot h$ bytes（fp16，含 attention 矩阵，对 $s$ 不太大时近似）。本笔记的 11 项 + $3bn_hs^2$ 是更细拆解，两者量级一致。
+Megatron-LM 论文给的标准估算：每层激活约 $34 \cdot b \cdot s \cdot h$ bytes（fp16，含 attention 矩阵，对 $s$ 不太大时近似）$\approx 17 \cdot bsh$ 元素。本笔记的 18 项 + $3bn_hs^2$ 是更细拆解，两者量级一致（差 1 项来自 dropout mask 等近似处理）。
 
 ### 8.2 sequence parallelism
 

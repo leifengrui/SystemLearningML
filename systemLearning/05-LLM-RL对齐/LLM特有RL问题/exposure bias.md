@@ -143,13 +143,12 @@ def scheduled_sampling_loss(model, x, epsilon=0.3):
         logits = model(ctx)
         tgt = x[:, t]
         total += F.cross_entropy(logits[:, -1], tgt, reduction='mean')
-        # 以概率 ε 用模型生成替代 gt 前缀
-        if torch.rand(1).item() < epsilon:
-            nxt = logits[:, -1].argmax(-1)   # 自生成
-        else:
-            nxt = tgt                         # gt
+        # 以概率 ε 决定用模型生成还是 gt 前缀(每个样本独立决策)
+        gen = logits[:, -1].argmax(-1)                 # 自生成
+        take_gen = torch.rand(B) < epsilon             # (B,) 每样本独立 ~ Bernoulli(ε)
+        nxt = torch.where(take_gen, gen, tgt)
         ctx = torch.cat([ctx, nxt.unsqueeze(1)], 1)
-    return total / T
+    return total / (T - 1)   # 循环共 T-1 步
 
 # (3) 自回归推理(演示 exposure bias:snowball)
 @torch.no_grad()

@@ -104,17 +104,17 @@ KTO（式 1）：用单点 $\hat r(y)$ 相对 $z_{\text{ref}}$，非成对，不
 
 ### 4.3 梯度
 
-对好样本（$y\sim D_+$）：
+记 $u=\hat r-z_{\text{ref}}$。对好样本（$y\sim D_+$，$\mathcal{L}_+=\sigma(-u)$）：
 $$
-\nabla_\theta\mathcal{L}_+=-\sigma(-(\hat r-z_{\text{ref}}))\cdot\nabla_\theta\hat r \tag{2}
+\nabla_\theta\mathcal{L}_+=-\sigma(-u)\bigl(1-\sigma(-u)\bigr)\cdot\nabla_\theta\hat r \tag{2}
 $$
 推高 $\hat r$（提升好 response 概率）。
 
-对坏样本（$y\sim D_-$）：
+对坏样本（$y\sim D_-$，$\mathcal{L}_-=\lambda\,\sigma(u)$）：
 $$
-\nabla_\theta\mathcal{L}_-=\lambda\,\sigma(\hat r-z_{\text{ref}})\cdot\nabla_\theta\hat r \tag{3}
+\nabla_\theta\mathcal{L}_-=\lambda\,\sigma(u)\bigl(1-\sigma(u)\bigr)\cdot\nabla_\theta\hat r \tag{3}
 $$
-压低 $\hat r$（压低坏 response 概率），且 $\lambda$ 加权。
+压低 $\hat r$（压低坏 response 概率），且 $\lambda$ 加权。两式的 $\sigma(\cdot)(1-\sigma(\cdot))$ 是 sigmoid 的导数因子，$u$ 远离 0 时梯度趋 0（已学好/已压够），方向不变。
 
 $z_{\text{ref}}$ 是 detach 的 running mean，不回传梯度（类似 BatchNorm 的 running stats）。
 

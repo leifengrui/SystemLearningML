@@ -142,7 +142,7 @@ EP 推理 (MoE 一层, 8 卡, 每 32 expert):
   5. 原卡把收回的 expert 输出加权合并 (gate 权重) -> 该层输出
 ```
 
-EP 的通信是 **All-to-All**（每 token 可能去任意卡的任意 expert）。通信量 `batch×seq×hidden`（per MoE 层，双向 ×2）。EP 与 TP 正交：EP 切 expert 维，TP 切 head/hidden 维。vLLM 用 `--enable-expert-parallel`（默认关，TP 切 MoE；开则 EP 切 expert）。MoE 训练侧的 EP 见 [[专家并行]]、[[MoE token dispatcher]]；推理侧同理，但无反向 All-to-All（只 forward 双向）。
+EP 的通信是 **All-to-All**（每 token 可能去任意卡的任意 expert）。每 token 选 top-k 个 expert，需把 token 副本发到这 k 个 expert 所在的 r 张卡（r ≤ k，目标卡去重后），故通信量 ≈ `r·batch×seq×hidden`（per MoE 层，双向 ×2；**勿按每 token 1 份算**——DeepSeek-V3 k=8 不加限制时差近一个数量级，node-limited routing 即压 r）。EP 与 TP 正交：EP 切 expert 维，TP 切 head/hidden 维。vLLM 用 `--enable-expert-parallel`（默认关，TP 切 MoE；开则 EP 切 expert）。MoE 训练侧的 EP 见 [[专家并行]]、[[MoE token dispatcher]]；推理侧同理，但无反向 All-to-All（只 forward 双向）。
 
 > [!note] 补充：EP vs TP 切 MoE
 > 不开 EP 时，vLLM 用 **TP 切 MoE**——把每个 expert 的权重列/行切到多卡（每卡持有全部 expert 的 1/tp 片），token 不出卡，所有 expert 在所有卡上各算一片，all-reduce 聚合。这适合 expert 数不多、单 expert 不大的场景。开 EP 则**每卡只持部分 expert**，token 跨卡派发，适合 expert 数极多（如 DeepSeek 的 256 expert）——否则 TP 切会让每卡 expert 权重碎片化、kernel 效率低。
@@ -260,10 +260,10 @@ $$
 
 ### 4.5 EP 的 All-to-All 通信量
 
-EP 每 MoE 层 2 次 All-to-All（派发 + 收回），消息 `M_ep = B·S·H`（每 token 派发 + 收回各一份）。All-to-All 每节点发送/接收 `(N-1)/N · M`：
+EP 每 MoE 层 2 次 All-to-All（派发 + 收回）。每 token 选 top-k 个 expert，token 副本要发到 k 个 expert 所在的 r 张卡（r ≤ k，去重后目标卡数），消息 `M_ep = r·B·S·H`（每 token 发 r 份，非 1 份；DeepSeek-V3 k=8 时最多 8 份，差近一个数量级——node-limited routing 压的就是 r）。All-to-All 每节点发送/接收 `(N-1)/N · M`：
 
 $$
-T_{\text{comm,EP-per-MoE-layer}} \approx 2 \cdot \frac{2(N-1) \cdot B \cdot S \cdot H}{N \cdot \beta}
+T_{\text{comm,EP-per-MoE-layer}} \approx 2 \cdot \frac{2(N-1) \cdot r \cdot B \cdot S \cdot H}{N \cdot \beta}
 $$
 
 （2 次 All-to-All，每次 reduce-scatter-like 发收各 `(N-1)/N·M`）。EP 的 All-to-All 是**全互联**（每对节点都可能传），对网络拓扑敏感（需 All-to-All 拓扑优化的 NCCL / NVSwitch）。
@@ -275,7 +275,7 @@ $$
 | **TP** | all-reduce | 2/层 | `B·S·H` | `4L·(N-1)/N·B·S·H` | **极小**（`B·H`） |
 | **PP** | P2P send/recv | `P-1` | `B·S·H` | `(P-1)·B·S·H` + bubble | 中（有 bubble） |
 | **DP** | 无 | 0 | — | 0 | **0** |
-| **EP** | All-to-All | 2/MoE层 | `B·S·H` | `4L_moe·(N-1)/N·B·S·H` | 中（`B·H`，但全互联） |
+| **EP** | All-to-All | 2/MoE层 | `r·B·S·H`（r≤k 为每 token 目标卡数） | `4L_moe·(N-1)/N·r·B·S·H` | 中（`r·B·H`，但全互联） |
 
 > [!tip] 选型口诀
 > **装不下用 TP（单机）/PP（跨机）切权重；MoE 用 EP 切 expert；装下后用 DP 堆副本扩吞吐；单请求降延迟用 TP。decode 时 TP/EP 通信极小，是推理 TP 主流的关键。**

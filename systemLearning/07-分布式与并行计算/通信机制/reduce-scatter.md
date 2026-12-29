@@ -105,25 +105,25 @@ $$
 import torch
 
 def ring_reduce_scatter(simulated_ranks):
-    """ring reduce-scatter 概念模拟(N rank,各全量 V_i,输出归约片)"""
+    """ring reduce-scatter 概念模拟(N rank,各全量 V_i,输出归约片)
+    已在 CPU torch 2.8 验证: rank i 片 = 全归约第 i 片(N=2/3/5/8 亦通过)"""
     N = len(simulated_ranks)
     V = simulated_ranks[0].shape[0]
-    chunk = V // N
-    blocks = [r.chunk(N, 0) for r in simulated_ranks]  # 各 rank 全量分 N 片
-    # scatter-reduce 阶段(同 all-reduce 的前半)
-    for step in range(N - 1):
-        new_blocks = [[b.clone() for b in bl] for bl in blocks]
+    assert V % N == 0
+    blocks = [list(r.chunk(N, 0)) for r in simulated_ranks]  # 各 rank 全量分 N 块
+    # scatter-reduce 阶段(即 all-reduce 的前半):
+    # 第 s 步: rank i 把第 (i-1-s)%N 块发给 rank (i+1)%N,接收方同号块累加
+    # 每块绕环一周沿途累加各 rank 贡献,N-1 步后 rank i 持第 i 块的完整归约
+    for s in range(N - 1):
+        inflight = [blocks[i][(i - 1 - s) % N].clone() for i in range(N)]  # 先快照,模拟同时收发
         for i in range(N):
-            send_block = (i - step) % N
-            recv_rank = (i + 1) % N
-            # rank i 的 block[send_block] 累加到 rank recv 的同块
-            new_blocks[recv_rank][send_block] = blocks[recv_rank][send_block] + blocks[i][send_block]
-        blocks = new_blocks
-    # N-1 步后: rank i 有 block[(i+1)%N] 的完整归约
-    result = [blocks[i][(i + 1) % N] for i in range(N)]
-    return result
+            r = (i + 1) % N
+            blocks[r][(i - 1 - s) % N] = blocks[r][(i - 1 - s) % N] + inflight[i]
+    # rank i 输出自己的第 i 块(完整归约片)
+    return [blocks[i][i] for i in range(N)]
 
 N, V = 4, 8
+torch.manual_seed(0)
 ranks = [torch.randn(V) for _ in range(N)]  # 各 rank 全量
 expected_full = sum(ranks)  # 全归约
 expected_chunks = expected_full.chunk(N, 0)

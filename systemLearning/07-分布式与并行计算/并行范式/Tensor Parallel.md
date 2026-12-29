@@ -30,10 +30,13 @@ TP 是 3D parallelism（[[3D parallelism]]）中"层内"维度的并行，Megatr
 
 线性层 $Y=XW$（$X\in\mathbb{R}^{B\times d_{\text{in}}}$，$W\in\mathbb{R}^{d_{\text{in}}\times d_{\text{out}}}$）两种切法：
 
-| 切法 | 切维度 | 每卡算 | 聚合 |
-|---|---|---|---|
-| **ColumnParallel（列切）** | $W$ 按输出维 $d_{\text{out}}$ 切 N 份 | $Y_i=XW_i$（$W_i\in\mathbb{R}^{d_{\text{in}}\times d_{\text{out}}/N}$） | AllGather $[Y_1,...,Y_N]$ |
-| **RowParallel（行切）** | $W$ 按输入维 $d_{\text{in}}$ 切 N 份 | $Y_i=X_iW_i$（$X_i\in\mathbb{R}^{B\times d_{\text{in}}/N}$，$W_i\in\mathbb{R}^{d_{\text{in}}/N\times d_{\text{out}}}$） | AllReduce $\sum_i Y_i$ |
+| 切法 | 切维度 | 每卡算 | 前向通信 | 反向通信 |
+|---|---|---|---|---|
+| **ColumnParallel（列切）** | $W$ 按输出维 $d_{\text{out}}$ 切 N 份 | $Y_i=XW_i$（$W_i\in\mathbb{R}^{d_{\text{in}}\times d_{\text{out}}/N}$） | **零通信**（$f$=identity，各卡持自己那段输出） | **AllReduce 输入梯度** $\delta X=\sum_i\delta Y_iW_i^T$ |
+| **RowParallel（行切）** | $W$ 按输入维 $d_{\text{in}}$ 切 N 份 | $Y_i=X_iW_i$（部分和，$X_i\in\mathbb{R}^{B\times d_{\text{in}}/N}$，$W_i\in\mathbb{R}^{d_{\text{in}}/N\times d_{\text{out}}}$） | **AllReduce** $\sum_i Y_i$（部分和求和） | **零通信**（$g$=identity，输入梯度天然分片） |
+
+- **AllGather 何时发生**：只在**孤立使用列切且下游需要完整输出**时（如最后一层直接取 logits），才 AllGather 拼接 $[Y_1,\dots,Y_N]$；Megatron 夹心结构（§3.2）中列切输出直接喂下游行切，不 AllGather。
+- 列切前向零通信正是"列切+行切夹心省通信"的意义所在：通信只发生在行切端（前向部分和 AllReduce）和列切端（反向输入梯度 AllReduce），每 MLP 各一次。
 
 Megatron 的 MLP 组合切分（Column→GELU→Row，只末端一次 AllReduce）见 §3.2。
 
@@ -55,8 +58,8 @@ Megatron 的 MLP 组合切分（Column→GELU→Row，只末端一次 AllReduce�
 
 ### 3.4 通信模式
 
-- **前向**：每层（MLP/Attention）结束 AllReduce 聚合（RowParallel 输出）；
-- **反向**：对称 AllReduce（梯度）；
+- **前向**：每层（MLP/Attention）结束 AllReduce 聚合（RowParallel 部分和求和）；
+- **反向**：每层入口 AllReduce 输入梯度（ColumnParallel 端，$\delta X=\sum_i\delta Y_iW_i^T$）；
 - **通信量**：每层 $O(B\cdot d)$（激活值大小），每卡；
 - **频率**：每层都通信，故需低延迟高速互联（NVLink，~300GB/s）；
 - **vs DP**：DP 通信是梯度（反向后一次 AllReduce），TP 通信是激活（每层），TP 频繁得多。
@@ -130,8 +133,8 @@ class ColumnParallelLinear(nn.Module):
             nn.Linear(in_features, out_features // N, bias=False) for _ in range(N)
         ])
     def forward(self, x):
-        outs = [shard(x) for shard in self.shards]    # 各卡算 X*W_i
-        return torch.cat(outs, -1)                    # AllGather 拼接(模拟)
+        outs = [shard(x) for shard in self.shards]    # 各卡算 X*W_i(真实 Megatron 夹心中此步零通信,各卡保留自己的列)
+        return torch.cat(outs, -1)                    # 单进程模拟:拼回全量以便后续演示(孤立列切需完整输出时才是 AllGather)
 
 class RowParallelLinear(nn.Module):
     """行切:按输入维切 N 份,每卡算部分输入的部分结果,AllReduce 求和"""
@@ -191,7 +194,7 @@ print("TP 不省计算(总 FLOPS 同),只切显存到多卡")
   - **TP vs [[Data Parallel]]**：TP 切模型单层（每卡部分权重，每层通信），DP 切数据（每卡全模型+不同数据，反向后通信）。正交，常组合。
   - **TP vs [[Pipeline Parallel]]**：TP 切层内（同层跨卡），PP 切层间（不同层不同卡）。TP 每层通信，PP 段间通信。
   - **TP vs [[Fully Sharded Data Parallel]]**：TP 是计算时分片（每层算部分），FSDP 是存储时分片（算时 AllGather 全层）。TP 通信是激活，FSDP 通信是权重。
-  - **ColumnParallel vs RowParallel**：前者切输出维 AllGather，后者切输入维 AllReduce。Megatron 组合减通信。
+  - **ColumnParallel vs RowParallel**：前者切输出维（前向零通信、反向 AllReduce 输入梯度），后者切输入维（前向 AllReduce 部分和、反向零通信）。Megatron 组合减通信（见 §3.1 象限表）。
 
 ## 7. 常见误区与易错点
 
@@ -204,7 +207,7 @@ print("TP 不省计算(总 FLOPS 同),只切显存到多卡")
 > 6. **"TP 通信只在反向"**：错。前向每层也 AllReduce（激活聚合）。
 > 7. **"TP 与 DP 互斥"**：错。正交，常组合（DP×TP，数据切+模型切）。
 > 8. **"推理不用 TP"**：错。大模型部署（PD）单卡装不下，必用 TP（[[inference worker]]）。
-> 9. **"ColumnParallel 用 AllReduce"**：错。列切用 AllGather（拼输出），行切才 AllReduce（求和）。
+> 9. **"列切前向要 AllGather 拼输出"**：错。就 Megatron 机制而言，列切前向**零通信**（$f$=identity，各卡持自己那段输出——这正是"列切+行切夹心省通信"的意义）；列切反向才通信（AllReduce 输入梯度）。行切相反：前向 AllReduce 部分和、反向零通信。AllGather 拼完整输出只在**孤立使用列切且下游需要完整输出**时发生（如直接取 logits）。
 
 ## 8. 延伸细节
 

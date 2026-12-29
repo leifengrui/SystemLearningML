@@ -192,7 +192,7 @@ PPO/GRPO 的 advantage 加权策略目标中，$\hat A_t=0$ 时该组的对应�
 **block-diagonal attention mask**（让 trajectory 内自回归 attend、跨 trajectory 不 attend）：
 
 $$
-M_{ij}=\begin{cases}0,&\tau(i)=\tau(j)\text{ 且 }j\le i\ (\text{同 trajectory, 因果})\\0,&\tau(i)\ne\tau(j)\ ?\ \text{否}\end{cases}
+M_{ij}=\begin{cases}0,&\tau(i)=\tau(j)\text{ 且 }j\le i\ (\text{同 trajectory, 因果})\\-\infty,&\text{否则}(\text{跨 trajectory 或 }j>i,\ \text{屏蔽})\end{cases}
 $$
 
 即 $M_{ij}=0$（允许 attend）当且仅当 $i,j$ 同属一条 trajectory 且 $j\le i$；否则 $=-\infty$（屏蔽）。

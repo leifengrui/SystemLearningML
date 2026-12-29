@@ -106,7 +106,7 @@ $$
 P \approx L(4d^2 + 8d^2) + 2Vd = 12Ld^2 + 2Vd
 $$
 
-tied embedding 时 $2Vd\to Vd$。例 Llama-7B（$L=32,d=4096,V=32000$，tied）：$12\times32\times4096^2\approx6.4B$ + $0.5B\approx6.9B$ ✓。
+tied embedding 时 $2Vd\to Vd$。例 Llama-7B（$L=32,d=4096,V=32000$，tied）：$12\times32\times4096^2\approx6.4B$ + $Vd=32000\times4096\approx0.13B$，合计 $\approx6.6B$ ✓（$Vd$ 即 [[logits generation]] 算的"1.3 亿"量级）。
 
 ### 因果目标的统一性
 

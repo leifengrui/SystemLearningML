@@ -41,7 +41,7 @@ verl 用三个策略各司其职（`rollout_corr_math.md` §2.1）：
 | 策略 | 角色 | 何时建 | 是否冻结 |
 |---|---|---|---|
 | **π_rollout**（行为策略 μ） | 数据采集分布 | rollout 阶段 | 训练该 batch 时冻结 |
-| **π_old**（近端策略 π_prox） | PPO clip 锚点 | decoupled: epoch 开头 `actor.compute_log_prob()` 重算；bypass: =π_rollout | 整个 epoch 所有 mini-batch 冻结 |
+| **π_old**（近端策略 π_prox） | PPO clip 锚点 | decoupled: 每个训练 batch 开头 `actor.compute_log_prob()` 重算一次；bypass: =π_rollout | 该 batch 所有 PPO epoch/mini-batch 冻结 |
 | **π_θ**（当前策略） | 被优化的策略 | 每梯度步更新 | — |
 
 由此分**两类漂移**，分别由不同机制修正：

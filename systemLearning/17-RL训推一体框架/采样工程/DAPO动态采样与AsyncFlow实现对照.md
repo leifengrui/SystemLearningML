@@ -115,3 +115,6 @@ def dynamic_sampling_batch(prompts, g_size, target_n, rollout_fn, verifier):
 - **KL 惩罚项 / KL loss**：通常用于约束策略相对 reference 的偏移，与 Dynamic Sampling 的组过滤是不同机制。
 - **熵坍塌**：策略分布变得过于集中。DAPO 将 Clip-Higher 用于改善探索，但效果依赖配置与实验。
 - **全对/全错组**：按二元 reward 计算时，组内奖励相同，纯组相对奖励优势为零。
+
+---
+相关: [[DAPO]]、[[AsyncFlow论文全文中文翻译]]、[[异步RL数据偏差与质量验收]]（组过滤的选择性偏移视角）、[[异步RL的背压与恢复]]

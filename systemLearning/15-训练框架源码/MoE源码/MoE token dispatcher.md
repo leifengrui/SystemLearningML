@@ -1,6 +1,6 @@
 # MoE token dispatcher
 
-> **所属章节**: [[整体目录#62. MoE 源码|MoE源码]]
+> **所属章节**: [[整体目录#61. MoE 源码|MoE源码]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: MoE token dispatcher / token dispatcher / token 派发 / All-to-All dispatcher / 专家容量 / aux-loss-free / 无辅助损失负载均衡 / group-limited MoE
 > **难度**: 高（需懂 [[MoE]] + [[专家并行|all-to-all]] + [[专家并行|EP]] + [[grouped GEMM]]）
@@ -8,7 +8,7 @@
 
 ## 1. 一句话定义
 
-**MoE token dispatcher** 是 [[Megatron-LM]] 的 **MoE 层 token 派发器**——根据 router（gate）给每个 token 算的**专家亲和度分数**，把 token 按其选中的专家**派发**到该 expert 所在 rank（用 `all-to-all` 通信，每 rank 同时是发送方与接收方，互发各自负责的 token），让目标 expert 在自己 rank 算；派发前对每 expert 设 **capacity（专家容量，每 expert 单步最多处理的 token 数）** 以防负载不均导致的内存爆/计算偏斜（超容量 token **drop 或溢出下一层**，空位 **padding**），传统做法加 **auxiliary loss（辅助负载均衡损失）** 惩罚负载不均驱动均衡。Megatron（与 DeepSeek-MoE）实现 **aux-loss-free（无辅助损失负载均衡）**：不用 aux loss，而用 router 的 **bias 项动态调整**——对负载低的 expert 加正 bias 增加被选概率、高的加负 bias 抑制，bias 是非学习统计量（每步据历史负载调），不影响梯度也不改变 top-k 选择之外的主 loss，从而**无 aux loss 也能均衡**且不拖训练稳定。dispatcher 还支持 **group-limited routing**（DeepSeek 细粒度，把 expert 分组、限制每组选择数）与 **shared expert**（公共 expert 处理共性 token，不参与 dispatch）。是 MoE 层的核心调度组件，决定 token 去哪个 expert、如何 all-to-all 通信、如何防负载不均。
+**MoE token dispatcher** 是 [[Megatron-LM]] 的 **MoE 层 token 派发器**——根据 router（gate）给每个 token 算的**专家亲和度分数**，把 token 按其选中的专家**派发**到该 expert 所在 rank（用 `all-to-all` 通信，每 rank 同时是发送方与接收方，互发各自负责的 token），让目标 expert 在自己 rank 算；派发前对每 expert 设 **capacity（专家容量，每 expert 单步最多处理的 token 数）** 以防负载不均导致的内存爆/计算偏斜（超容量 token **drop 或溢出下一层**，空位 **padding**），传统做法加 **auxiliary loss（辅助负载均衡损失）** 惩罚负载不均驱动均衡。Megatron（与 DeepSeek-V3）实现 **aux-loss-free（无辅助损失负载均衡）**：不用 aux loss，而用 router 的 **bias 项动态调整**——对负载低的 expert 加正 bias 增加被选概率、高的加负 bias 抑制，bias 是非学习统计量（每步据历史负载调），不影响梯度也不改变 top-k 选择之外的主 loss，从而**无 aux loss 也能均衡**且不拖训练稳定。dispatcher 还支持 **group-limited routing**（DeepSeek 细粒度，把 expert 分组、限制每组选择数）与 **shared expert**（公共 expert 处理共性 token，不参与 dispatch）。是 MoE 层的核心调度组件，决定 token 去哪个 expert、如何 all-to-all 通信、如何防负载不均。
 
 > [!note] 三句话定位
 > - **是什么**：router 算分数 → all-to-all 派发 token 到 expert rank → expert 算 → all-to-all 派回；capacity 防偏斜，aux-loss-free 用 bias 动态均衡（不加 aux loss）。
@@ -36,7 +36,7 @@
 
 ### 2.5 aux-loss-free 的 bias 替代
 
-DeepSeek-MoE 的 aux-loss-free：不用 aux loss，router 输出加 **bias**（每 expert 一项）。bias 据历史负载动态调（负载低加正 bias 增被选，高加负 bias 抑制）。bias 非 learnable（不进梯度），不影响主 loss 与梯度。top-k 选择时用 `score + bias` 选，自然均衡。无 aux loss 也能均衡，不拖稳定。
+DeepSeek-V3（2412.19437）的 aux-loss-free：不用 aux loss，router 输出加 **bias**（每 expert 一项）。bias 据历史负载动态调（负载低加正 bias 增被选，高加负 bias 抑制）。bias 非 learnable（不进梯度），不影响主 loss 与梯度。top-k 选择时用 `score + bias` 选，自然均衡。无 aux loss 也能均衡，不拖稳定。（归属注意：aux-loss-free 出自 **DeepSeek-V3**；DeepSeek-MoE 贡献的是细粒度 expert + shared expert + device-limited routing。）
 
 ### 2.6 group-limited 与 shared expert
 
@@ -115,8 +115,10 @@ bias 非 learnable（不进梯度），每步据历史 expert_load 调。负载�
 # 传统 load balancing loss (GShard/Switch)
 f = expert_selected_count / total_tokens  # 每 expert 被选比例
 P = mean_expert_score  # 每 expert 平均亲和度 (softmax prob)
-aux_loss = num_experts * sum(f * P)  # 均衡时大, 不均衡时小? 
-# 实际: aux_loss = num_experts * sum(f_i * P_i), 鼓励 f 与 P 一致 (均衡)
+aux_loss = num_experts * sum(f_i * P_i)
+# 方向: 均衡时最小 (f_i = P_i = 1/E, sum(f*P) = 1/E, 乘 E 后 ≈ 1)
+#       越失衡越大 (单 expert 吃满: f_i → 1, 该项 ≈ 1, 乘 E 后达 E 量级)
+# 故 aux_loss 惩罚失衡, 驱动 router 均衡
 loss = main_loss + alpha * aux_loss
 ```
 
@@ -132,7 +134,7 @@ aux loss 是额外项，系数 $\alpha$ 难调。aux-loss-free 用 bias 替代�
 | **均衡** | 靠梯度驱动 | 靠 bias 动态调 |
 | **效果** | 均衡但有精度损失 | 均衡且无损 |
 
-aux-loss-free 是 DeepSeek 的改进，省 aux loss 不损稳定。Megatron 实现 aux-loss-free。
+aux-loss-free 是 DeepSeek-V3 的改进（DeepSeek-MoE 贡献的是细粒度+shared expert+device-limited routing），省 aux loss 不损稳定。Megatron 实现 aux-loss-free。
 
 ### 3.7 group-limited routing
 
@@ -193,11 +195,11 @@ $N$ = token 数/rank，$k$ = top-k，$E$ = expert 数。$c$ 余量防突发。�
 
 $$L_{\text{aux}} = E \cdot \sum_{i=1}^{E} f_i \cdot P_i, \quad f_i = \frac{\text{count}_i}{N \cdot k}, \quad P_i = \frac{1}{N} \sum_t \text{score}_{t,i}$$
 
-均衡时 $f_i \approx P_i \approx 1/E$，$L_{\text{aux}} \approx 1$。不均衡时小（$f$ 与 $P$ 错配）。驱动均衡。系数 $\alpha$ 调。
+均衡时 $f_i \approx P_i \approx 1/E$，$L_{\text{aux}} \approx 1$（**最小值**）。越失衡越大（$f$ 与 $P$ 错配放大乘积；单 expert 吃满时可达 $E$ 量级）。驱动均衡。系数 $\alpha$ 调。
 
 ### 4.6 all-to-all 通信量
 
-每 rank 派发 $\propto N \cdot d$（token size）给所有 rank，收 $\propto N \cdot d$（总接收）。单 all-to-all $\propto N \cdot d$（每 rank 发/收总量）。两次（派发+派回）$\propto 2 N d$。是 MoE 的通信大头。见 [[专家并行|all-to-all]]。
+每 token 选 top-$k$ 个 expert，派发时要把 token 副本发到这 $k$ 个 expert 所在的 $r$ 张卡（$r \leq k$，目标卡去重后的数目）。故每 rank 派发 $\propto r \cdot N \cdot d$、接收同量（$N$=本 rank token 数，$d$=hidden）。单次 all-to-all $\propto r \cdot N \cdot d$，两次（派发+派回）$\propto 2 r N d$。**勿按"每 token 发 1 份"算**：DeepSeek-V3 的 $k=8$，不加限制时每 token 最多发 8 份（$r=8$），通信差近一个数量级——这正是 DeepSeek 用 node-limited routing 压 $r$ 的动机。是 MoE 的通信大头。见 [[专家并行|all-to-all]]。
 
 
 ## 5. 代码示例（可选）
@@ -263,9 +265,9 @@ for e in range(num_experts):
 
 ## 8. 延伸细节
 
-### 8.1 DeepSeek-MoE 的设计
+### 8.1 DeepSeek-MoE / DeepSeek-V3 的设计
 
-DeepSeek-MoE 的细粒度（group-limited）+ shared expert + aux-loss-free 是其 MoE 设计三件套。详见 DeepSeek-MoE 论文。Megatron 实现兼容。
+DeepSeek-MoE 的细粒度（group-limited / device-limited routing）+ shared expert 是其 MoE 设计贡献；**aux-loss-free 出自 DeepSeek-V3（2412.19437）**，两者常被合称 DeepSeek MoE 体系三件套但论文归属不同。详见 DeepSeek-MoE 与 DeepSeek-V3 论文。Megatron 实现兼容。
 
 ### 8.2 capacity 的 dynamic 调
 
@@ -277,7 +279,7 @@ dispatcher 的 all-to-all 沿 EP 维（expert 在不同 rank）。与 TP/DP/CP �
 
 ### 8.4 内容来源
 
-MoE token dispatcher 整理自 Megatron-LM `megatron/core/moe/token_dispatcher.py` 源码、DeepSeek-MoE 论文（aux-loss-free）、GShard/Switch Transformer 论文（aux loss、capacity）。aux-loss-free vs aux loss 的对比见 DeepSeek-MoE 论文。与 grouped GEMM 的关系见 [[grouped GEMM]]。
+MoE token dispatcher 整理自 Megatron-LM `megatron/core/moe/token_dispatcher.py` 源码、DeepSeek-V3 论文（2412.19437，aux-loss-free）、DeepSeek-MoE 论文（细粒度 expert + shared expert + device-limited routing）、GShard/Switch Transformer 论文（aux loss、capacity）。aux-loss-free vs aux loss 的对比见 DeepSeek-V3 论文。与 grouped GEMM 的关系见 [[grouped GEMM]]。
 
 ---
-相关: [[整体目录#62. MoE 源码|MoE源码]] | [[MoE|Mixture of Experts]] | [[专家并行|all-to-all]] | [[专家并行|EP]] | [[grouped GEMM]] | [[NCCL通信拓扑]] | [[Megatron Core目录与执行链路]] | [[EP TP DP CP组合规则]] | [[TP PP DP EP推理]] | [[Megatron-LM]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]]
+相关: [[整体目录#61. MoE 源码|MoE源码]] | [[MoE|Mixture of Experts]] | [[专家并行|all-to-all]] | [[专家并行|EP]] | [[grouped GEMM]] | [[NCCL通信拓扑]] | [[Megatron Core目录与执行链路]] | [[EP TP DP CP组合规则]] | [[TP PP DP EP推理]] | [[Megatron-LM]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]] | [[MoE通信与DeepEP]]（DeepEP 按 num_topk 备量与倾斜尾部视角）

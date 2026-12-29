@@ -12,18 +12,18 @@
 
 ## 1. 一句话定义
 
-**TIS（Truncated Importance Sampling，截断重要性采样）** 是 verl 等框架默认的 token 级 IS 修正：把重要性权重 $\rho_t=\pi_\theta/\pi_{\text{sampler}}$ **只截上限** $\tilde w_t=\min(\rho_t,C)$（不双裁），所有 token 仍贡献梯度但权重有界；用于缓解 [[训推不一致]]（TIM）与 8-bit 量化 rollout 引入的 off-policy 偏移，是 PPO ratio clip 之外的轻量 IS 兜底。
+**TIS（Truncated Importance Sampling，截断重要性采样）** 是 verl 等框架默认的 token 级 IS 修正：把重要性权重 $\rho_t=\pi_{\text{old}}/\pi_{\text{rollout}}$（训练引擎在 batch 开头重算的锚点概率 ÷ rollout 引擎采样时记录的概率）**只截上限** $\tilde w_t=\min(\rho_t,C)$（不双裁），所有 token 仍贡献梯度但权重有界；用于缓解 [[训推不一致]]（TIM）与 8-bit 量化 rollout 引入的 off-policy 偏移，是 PPO ratio clip 之外的轻量 IS 兜底。
 
 ## 2. 为什么需要它（动机与背景）
 
 ### 2.1 双引擎 + 量化 rollout 的 IS 污染
 
-rollout 用 vLLM/SGLang（可能 FP8/INT8 量化 KV cache 或权重），trainer 用 FSDP/Megatron BF16/FP32。同 $\theta_{old}$ 下两套 logp 有差（TIM，见 [[rollout train reference logprob一致性]]），IS 权重 $\rho=\exp(\log\pi_\theta-\log\pi_{old}^{\text{rollout}})$ 在 $\theta$ 未动时偏离 1。极端 token $\rho$ 很大 → IS 高方差。
+rollout 用 vLLM/SGLang（可能 FP8/INT8 量化 KV cache 或权重），trainer 用 FSDP/Megatron BF16/FP32。同 $\theta_{old}$ 下两套 logp 有差（TIM，见 [[rollout train reference logprob一致性]]），IS 权重 $\rho=\exp(\log\pi_{\text{old}}^{\text{train}}-\log\pi_{\text{old}}^{\text{rollout}})$（分子是训练引擎重算的锚点 logp）在 $\theta$ 未动时偏离 1。极端 token $\rho$ 很大 → IS 高方差。
 
 ### 2.2 PPO clip vs TIS：两套不同的"截断"
 
-- **PPO ratio clip**（[[PPO clipped objective]]）：截的是**策略更新 ratio** $r=\pi_\theta/\pi_{\theta_{old}}$，双裁 $[1-\varepsilon,1+\varepsilon]$，超阈时**梯度被截断**（min 取 clip 项）
-- **TIS**：截的是**训推引擎 IS 权重** $\rho=\pi_\theta/\pi_{\text{sampler}}$，**只截上限** $C$，超阈 token **仍贡献梯度**（只是权重压到 $C$）
+- **PPO ratio clip**（[[PPO clipped objective]]）：截的是**策略更新 ratio** $r=\pi_\theta/\pi_{\theta_{old}}$，双裁 $[1-\varepsilon,1+\varepsilon]$；越界并不必然断梯度——只有"越界且优势会把它推得更远"（$\hat A>0$ 且 $r>1+\varepsilon$，或 $\hat A<0$ 且 $r<1-\varepsilon$）时 min 才取 clip 项、该 token 梯度为零，另一侧越界仍保留梯度（修正方向的保护）
+- **TIS**：截的是**训推引擎 IS 权重** $\rho=\pi_{\text{old}}/\pi_{\text{sampler}}$，**只截上限** $C$，超阈 token **仍贡献梯度**（只是权重压到 $C$）
 
 TIS 的对象是"引擎数值差引入的 IS 权重"，与 PPO 的"权重更新 ratio"正交，可叠加。
 
@@ -35,11 +35,15 @@ TIM 让 $\rho$ 的分布右尾长（少数训推分歧大的 token $\rho$ 极大
 
 ### 3.1 数学定义
 
-$$\tilde w_t(\theta)=\min\!\left(\frac{\pi_\theta(y_t|x,y_{<t})}{\pi_{\text{sampler}}(y_t|x,y_{<t})},\ C\right)$$
+$$\tilde w_t=\min\!\left(\frac{\pi_{\text{old}}(y_t|x,y_{<t})}{\pi_{\text{sampler}}(y_t|x,y_{<t})},\ C\right)$$
 
+- 分子 $\pi_{\text{old}}$：trainer（FSDP/Megatron）在每个训练 batch 开头重算的锚点概率（verl decoupled 口径，`log_ratio = old_log_probs − rollout_log_probs`）；$\pi_{\text{old}}$ 冻结 → $\tilde w_t$ 是常数
 - $\pi_{\text{sampler}}$：rollout 引擎（vLLM/SGLang）算的采样分布概率
 - $C$：截断上界（verl 默认 $C=2.0$，部分场景提到 $C=5$）
 - 超过 $C$ 的 token 权重压到 $C$，但仍进梯度（非零）
+
+> [!note] 分子不是 $\pi_\theta$
+> $\pi_\theta/\pi_{\text{sampler}}$（当前策略现算比率）的口径只出现在 **bypass + REINFORCE** 变体（in-loss 现算、随 $\theta$ 变，见 §8.2 与 [[rollout correction与IS weight]] §3.2）。verl decoupled 实现里 IS 权重的分子是冻结的 $\pi_{\text{old}}$——只有这个口径下 §4.2 的"IS 权重 × PPO clip"叠加式才不与 ratio 重复计入 $\pi_\theta$。
 
 ### 3.2 与 MIS（双边 masking）对比
 
@@ -69,7 +73,7 @@ actor_rollout_ref:
 
 ### 4.1 TIS 估计量
 
-$$\hat\mu_{\text{TIS}}=\frac1N\sum_i\min(\rho_i,C)\,f_i,\qquad \rho_i=\frac{\pi_\theta}{\pi_{\text{sampler}}}$$
+$$\hat\mu_{\text{TIS}}=\frac1N\sum_i\min(\rho_i,C)\,f_i,\qquad \rho_i=\frac{\pi_{\text{old}}}{\pi_{\text{sampler}}}$$
 
 - **有偏**（截断后期望 $\ne$ 真 IS 期望）
 - **方差有界**：$\text{Var}\le C^2\mathbb{E}[f^2]$，上限被 $C$ 锁死
@@ -81,7 +85,7 @@ PPO 目标里 TIS 权重乘在 ratio 之外（概念）：
 
 $$L\approx\mathbb{E}\big[\min(\rho_t,C)\cdot\min(r_t\hat A_t,\text{clip}(r_t,1\pm\varepsilon)\hat A_t)\big]$$
 
-$\rho_t$（训推 IS）管引擎差，$r_t$（PPO ratio）管权重更新，两者独立。
+$\rho_t$（训推 IS，分子为冻结的 $\pi_{\text{old}}$，权重是常数）管引擎差，$r_t$（PPO ratio）管权重更新，两者独立、不重复计入 $\pi_\theta$。
 
 ### 4.3 实测定位（来自 R3 论文对照）
 - TIS 能**延缓但治不好** MoE RL 崩溃（R3 论文：SFT+GRPO+TIS 在 step 90/170 崩，比无 TIS 的 60/100 晚，但仍崩）
@@ -94,7 +98,7 @@ $\rho_t$（训推 IS）管引擎差，$r_t$（PPO ratio）管权重更新，两�
 import torch
 def tis_weight(logp_train, logp_sampler, C=2.0):
     """TIS: 只截上限的 token 级 IS 权重.
-    logp_train : (T,) trainer 算的 logp
+    logp_train : (T,) trainer 重算的 π_old logp（batch 开头，冻结）
     logp_sampler: (T,) rollout 引擎算的 logp
     """
     rho = torch.exp(logp_train - logp_sampler)   # 训推 IS 权重
@@ -129,7 +133,7 @@ print(f"MIS: max={w_mis.max():.2f} 非零={w_mis.gt(0).float().mean():.2%} (双�
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：把 TIS 当 PPO clip
-> 对象不同。TIS 截训推 IS 权重 $\rho=\pi_\theta/\pi_{\text{sampler}}$（引擎差），PPO clip 截策略 ratio $r=\pi_\theta/\pi_{\theta_{old}}$（权重更新）。两者正交可叠加。
+> 对象不同。TIS 截训推 IS 权重 $\rho=\pi_{\text{old}}/\pi_{\text{sampler}}$（引擎差，分子是冻结锚点），PPO clip 截策略 ratio $r=\pi_\theta/\pi_{\theta_{old}}$（权重更新）。两者正交可叠加。
 
 > [!warning] 误区 2：TIS 能治好 MoE 崩溃
 > R3 论文实测 TIS 只是**延缓**（崩得晚），治不好结构性 MoE 路由 TIM。MoE 需 R3 治根因。

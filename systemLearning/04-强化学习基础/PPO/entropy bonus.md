@@ -78,8 +78,10 @@ $$
 对 categorical logits $z$，$\pi=\text{softmax}(z)$：
 
 $$
-\frac{\partial H}{\partial z_i}=\pi_i\bigl(H-\log\pi_i\bigr)
+\frac{\partial H}{\partial z_i}=\pi_i\bigl(-\log\pi_i-H\bigr)
 $$
+
+自检：均匀分布处熵最大，梯度应为 0——此时 $-\log\pi_i=\log|\mathcal{A}|=H$，代入恰为 0 ✓（若写成 $\pi_i(H-\log\pi_i)$，均匀分布处会给 $+H\neq0$，一眼即伪；有限差分数值验证也确认正确式与数值梯度逐分量吻合）。
 
 该梯度在 $\pi_i$ 大（确定性）时为负（推 $z_i$ 下降），在 $\pi_i$ 小时为正（推 $z_i$ 上升）——即"削峰填谷"使分布变平。PyTorch 的 `Categorical(logits=z).entropy()` 直接可微反传。
 

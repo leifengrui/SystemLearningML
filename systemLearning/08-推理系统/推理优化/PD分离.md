@@ -20,7 +20,7 @@
 
 混合组批时，大段 prefill 可能拉长同一轮 decode 的间隔。可以先试 [[chunked prefill]] 把长输入切小。拆池能减轻这类干扰，但额外传输和排队可能抵消收益。两种方案都可以用 [[continuous batching]]。
 
-- **首 token 由 P 返回**。客户端的 [[TTFT与TPOT|TTFT]] 包括首 token 前的传输、排队、计算和返回。P 返回之后才发生的交接可能拉长第一、二个 token 的间隔，平均 TPOT 容易掩盖这段停顿。
+- **首 token 由 P 返回**。客户端的 [[TTFT与TPOT|TTFT]] 包括首 token 前的传输、排队、计算和返回。P 返回之后才发生的交接可能拉长第一、二个 token 的间隔，平均 TPOT 容易掩盖这段停顿。当前各实现谁发首 token（SGLang/Mooncake 由 P，vLLM v1 由 D）逐一对照见 [[PD分离的KV传输与首token路径]]。
 - **首 token 经 D 返回**。如果 D 必须等 KV 到达才能发送，未被遮住的交接时间也会计入 TTFT。要从实际首包路径判断。
 - **前缀命中**。P 命中 [[prefix caching]] 能减少计算。D 端是否持有可复用块要单独查，不能按 P 的命中率直接扣减传输量。
 
@@ -55,7 +55,13 @@ print(round(size / 100e9 * 1000, 2))  # 假定总有效带宽 100 GB/s，26.84 m
 
 固定总卡数和请求到达序列，比较混合组批、分块 prefill、拆池三组。按长度与缓存命中分桶，看首 token、首个 [[ITL]]、后续 ITL、失败率及单位卡时的达标请求数。若路由回退变少但 P 侧队列变长，按 [[PD与RL流水线性能排查]] 逐请求核对。
 
-机制与实现可对照 [DistServe](https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin) 的资源分配问题及 [vLLM 分离式 prefill 文档](https://docs.vllm.ai/en/latest/features/disagg_prefill/) 的连接器与适用范围。
+机制与实现可对照 [DistServe](https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin) 的资源分配问题及 [vLLM 分离式 prefill 文档](https://docs.vllm.ai/en/latest/features/disagg_prefill/) 的连接器与适用范围。2026-12-28 查新的版本现状与首 token 归属见 [[PD分离的KV传输与首token路径]]。
+
+## 6. 容量视角：配比不是拍出来的
+
+固定总卡数 $N$ 下，把每请求的 P 侧卡时记为 $a$（未命中输入 token ÷ 每卡 prefill 产能）、D 侧卡时记为 $d$（输出 token ÷ 每卡 decode 产能），吞吐最优配比是 $N_P^*=Na/(a+d)$；最大持续到达率取 P 吞吐、D 吞吐、KV 链路与延迟（P99）四条界的最小值，延迟界通常先收紧。**长输入短输出偏 P，短输入长输出偏 D**——DeepSeek-V3 报告的部署即按约 1:10 的 D 重配置划分（展开见 [[PD配比与容量规划]]）。过载时收紧路由回退是否有收益，用 [[goodput]] 而非裸吞吐裁决；容量压测必须用固定到达率（open-loop）口径，固定并发测不出队列发散。
+
+符号推导、自洽示例数字（附 CPU 断言自检）、回放实验设计与证伪条件见 [[PD配比与容量规划]]。
 
 ---
-相关: [[整体目录#25. 推理优化|推理优化]]、[[KV cache]]、[[KV cache management]]、[[continuous batching]]、[[prefix caching]]、[[policy deployment (PD)]]、[[speculative decoding]]
+相关: [[整体目录#25. 推理优化|推理优化]]、[[KV cache]]、[[KV cache management]]、[[continuous batching]]、[[prefix caching]]、[[policy deployment (PD)]]、[[speculative decoding]]、[[PD分离的KV传输与首token路径]]、[[PD配比与容量规划]]

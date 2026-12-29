@@ -1,6 +1,6 @@
 # HF与Megatron checkpoint转换
 
-> **所属章节**: [[整体目录#64. distributed checkpoint|distributed checkpoint]]
+> **所属章节**: [[整体目录#63. distributed checkpoint|distributed checkpoint]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: HF↔Megatron 转换 / weight name mapping / QKV merge/split / TP/PP recombine / 框架间 ckpt 转换 / Megatron↔HF converter
 > **难度**: 高（需懂 [[Megatron distributed checkpoint]] + [[state_dict分片]] + [[ColumnParallelLinear]] + [[RowParallelLinear]] + [[checkpoint转换|ch14 通用转换器]] + HF Transformers 结构）
@@ -81,13 +81,19 @@ HF (Llama, Q/K/V 分开):
   k_proj.weight: [d, d] (或 [d, d_kv] for GQA/MQA)
   v_proj.weight: [d, d] (或 [d, d_kv])
 
-M->HF 转换:
-  1. 拼接 TP 片: [d, 3*d] (完整)
-  2. 拆 QKV: [d, d] (Q) + [d, d] (K) + [d, d] (V)
+M->HF 转换 (正确顺序: 逐 shard 拆 QKV 段, 再分段跨 rank 拼):
+  1. 逐 rank 拆段: rank r 的 [d, 3*d/T] 拆成 Q_r | K_r | V_r
+     (MHA: Q_r/K_r/V_r 各 d/T 列; GQA: Q_r 为 h_q/T 个 head 的列, K_r/V_r 为 h_kv/T 个)
+  2. 分段跨 rank 拼: Q = [Q_0|Q_1|...|Q_{T-1}] -> [d, d], K/V 同理
   3. 赋给 q_proj, k_proj, v_proj
+  注意: 不能"先拼 TP 片再按 1/3 切"——拼后列序是 Q0|K0|V0|Q1|K1|V1...,
+       按 1/3 切会完全错位 (GQA 下 K/V 段更短, 错位更严重)
 ```
 
-M→HF：拼接 TP → 拆 QKV → 赋 Q/K/V。HF→M 反向。是转换核心。
+M→HF：逐 shard 拆 QKV 段 → 分段跨 rank 拼 → 赋 Q/K/V。HF→M 反向（先按 head 数切 Q/K/V 到各 rank，再在 rank 内拼成 Q_r|K_r|V_r）。是转换核心。
+
+> [!warning] 布局转置：HF `[out, in]` vs Megatron `[in, out]`
+> 本笔记按数学口径写 $W \in \mathbb{R}^{d_{in} \times d_{out}}$（行=输入、列=输出，与 Megatron 存储一致）。但 HF 的 `nn.Linear` 权重存 `[out, in]`（如 `q_proj.weight` 行=输出）。两侧布局互为转置，转换时**除拼接/切分外还须按需转置**，漏转置得到的权重形状对但数值全错（不同实现/模型族的 QKV 合并布局也有差异，以 converter 源码为准）。
 
 > [!warning] GQA/MQA 的 QKV 拆分更复杂
 > GQA（Grouped-Query Attention）的 K/V 头数 < Q 头数。Megatron 的 `query_key_value` 把 Q（多头）+ K（少头，repeat）+ V（少头，repeat）拼接。HF 分开存 `q_proj`（多头）、`k_proj`/`v_proj`（少头，不 repeat）。转换需按 head 数拆/合，不能简单按 dim 切。是 QKV 转换的难点。
@@ -139,15 +145,15 @@ M→HF 把各 stage 的层串接（按 layer idx 排序）。HF→M 反向按 st
 1. 读 Megatron meta (TP, PP, layer 数, 结构)
 2. 每 rank 读自己 shard (torch.load)
 3. unflatten param (buffer -> per-tensor)
-4. 拼接 TP 片 (TP recombine, 沿列/行)
-5. 串接 PP stage (PP recombine, 按 layer idx)
-6. name mapping (Megatron -> HF name)
-7. 拆 QKV (query_key_value -> q_proj/k_proj/v_proj)
-8. 拆 gate_up (dense_h_to_4h -> gate_proj/up_proj)
+4. 逐 rank 拆 QKV 段 (query_key_value -> 各 rank 的 Q_r|K_r|V_r, 按 head 数)
+5. 分段跨 rank 拼 (Q = [Q_0|..|Q_{T-1}], K/V 同理) + 其余权重沿列/行拼 TP 片
+6. 串接 PP stage (PP recombine, 按 layer idx)
+7. name mapping (Megatron -> HF name) + 布局转置 ([in,out] -> HF [out,in])
+8. 拆 gate_up (dense_h_to_4h -> gate_proj/up_proj, 同样逐 shard 拆再拼)
 9. 存 HF safetensors + config.json
 ```
 
-全流程：读 shard → unflatten → 拼接 TP/PP → name map → 拆 QKV/gate_up → 存 HF。
+全流程：读 shard → unflatten → 逐 shard 拆 QKV/gate_up 段 → 分段跨 rank 拼 TP/串接 PP → name map + 转置 → 存 HF。
 
 ### 3.7 转换流程（HF→M）
 
@@ -155,7 +161,7 @@ M→HF 把各 stage 的层串接（按 layer idx 排序）。HF→M 反向按 st
 1. 读 HF safetensors + config
 2. 读 Megatron 目标配置 (TP, PP)
 3. name mapping (HF -> Megatron name)
-4. 合 QKV (q_proj/k_proj/v_proj -> query_key_value)
+4. 切 QKV 到各 rank 段再拼 (q_proj/k_proj/v_proj -> 每 rank 的 Q_r|K_r|V_r)
 5. 合 gate_up (gate_proj/up_proj -> dense_h_to_4h)
 6. 切 TP (TP recombine 反向, 沿列/行切)
 7. 切 PP (按 stage 切层)
@@ -201,11 +207,11 @@ MoE 模型还需 EP recombine（expert 维）。是 EP 的转换。详见 [[grou
 
 ### 4.1 QKV 拆分
 
-Megatron `query_key_value` 权重 $W_{qkv} \in \mathbb{R}^{d \times 3d}$（Q|K|V 拼接，每 $d$ 一段）：
+Megatron 每个 TP rank 的 `query_key_value` 分片是本 rank 自己的 Q/K/V 段拼接：$W_{qkv}^{(r)} \in \mathbb{R}^{d \times (d_q + d_k + d_v)/T}$，按列分成三段：
 
-$$W_{qkv} = [W_Q; W_K; W_V], \quad W_Q = W_{qkv}[:, 0:d], W_K = W_{qkv}[:, d:2d], W_V = W_{qkv}[:, 2d:3d]$$
+$$W_{qkv}^{(r)} = [W_{Q_r}; W_{K_r}; W_{V_r}], \quad W_{Q_r} = W_{qkv}^{(r)}[:, 0:d_q/T],\ \dots$$
 
-HF 分别存 $W_Q, W_K, W_V$。M→HF 按 $d$ 切 3 段。GQA 时 $W_K, W_V$ 的列数 $< d$（少头），需按 head 数调整。
+完整权重需**分段跨 rank 拼**：$W_Q = [W_{Q_0}; \dots; W_{Q_{T-1}}]$（沿列），$W_K, W_V$ 同理。HF 分别存 $W_Q, W_K, W_V$。GQA 时 $W_{K_r}, W_{V_r}$ 每段列数 $< d_q/T$（按 $h_{kv}/T$ 个 head 计），三段不等长。**顺序陷阱**：若先沿列拼所有 rank 再按 $\frac{1}{3}$ 切，得到的是 $Q_0|K_0|V_0|Q_1|K_1|V_1$ 再错切——MHA 下数值错位、GQA 下段边界都不对。必须逐 shard 拆段再分段拼。
 
 ### 4.2 TP 拼接
 
@@ -302,8 +308,8 @@ for rank in range(tp * pp):
 > [!warning] 误区 1：name mapping 一对一
 > 不全是一对一。QKV 合并的 `query_key_value` 一对三（q_proj/k_proj/v_proj），gate_up 一对二（gate_proj/up_proj）。需按结构建。误以为一对一会漏 weight。
 
-> [!warning] 误区 2：QKV 简单按 dim 切 3 段
-> 标准 MHA 可以（$3d$ 切 3 段），但 GQA/MQA 的 K/V 头数 < Q 头数，需按 head 数拆，不能简单按 dim。是 QKV 转换的坑。
+> [!warning] 误区 2：QKV 先拼 TP 再按 3 段切
+> 不行。Megatron 每个 rank 的 QKV 分片内含**本 rank 的 Q|K|V 三段**，先拼 TP 得到的列序是 $Q_0|K_0|V_0|Q_1|K_1|V_1\dots$，再等分 3 段完全错位。必须**逐 shard 拆出 $Q_r|K_r|V_r$ 再分段跨 rank 拼**。GQA/MQA 下 K/V 段更短（按 head 数），段边界与 MHA 不同，更不能按 dim 等分。是 QKV 转换最大的坑。
 
 > [!warning] 误区 3：只拼 TP 忘 PP
 > Megatron 同时切 TP 和 PP。转换需拼接 TP（weight 维）+ 串接 PP（layer 维）。漏 PP 会缺层。

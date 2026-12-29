@@ -19,11 +19,11 @@
 
 ### 2.1 用户依赖 API 才能用框架
 
-用户代码 `import torch; torch.nn.functional.softmax(x)` 依赖 `torch.nn.functional.softmax` 这个名字稳定。框架一删/改名，几百万行用户代码崩。**API 是框架与用户的契约**——契约稳，用户敢上生产；契约乱，用户流失。PyTorch 早期 `F.affrad`（拼写错的 softmax）改 `F.softmax` 走了完整 deprecation 才没炸用户。
+用户代码 `import torch; torch.nn.functional.softmax(x)` 依赖 `torch.nn.functional.softmax` 这个名字稳定。框架一删/改名，几百万行用户代码崩。**API 是框架与用户的契约**——契约稳，用户敢上生产；契约乱，用户流失。PyTorch 早期 `F.softmax(x)` 可省 `dim`（隐式选维），0.3 起发 `UserWarning`（"Implicit dimension choice ... has been deprecated"）、后续版本强制显式传 `dim`——靠 deprecation 周期平滑收紧，没炸用户代码。
 
 ### 2.2 ML 框架迭代快但用户怕变
 
-PyTorch 半年一 major 版（2.0/2.1/2.2...），每版加新功能/改优化器/改分布式语义。但用户的生产代码跑几年不想动。若每版都 break API，用户被迫每半年改一次代码，迁移成本巨大 → 流失到更稳的框架。所以 ML 框架 API 兼容是"演进"与"稳定"的持续 trade-off。
+PyTorch 约每季发一个 minor 版（2.0→2.1→2.2…，注意 2.x 是 **MINOR** 递增，按 semver 应保持兼容；**major** 数年才一次，如 1.x→2.0），每版加新功能/改优化器/改分布式语义。但用户的生产代码跑几年不想动。若每版都 break API，用户被迫每季改一次代码，迁移成本巨大 → 流失到更稳的框架。所以 ML 框架 API 兼容是"演进"与"稳定"的持续 trade-off。
 
 ### 2.3 社区生态依赖链
 
@@ -132,7 +132,7 @@ build metadata: 2.4.0+build123 (不影响兼容)
 
 | 原因 | 说明 |
 |---|---|
-| 迭代快 | PyTorch 半年一 major，vLLM 月度发，每版改语义 |
+| 迭代快 | PyTorch 约每季一 minor（major 数年一次），vLLM 月度发，每版改语义 |
 | API 面巨大 | `torch.*` 几千函数/类，`torch.nn` 几百模块，全保持兼容难 |
 | 社区依赖多 | huggingface/lightning/megatron/deepspeed/vLLM 全依赖，一 break 链式崩 |
 | 性能优化逼改语义 | torch.compile 改执行模型、FSDP2 重写 FSDP 语义，难保老行为 |
@@ -364,7 +364,7 @@ dev = ["pytest>=8.0", "ruff>=0.4"]
 ### 8.1 PyTorch API 演进实例
 
 - `torch.distributed.launch` → `torchrun`：1.9 起 `launch` deprecated，2.x 仍在但 warning，引导迁 `torchrun`。是 [[elastic training]] 的入口演进。
-- `torch.nn.functional.aff_rad`（拼写错）→ `torch.nn.functional.softmax`：早期拼写错，走 deprecation 改正名。
+- `F.softmax(x)` 省略 `dim` 的隐式选维 → 强制显式 `dim`：0.3 起发 `UserWarning`（"Implicit dimension choice for softmax has been deprecated"），后续版本要求必须传 `dim`。是行为收紧走 deprecation 周期的实例（曾见传抄的 `F.affrad`/`F.aff_rad` "拼写错改名"史实查无实据，已删例）。
 - `F.legacy_relu` / `torch.jit.script` 旧 API 走 deprecation 周期删。
 - `torch.compile`（2.0+）：新执行模型，但 `eager` 仍是默认（保老行为），`compile` 是 opt-in。两步走过渡。
 - `FSDP` → `FSDP2`：2.x 起 FSDP2 重写语义，旧 FSDP 走 deprecation，两者并存迁移期。
@@ -387,7 +387,7 @@ Megatron 偏研究代码，兼容较弱（敢直接改 argument 名/删函数）
 
 ### 8.6 版本号与发布节奏
 
-PyTorch 半年一 major（2.x 内兼容）、vLLM 月度发（0.6.x）、Megatron 跟 PyTorch/CUDA 版本。发布节奏决定 deprecation 周期长度（见 §4.2）；快节奏项目的 deprecation 要更紧凑。
+PyTorch 约每季一个 minor（2.x 内兼容，major 数年一次）、vLLM 月度发（0.6.x）、Megatron 跟 PyTorch/CUDA 版本。发布节奏决定 deprecation 周期长度（见 §4.2）；快节奏项目的 deprecation 要更紧凑。
 
 ### 8.7 内容来源
 

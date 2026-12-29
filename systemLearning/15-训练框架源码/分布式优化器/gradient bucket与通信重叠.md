@@ -1,6 +1,6 @@
 # gradient bucket与通信重叠
 
-> **所属章节**: [[整体目录#61. 分布式优化器|分布式优化器]]
+> **所属章节**: [[整体目录#60. 分布式优化器|分布式优化器]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: gradient bucket / 梯度桶 / 通信与计算重叠 / reducer / NCCL async / all-reduce async overlap / bucket-based gradient sync
 > **难度**: 中高（需懂 [[Megatron distributed optimizer]] + [[Distributed Data Parallel|DDP]] + [[all-reduce]]/[[reduce-scatter]] + [[overlap strategy]]）
@@ -266,4 +266,4 @@ bucket + async 是 [[overlap strategy]] 在 grad sync 场景的具体实现。ov
 gradient bucket 与通信重叠整理自 PyTorch DDP 文档（`reducer`）、Megatron-LM `grad_buffer.py` 源码、NCCL async 文档。bucket size trade-off 与 $\alpha/\beta$ 分析见 [[alpha-beta性能模型]]。与 D-optimizer 的关系见 [[Megatron distributed optimizer]]。
 
 ---
-相关: [[整体目录#61. 分布式优化器|分布式优化器]] | [[Megatron distributed optimizer]] | [[Distributed Data Parallel]] | [[all-reduce]] | [[reduce-scatter]] | [[NCCL通信拓扑]] | [[overlap strategy]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]] | [[CUDA stream与event]] | [[hooks机制]] | [[Autograd Engine]] | [[3D parallelism]] | [[训练显存估计]] | [[ZeRO (DeepSpeed)]] | [[FSDP2]]
+相关: [[整体目录#60. 分布式优化器|分布式优化器]] | [[Megatron distributed optimizer]] | [[Distributed Data Parallel]] | [[all-reduce]] | [[reduce-scatter]] | [[NCCL通信拓扑]] | [[overlap strategy]] | [[alpha-beta性能模型]] | [[compute vs communication bottleneck]] | [[CUDA stream与event]] | [[hooks机制]] | [[Autograd Engine]] | [[3D parallelism]] | [[训练显存估计]] | [[ZeRO (DeepSpeed)]] | [[FSDP2]]

@@ -42,7 +42,7 @@ inference worker 服务流程:
 
 | 技术 | 机制 | 效果 | 详见 |
 |---|---|---|---|
-| **[[KV cache management]]** | 缓存历史 K/V，免重算 | 减 $O(T^2)$ 到 $O(T)$ 每步 | [[KV cache management]] |
+| **[[KV cache management]]** | 缓存历史 K/V，免重算 | 每步注意 $O(t)$、总 $O(T^2)$；省去前缀 K/V 重算（无 cache 时每步 $O(t^2)$、总 $O(T^3)$） | [[KV cache management]] |
 | **PagedAttention** | KV cache 分页，减碎片 | 提并发 | vLLM |
 | **[[continuous batching]]** | 动态拼批，新请求随时插入 | 提 GPU 利用率 | [[continuous batching]] |
 | **量化（INT8/INT4）** | 低精度推理 | 减显存/加速 | [[整体目录#75. 量化\|量化]]（待展开） |
@@ -84,12 +84,12 @@ inference worker 服务流程:
 
 ### 4.1 自回归推理的时间
 
-生成 $T$ token，用 KV cache 后每步注意 $O(1)$（只算新 token），总：
+生成 $T$ token，用 KV cache 后每步注意力 $O(t)$（新 token 需 attend 全部 $t$ 个已缓存 token），总：
 $$
-T_{\text{infer}}=T\cdot O(1)=O(T)
+T_{\text{infer}}=\sum_{t=1}^T O(t)=O(T^2)
 $$
 
-（首 token 需处理 prompt $O(L)$，后续每 token $O(1)$，$L$ prompt 长）。对比无 KV cache 的 $O(T^2)$，KV cache 是推理加速的关键。
+（首 token 需处理 prompt $O(L)$，$L$ prompt 长）。KV cache 省的是**前缀 K/V 重算**：无 cache 时每步要对整个前缀重跑前向（每步注意 $O(t^2)$、总 $O(T^3)$），cache 后每步只算新 token 的 $O(t)$ 注意力。这是 KV cache 加速推理的真正来源（与 [[rollout worker]] §4.1 同口径）。
 
 ### 4.2 TTFT 与 TPOT
 

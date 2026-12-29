@@ -2,16 +2,16 @@
 
 > **所属章节**: [[整体目录#52. Compiler 组件|Compiler组件]]
 > **所属模块**: [[整体目录#十四、PyTorch 内核与编译系统|14-PyTorch内核与编译系统]]
-> **别名**: TorchDynamo / Dynamo / dynamo / Python 字节码追踪 / guard / frame analysis / FX graph / PEP 657
+> **别名**: TorchDynamo / Dynamo / dynamo / Python 字节码追踪 / guard / frame analysis / FX graph / PEP 523
 > **难度**: 高（需懂 Python 字节码 + [[torch.compile]] + [[Dispatcher]]）
 
 
 ## 1. 一句话定义
 
-**TorchDynamo（Dynamo）** 是 `torch.compile` 的**第一段**——在 **Python 字节码层**追踪用户函数的执行：用 CPython 的 **PEP 657（frame evaluation hook）** 拦截函数帧，逐字节码指令分析，把支持的 ATen op 调用累积成 **FX Graph**（PyTorch 的 IR），同时为图建立 **guard**（输入 shape/dtype/值 的断言）。下次调用时先查 guard：全过则复用已编译图（μs 级），任一失败则重新 trace。遇不支持的 Python 结构（副作用函数、不支持的 builtin、data-dependent control flow）触发 **[[graph break]]**：把当前累积图交下游编译，剩余回 eager 执行，下个可 trace 处再开新图。Dynamo 是 compile 流水线的**入口与缓存守门员**，把"任意 Python 函数"变成"可编译的静态图 + 安全回退"。它取代了 1.x 的 `torch.jit.trace`（需手动 trace、不支持控制流）。
+**TorchDynamo（Dynamo）** 是 `torch.compile` 的**第一段**——在 **Python 字节码层**追踪用户函数的执行：用 CPython 的 **PEP 523（frame evaluation hook）** 拦截函数帧，逐字节码指令分析，把支持的 ATen op 调用累积成 **FX Graph**（PyTorch 的 IR），同时为图建立 **guard**（输入 shape/dtype/值 的断言）。下次调用时先查 guard：全过则复用已编译图（μs 级），任一失败则重新 trace。遇不支持的 Python 结构（副作用函数、不支持的 builtin、data-dependent control flow）触发 **[[graph break]]**：把当前累积图交下游编译，剩余回 eager 执行，下个可 trace 处再开新图。Dynamo 是 compile 流水线的**入口与缓存守门员**，把"任意 Python 函数"变成"可编译的静态图 + 安全回退"。它取代了 1.x 的 `torch.jit.trace`（需手动 trace、不支持控制流）。
 
 > [!note] 三句话定位
-> - **是什么**：Python 字节码追踪器，用 PEP 657 frame hook 拦截帧，累积 ATen op 成 FX Graph + 建 guard。
+> - **是什么**：Python 字节码追踪器，用 PEP 523 frame hook 拦截帧，累积 ATen op 成 FX Graph + 建 guard。
 > - **为什么**：要在 Python 层（用户写任意函数）与编译层（需静态图）之间桥接——Dynamo 自动 trace 而不需手写，guard 提供安全复用/重 trace。
 > - **与 [[AOTAutograd]]/[[Inductor]] 关系**：Dynamo 出 FX Graph（前向 op 级）→ AOTAutograd 加反向 → Inductor codegen。三段流水。
 
@@ -22,7 +22,7 @@
 
 用户在 `def f(x): return torch.relu(x @ w + b)` 写任意 Python（含 if/print/循环/第三方库）。编译器（[[Inductor]]）要静态图才能融合/codegen。手动 trace（旧 `torch.jit.trace`）限制大、不支持控制流、副作用难处理。Dynamo 用**字节码追踪**自动把任意 Python 函数 trace 成图，且对不支持的**安全回退**（graph break → eager），不需用户改代码。
 
-### 2.2 PEP 657 frame hook
+### 2.2 PEP 523 frame hook
 
 CPython 的 frame evaluation hook 允许在函数帧执行前拦截。Dynamo 注册 hook，每次函数被调用时，hook 接管帧，逐字节码分析（`LOAD_FAST`/`CALL_FUNCTION`/`BINARY_MULTIPLY`...），识别 ATen op 调用（如 `torch.relu`）累积进 FX Graph，识别纯 Python 计算（如 `a + b` 其中 a,b 是 int）内联求值，识别副作用（print/IO）触发 graph break。是**在字节码层而非 AST 层**追踪——因为 AST 不含运行时类型/值，字节码追踪能拿到 tensor 的真实 shape/dtype 建 guard。
 
@@ -41,7 +41,7 @@ Dynamo 遇不支持的 Python 结构不崩溃，而是 graph break：把当前�
 
 ## 3. 核心概念详解
 
-### 3.1 frame evaluation hook（PEP 657）
+### 3.1 frame evaluation hook（PEP 523）
 
 CPython 的 frame hook：Dynamo 注册后，每次 Python 函数被调用，CPython 在执行帧前调 Dynamo 的 callback。callback 决定：trace（接管执行，逐字节码分析）、或跳过（让 CPython 正常执行）。这是 Dynamo 能"透明"拦截任意函数的底层机制。
 
@@ -175,7 +175,7 @@ def f(x):
 
 ## 6. 与其他知识点的关系
 
-- **上游（依赖）**: CPython PEP 657 frame hook、Python 字节码、[[Dispatcher]]（trace 时 op 经 dispatcher 跑）、FX Graph IR。
+- **上游（依赖）**: CPython PEP 523 frame hook、Python 字节码、[[Dispatcher]]（trace 时 op 经 dispatcher 跑）、FX Graph IR。
 - **下游（应用）**: [[torch.compile]]（Dynamo 是其第一段）、[[AOTAutograd]]（接 Dynamo 的 FX Graph 加反向）、[[Inductor]]（接 AOTAutograd 的图 codegen）、[[graph break]]（Dynamo 的回退机制）、[[dynamic shape]]（guard 失败的重 trace）、[[Custom C++ CUDA Operator]]（注册的 op 才被 Dynamo 识别）。
 - **对比 / 易混**:
   - **Dynamo vs `torch.jit.trace`**：Dynamo 字节码追踪 + guard + graph break（自动、安全回退）；jit.trace 一次 trace 不支持控制流/变 shape。Dynamo 是 2.0+ 主线。
@@ -228,7 +228,7 @@ Dynamo trace 时若调另一被 compile 的函数，会递归 trace（嵌套图�
 
 ### 8.5 内容来源
 
-Dynamo 整理自 PyTorch dev docs "TorchDynamo"、PEP 657（frame evaluation hook）、`torch/_dynamo/` 源码与 design doc。guard/graph break 见 [[graph break]] 与 [[dynamic shape]]。
+Dynamo 整理自 PyTorch dev docs "TorchDynamo"、PEP 523（frame evaluation hook）、`torch/_dynamo/` 源码与 design doc。guard/graph break 见 [[graph break]] 与 [[dynamic shape]]。
 
 ---
 相关: [[整体目录#52. Compiler 组件|Compiler组件]] | [[torch.compile]] | [[AOTAutograd]] | [[Inductor]] | [[graph break]] | [[dynamic shape]] | [[Dispatcher]] | [[Custom C++ CUDA Operator]] | [[计算图]] | [[训推不一致]] | [[torch profiler]]

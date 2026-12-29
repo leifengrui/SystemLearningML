@@ -21,7 +21,7 @@
 
 ### 2.1 decode 是带宽瓶颈，权重量化直接提吞吐
 
-LLM 自回归 decode 每步生成 1 个 token，每个 token 都要**把整份模型权重从 HBM 读一遍**。按 [[Roofline模型]]，decode 的算术强度 $I = \frac{\text{FLOP}}{\text{bytes}} \approx 2$（每读 1 个参数 2 字节做约 2 次乘加），远低于 GPU 的脊点 $I^* = \frac{\text{峰值算力}}{\text{带宽}}$（A100 约 156、H100 约 211、B200 约 500）。故 decode 是 **memory-bandwidth-bound**，瓶颈是**权重读取带宽**。把权重从 fp16（2 B/param）压到 int4（0.5 B/param + 量化元数据），权重字节压 4×，decode 吞吐近线性涨 4×。这是 [[memory bandwidth]] 与 decode 优化的核心手段。详见 [[memory bandwidth]]、[[Roofline模型]]、[[sampling throughput]]。
+LLM 自回归 decode 每步生成 1 个 token，每个 token 都要**把整份模型权重从 HBM 读一遍**。按 [[Roofline模型]]，decode 的算术强度 $I = \frac{\text{FLOP}}{\text{bytes}} \approx 2$（每读 1 个参数 2 字节做约 2 次乘加），远低于 GPU 的脊点 $I^* = \frac{\text{峰值算力}}{\text{带宽}}$（常用口径：A100 约 156（312 TFLOPS/2.0 TB/s）、H100 约 295（989/3.35）、B200 约 281（2.25 PF/8 TB/s）；脊点数值**依赖所选算力（稠密/稀疏）与带宽口径版本**，不同资料给出 153~296/211~500 等不一，比较时须同口径）。故 decode 是 **memory-bandwidth-bound**，瓶颈是**权重读取带宽**。把权重从 fp16（2 B/param）压到 int4（0.5 B/param + 量化元数据），权重字节压 4×，decode 吞吐近线性涨 4×。这是 [[memory bandwidth]] 与 decode 优化的核心手段。详见 [[memory bandwidth]]、[[Roofline模型]]、[[sampling throughput]]。
 
 ### 2.2 均匀 int4 量化毁精度：少数权重是"显著"的
 
@@ -201,7 +201,7 @@ python -m vllm.entrypoints.openai.api_server \
 | 维度 | AWQ | GPTQ |
 |---|---|---|
 | 核心思想 | 激活感知找显著通道，per-channel scaling 保护 | Hessian 二阶信息逐列量化 + 误差补偿剩余列 |
-| 信息阶 | 一阶（激活幅值统计） | 二阶（Hessian $H=2XX^\top$） |
+| 信息阶 | 一阶（激活幅值统计） | 二阶（Hessian $H=2X^\top X$） |
 | 校准数据 | 128~512 样本前向，秒级 | 同量样本前向算 Hessian，分钟级 |
 | 是否反传 | 否（纯前向统计） | 否（PTQ，但算 Hessian 较重） |
 | 量化粒度 | per-group (128) + per-channel scaling | per-group (128)，逐列补偿 |

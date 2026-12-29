@@ -29,7 +29,7 @@
 - **AI 标注（RLAIF）**：用更强模型（如 GPT-4）当裁判打偏好（便宜、快、规模化），Constitutional AI 用此；
 - **隐式偏好**：从用户反馈（点赞/点踩）、编辑历史（初稿vs改稿）提取。
 
-规模：InstructGPT RM 用 ~33k 偏好对；Llama-2 用更多；现代偏好数据集（UltraFeedback、HH-RLHF）数十万对。
+规模：InstructGPT RM 训练集约 33k 条 **prompt**（[论文表 6](https://arxiv.org/pdf/2203.02155#page=33)：6,623（标注者）+ 26,584（客户）= 33,207），每条 prompt 对 4~9 个候选回答排序、两两比较——偏好**对**数比 prompt 数高一个数量级，两个口径不可互换（[[RLHF (PPO)]] §3.5 同口径）；Llama-2 用更多；现代偏好数据集（UltraFeedback、HH-RLHF）数十万对。
 
 ### 3.2 Bradley-Terry 模型（RM 的数学基础）
 

@@ -2,6 +2,11 @@
 aliases: [FSDP]
 ---
 
+# Fully Sharded Data Parallel
+
+> **所属章节**: [[整体目录#11. 并行训练|并行训练]]
+> **所属模块**: [[整体目录#三、PyTorch / 深度学习框架工程|03-PyTorch与框架工程]]
+
 ## 一句话
 
 FSDP 将**参数、梯度、优化器状态**按 rank 分片；计算某个 FSDP 单元时才通过 `all-gather` 临时还原参数，反向后用 `reduce-scatter` 保留本 rank 的梯度分片。它用更多通信换取更低的常驻显存。

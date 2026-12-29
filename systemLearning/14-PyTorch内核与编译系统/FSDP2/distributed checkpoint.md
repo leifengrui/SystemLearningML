@@ -27,7 +27,7 @@
 
 ### 2.2 DCP 的 per-rank 分散存
 
-DCP：每 rank 只存自己的 local tensor（DTensor 的物理片），文件按 rank+offset 编码（`<rank>-<shard0>-<shard1>.pt`）。无聚合（不需 all-gather 完整），显存省（每 rank 只写自己片）。metadata 记 placement + mesh + 各 rank offsets。
+DCP：每 rank 只存自己的 local tensor（DTensor 的物理片），文件按 rank 编码（真实命名为 `__<rank>_<id>.distcp`）。无聚合（不需 all-gather 完整），显存省（每 rank 只写自己片）。metadata 记 placement + mesh + 各 rank offsets。
 
 ### 2.3 metadata 驱动的 resharding
 
@@ -57,7 +57,7 @@ from torch.distributed.checkpoint import FileSystemWriter
 # FSDP2 模型, param 是 DTensor
 writer = FileSystemWriter("/ckpt")
 DCP.save(model.state_dict(), writer)  # 每 rank 存自己的 local 片
-# 文件: /ckpt/0-0-0.pt (rank 0 的片), /ckpt/1-0-0.pt (rank 1), ...
+# 文件: /ckpt/__0_0.distcp (rank 0 的片), /ckpt/__1_0.distcp (rank 1), ...
 # metadata: /ckpt/.metadata (placement + mesh + offsets)
 ```
 
@@ -67,9 +67,10 @@ DCP.save(model.state_dict(), writer)  # 每 rank 存自己的 local 片
 
 ```python
 # 目标 mesh 可与保存时不同 (如 8->16 卡)
+from torch.distributed.checkpoint import FileSystemReader
 mesh_new = init_device_mesh("cuda", (16,), mesh_dim_names=("fsdp",))
-# DCP.load 据 metadata 重组 DTensor, 再 redistribute 到目标 mesh/placement
-DCP.load(model.state_dict(), writer)  # 自动 resharding 到当前 mesh
+# DCP.load 用 FileSystemReader (不是 writer) 读 metadata 重组 DTensor
+DCP.load(model.state_dict(), FileSystemReader("/ckpt"))  # 自动 resharding 到当前 mesh
 ```
 
 加载流程：据 metadata 知每 param 的原 placement + 原 mesh + 各 rank local 片 → 各 rank 读自己对应的片 → 重组为 DTensor（原 placement）→ 若当前 mesh 不同，`redistribute` 到目标 placement（插 all-gather/reduce-scatter/all-to-all）。
@@ -128,7 +129,7 @@ DCP 据 metadata + 目标 mesh 自动选通信。无需手写。
 
 ### 3.8 异步保存（background checkpoint）
 
-DCP 支持异步保存（`thread` mode）：训练流继续，后台线程写盘。减 checkpoint 对训练的阻塞。大模型 checkpoint 几分钟，异步让训练不卡。见 [[gradient checkpointing|checkpointing策略]] 的 async。
+DCP 支持异步保存（`DCP.async_save`）：先在 CPU/GPU staging 一份快照，训练流继续，写盘在后台完成。减 checkpoint 对训练的阻塞。大模型 checkpoint 几分钟，异步让训练不卡。见 [[gradient checkpointing|checkpointing策略]] 的 async。
 
 ### 3.9 增量 checkpoint
 
@@ -164,37 +165,38 @@ per-rank 写自己的片，并行写（多 rank 多文件并发）。带宽 = �
 
 ```python
 import torch
+from torch.distributed.fsdp import fully_shard
 import torch.distributed.checkpoint as DCP
-from torch.distributed.checkpoint import FileSystemWriter
+from torch.distributed.checkpoint import FileSystemWriter, FileSystemReader
 from torch.distributed.device_mesh import init_device_mesh
-from torch.distributed.tensor import distribute_tensor, Shard
 
 mesh = init_device_mesh("cuda", (8,), mesh_dim_names=("fsdp",))
 model = MyModel().cuda()
-for p in model.parameters():
-    p.data = distribute_tensor(p.data, mesh, [Shard(0)])  # FSDP2 shard
-model = FSDP(model, mesh=mesh)
+for layer in model.layers:            # FSDP2: 逐子模块 fully_shard (不是 FSDP1 的 FSDP(module, mesh=...))
+    fully_shard(layer, mesh=mesh)     # param 变 DTensor (Shard(0))
+fully_shard(model, mesh=mesh)
 
 # 保存 (每 rank 存 local 片)
 writer = FileSystemWriter("/ckpt")
-DCP.save(model.state_dict(), writer)
-# 文件: /ckpt/0-0-0.pt, 1-0-0.pt, ..., /ckpt/.metadata
+DCP.save(model.state_dict(), storage_writer=writer)
+# 文件: /ckpt/__0_0.distcp, __1_0.distcp, ..., /ckpt/.metadata
 
 # 加载 (跨拓扑: 8 -> 16 卡)
 mesh_new = init_device_mesh("cuda", (16,), mesh_dim_names=("fsdp",))
 model_new = MyModel().cuda()
-for p in model_new.parameters():
-    p.data = distribute_tensor(p.data, mesh_new, [Shard(0)])  # 目标 16 shard
-model_new = FSDP(model_new, mesh=mesh_new)
-DCP.load(model_new.state_dict(), writer)  # 自动 resharding 8->16
+for layer in model_new.layers:
+    fully_shard(layer, mesh=mesh_new)
+fully_shard(model_new, mesh=mesh_new)
+DCP.load(model_new.state_dict(), storage_reader=FileSystemReader("/ckpt"))  # 自动 resharding 8->16
 ```
 
 ### 5.2 异步保存
 
 ```python
-# 异步: 训练继续, 后台写盘
-DCP.save(state_dict, writer, thread=True)  # 后台线程
-# 或用 dcp.async_save
+# 异步: 训练继续, 后台写盘 (async_save 是独立 API, save 没有 thread 参数)
+fut = DCP.async_save(model.state_dict(), storage_writer=writer)
+# ... 训练继续 ...
+fut.result()   # 需要时等待写盘完成
 ```
 
 ### 5.3 不同 writer 后端
@@ -222,7 +224,7 @@ DCP.save(state_dict, writer)
 ## 7. 常见误区与易错点
 
 > [!warning] 误区 1：DCP 是新存储格式
-> DCP 存的还是 `.pt`（torch 序列化），只是 per-rank 分散存 + 加 metadata（placement+mesh+offsets）。存储格式不变，变的是组织方式（分散+metadata）与加载（resharding）。
+> DCP 存的还是 torch 序列化的字节流，但文件命名是 `.distcp` 后缀（如 `__0_0.distcp`），per-rank 分散存 + 加 metadata（placement+mesh+offsets）。变的不是序列化格式，是组织方式（分散+metadata）与加载（resharding）。
 
 > [!warning] 误区 2：DCP 必须同拓扑加载
 > DCP 支持跨拓扑（不同 mesh/-placement）。据 metadata + 目标 mesh 自动 resharding。8→16 卡、shard→replicate 都行。是 DCP 的核心优势。
@@ -251,7 +253,7 @@ per-rank 小文件多，FS 元数据开销大。优化：合并多 param 到一�
 
 ### 8.2 DCP 与 [[gradient checkpointing|checkpointing策略]]
 
-DCP 是 checkpoint 策略的实现机制。策略层（何时存、存什么、异步/增量）由 [[gradient checkpointing|checkpointing策略]] 定，DCP 是底层存取。如 async checkpoint 用 DCP 的 thread mode，incremental checkpoint 用 DCP 的 per-param 选择存。
+DCP 是 checkpoint 策略的实现机制。策略层（何时存、存什么、异步/增量）由 [[gradient checkpointing|checkpointing策略]] 定，DCP 是底层存取。如 async checkpoint 用 DCP 的 `async_save`，incremental checkpoint 用 DCP 的 per-param 选择存。
 
 ### 8.3 DCP 与 [[overlap strategy]]
 

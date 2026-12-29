@@ -48,7 +48,7 @@ GPU 物理上有**多个引擎**：compute engine（执行 kernel）、copy engi
 ### 3.2 default stream vs 非默认流
 
 - **default stream（流 0）**：不显式指定 stream 时用。legacy 行为下，**对设备上所有非默认流隐式同步**——任何 default stream 的操作会等所有非默认流完成，且阻塞后续非默认流直到它完成。这会意外 serialize 多流。
-- **per-thread default stream**（编译时 `-cudart=shared` 或 `--default-stream per-thread`）：每线程有自己的 default stream，互不同步，是现代默认。
+- **per-thread default stream**（须**显式开启**：编译时定义 `CUDA_API_PER_THREAD_DEFAULT_STREAM` 宏，或 nvcc 加 `--default-stream per-thread`；注意 `-cudart=shared` 只控制链接共享库版 cudart，与此无关）：每线程有自己的 default stream，互不同步。**默认行为仍是 legacy**——per-thread 不是"现代默认"，不开就是 legacy 隐式同步。
 - **非默认流**：`cudaStreamCreate` 创建，互不隐式同步（除非用 event 显式等）。
 
 > [!warning] legacy default stream 的坑

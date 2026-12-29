@@ -1,6 +1,6 @@
 # Interleaved schedule
 
-> **所属章节**: [[整体目录#60. Pipeline 调度|Pipeline调度]]
+> **所属章节**: [[整体目录#59. Pipeline 调度|Pipeline调度]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: Interleaved 1F1B / virtual pipeline stage / 虚拟流水线
 > **难度**: 高，依赖 [[1F1B调度]] 和 [[Pipeline Parallel]]
@@ -98,4 +98,4 @@ print(f"普通 1F1B: {plain:.1%}, interleaved: {interleaved:.1%}")
 
 ---
 
-相关: [[整体目录#60. Pipeline 调度|Pipeline调度]] | [[1F1B调度]] | [[Pipeline Parallel]] | [[Megatron Core目录与执行链路]] | [[overlap strategy]] | [[activation memory]] | [[3D parallelism]] | [[gradient checkpointing]] | [[Megatron-LM]] | [[alpha-beta性能模型]]
+相关: [[整体目录#59. Pipeline 调度|Pipeline调度]] | [[1F1B调度]] | [[Pipeline Parallel]] | [[Megatron Core目录与执行链路]] | [[overlap strategy]] | [[activation memory]] | [[3D parallelism]] | [[gradient checkpointing]] | [[Megatron-LM]] | [[alpha-beta性能模型]]

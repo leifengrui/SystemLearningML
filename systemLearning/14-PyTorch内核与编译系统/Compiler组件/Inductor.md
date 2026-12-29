@@ -162,7 +162,7 @@ import torch
 @torch.compile
 def f(x, w): return torch.relu(x * w)
 x = torch.randn(1024, device='cuda'); w = torch.randn(1024, device='cuda')
-out = f(x)   # 触发编译
+out = f(x, w)   # 触发编译
 # 生成的 Triton 在 ~/.cache/torchinductor/<hash>/
 # 可 cat 看: fused kernel 含 mul + relu 一 kernel
 ```

@@ -47,7 +47,7 @@ import torch.nn as nn
 
 class MLP(nn.Module):
     def __init__(self, in_dim, hid, out_dim):
-        super().__().____()           # 必须先调父类初始化，否则注册机制不工作
+        super().__init__()           # 必须先调父类初始化，否则注册机制不工作
         self.l1 = nn.Linear(in_dim, hid)   # 子 Module 自动注册
         self.act = nn.GELU()
         self.l2 = nn.Linear(hid, out_dim)

@@ -254,13 +254,13 @@ $$
 
 ### 4.4 DP 跨节点的 overlap 可行性
 
-DP all-reduce 梯度 $M_{\text{grad}}$（参数量，GPT-3 175B 约 700 MB ×2 ≈ 1.4 GB），跨机 ring：
+DP all-reduce 梯度 $M_{\text{grad}}$（参数量，GPT-3 175B fp16 梯度一步约 **350 GB** = 175B × 2B/参数），跨机 ring：
 
 $$
-T_{\text{DP}} \approx \alpha_{\text{IB}} + \frac{2(N-1)}{N}\cdot\frac{M_{\text{grad}}}{B_{\text{IB}}} \approx 1\mu s + \frac{1.4\text{GB}}{50\text{GB/s}} \approx 28\text{ms}
+T_{\text{DP}} \approx \alpha_{\text{IB}} + \frac{2(N-1)}{N}\cdot\frac{M_{\text{grad}}}{B_{\text{IB}}} \approx 1\mu s + \frac{2\times350\text{GB}}{50\text{GB/s}} \approx 14\text{s}
 $$
 
-若反向计算 time > 28 ms（大模型通常如此），DP 通信可藏在反向里 overlap，故 **DP 跨节点可行**（靠 [[overlap strategy]] / 梯度分桶）。
+若单步反向计算时间与之同量级或更长（万卡级 175B 每步通常为数秒~十几秒），DP 通信可（分桶后）藏进反向里 overlap，故 **DP 跨节点可行**（靠 [[overlap strategy]] / 梯度分桶——整份 350 GB 一次同步不可行，必须分桶让每桶通信藏进后续层反向）。
 
 ### 4.5 利用率与碎片
 
@@ -300,12 +300,14 @@ def nvlink_pairs():
     """返回 {(g0,g1): nvlink数}, 用于判断哪些 GPU 对可放同一 TP 组"""
     out = subprocess.check_output(["nvidia-smi", "topo", "-m"]).decode()
     # 解析矩阵, NV12/NV18 = NVLink 全连接, PIX/PHB = PCIe (不适合 TP), SYS = 跨 NUMA
-    rows = [l for l in out.splitlines() if re.match(r"^\s*\d+", l)]
+    # 行格式: "GPU0  X  NV12 ..." -> cells[0]="GPU0"(行主), cells[1]="X"(自身), cells[2:]
+    # 依次是到 GPU1..GPU(N-1) 的连接, 故 enumerate 从 1 起数 (从 0 起会编号错 1)
+    rows = [l for l in out.splitlines() if re.match(r"^\s*(?:GPU)?\d+", l)]
     pairs = {}
     for r in rows:
         cells = r.split()
-        g0 = int(cells[0])
-        for j, c in enumerate(cells[2:], start=0):
+        g0 = int(cells[0].lstrip("GPU"))
+        for j, c in enumerate(cells[2:], start=1):
             m = re.match(r"NV(\d+)", c)
             if m:
                 pairs[(g0, j)] = int(m.group(1))

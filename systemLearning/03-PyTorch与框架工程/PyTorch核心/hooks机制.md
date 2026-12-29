@@ -171,7 +171,7 @@ def log_grad_norm(model, step, log_every=100):
 
 ### 8.3 hook 与 DDP/FSDP 的交互
 
-DDP 在反向时 hook 会触发，但梯度已被 all-reduce（hook 看到的是同步后梯度）；FSDP 的参数分片使 forward hook 看到的可能是 unshard 后的全量参数，需注意时序。调试分布式训练时，hook 的输出可能与单卡不一致，要结合 [[rank与world size]] 与 [[NCCL backend]] 的同步点理解。
+DDP 在反向时 module 级 backward hook 会触发，但 hook 拿到的是**激活的梯度**（`grad_output`），不是参数梯度——梯度的 all-reduce 只作用于参数 `.grad`，且按 bucket **异步分桶**执行，hook 触发时该 bucket 未必已同步完（此刻读 `param.grad` 可能还是本地未同步值，需 `wait` 后再读）；FSDP 的参数分片使 forward hook 看到的可能是 unshard 后的全量参数，需注意时序。调试分布式训练时，hook 的输出可能与单卡不一致，要结合 [[rank与world size]] 与 [[NCCL backend]] 的同步点理解。
 
 ### 8.4 forward hook 抓特征用于可解释性
 

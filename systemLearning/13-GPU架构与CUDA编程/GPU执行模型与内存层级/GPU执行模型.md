@@ -48,7 +48,7 @@
 
 CPU 的核心目标是**单线程低延迟**——深流水线（20+ 级）、分支预测、乱序执行、大 L1/L2/L3 cache、预取，都是为了把"一条指令"尽快做完。但单核算力有限。
 
-GPU 反其道：放弃单线程低延迟，靠**成千上万线程并行**堆总算力。A100 有 108 个 SM × 64 warp × 32 线程 = **6912 个并发线程**，单卡 bf16 峰值 312 TFLOPs。这种算力规模只能用"海量并行"喂饱。
+GPU 反其道：放弃单线程低延迟，靠**成千上万线程并行**堆总算力。A100 有 108 个 SM × 64 warp/SM × 32 线程/warp = **6912 个并发 warp、221,184 个并发线程**（理论驻留上限，见 §4.2），单卡 bf16 峰值 312 TFLOPs。这种算力规模只能用"海量并行"喂饱。
 
 ### 2.2 延迟靠并行度藏，不靠硬件预测
 
@@ -205,7 +205,7 @@ print(f"grid={cfg['grid']}, warps/block={cfg['warps_per_block']}, "
       f"blocks/SM≈{cfg['blocks_per_sm']}, occupancy≤{cfg['occupancy']:.0%}")
 # grid=3907, warps/block=8, blocks/SM≈37, occupancy=100% (受 cap)
 
-# 小数据: 处理 100 元素 -> 1 个 block, 4 个 warp, occupancy 6%
+# 小数据: 处理 100 元素 -> 1 个 block (256 thread = 8 warp), 8/64 warp -> occupancy 12.5%
 cfg2 = launch_config(100, block=256)
 print(f"小数据 occupancy≤{cfg2['occupancy']:.0%} (launch overhead 主导, 见 kernel launch overhead)")
 ```

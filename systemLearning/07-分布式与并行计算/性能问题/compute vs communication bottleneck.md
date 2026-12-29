@@ -41,7 +41,7 @@ $$
 T_{\text{comm}}=\frac{\text{comm bytes}}{\text{bandwidth}}+\text{latency}
 $$
 
-- 通信量（如 all-reduce 梯度 $2P_{\text{total}}/N$）；
+- 通信量（如 all-reduce 梯度，每卡 $\approx 2\frac{N-1}{N}\cdot 2P_{\text{total}}$ 字节，与 $N$ 基本无关）；
 - 带宽（NVLink ~600GB/s，IB ~100GB/s）；
 - 延迟（ring $O(N)$，tree $O(\log N)$）；
 - 小 batch/慢互联/大 $N$ → $T_{\text{comm}}$ 大。
@@ -98,12 +98,14 @@ $$
 ### 4.2 DP 的计算通信比
 
 $$
-\text{AI}_{\text{DP}}=\frac{6P_{\text{total}}\cdot B/N}{2P_{\text{total}}/N}=\frac{3B}{1}=3B
+\text{AI}_{\text{DP}}=\frac{6P\cdot b}{\frac{N-1}{N}\cdot 2P}\approx 3b
 $$
 
-- DP 每 step：计算 $6PB/N$，通信 $2P/N$（梯度 all-reduce）；
-- AI = $3B$（与 batch $B$ 正比）；
-- $B$ 大 → AI 大 → compute-bound；$B$ 小 → comm-bound。
+（$b$ 为**每卡本地 batch**；$\frac{N-1}{N}\cdot 2P\approx 2P$ 为 FP16 梯度的 all-reduce 每卡发送量）
+
+- DP 每 step 每卡：计算 $6Pb$ FLOPS；通信为 ring all-reduce 梯度，发送量 $\frac{N-1}{N}\cdot 2P\approx 2P$ 字节、收发合计 $\approx 2\frac{N-1}{N}\cdot 2P\approx 4P$ 字节——**与 $N$ 基本无关，不随 $N$ 缩小**（不是 $2P/N$）；
+- 只计发送量时 AI $\approx 3b$；计收发双向则 $\approx 1.5b$。两种口径结论一致：**AI 正比于每卡 batch**；
+- $b$ 大 → AI 大 → compute-bound；$b$ 小 → comm-bound。$N$ 增时每卡计算 $\propto 1/N$ 变少而 all-reduce 量不变，强扩展（固定全局 batch 加卡）渐 comm-bound。
 
 ### 4.3 TP 的计算通信比
 
@@ -145,8 +147,8 @@ def bottleneck_analysis(model_params, batch_size, N_gpus, bandwidth_TBpS, flops_
     """估算 compute vs comm bottleneck"""
     P = model_params
     B = batch_size
-    # DP 通信: 梯度 all-reduce,每卡 2P/N bytes(FP16+all-reduce 因子)
-    comm_bytes = 2 * P / N_gpus * 2  # FP16 2 bytes, all-reduce ~2x
+    # DP 通信: 梯度 all-reduce,每卡 ≈2(N-1)/N·2P bytes(FP16 梯度 2P 字节,ring 收发各 (N-1)/N),与 N 基本无关
+    comm_bytes = 2 * (N_gpus - 1) / N_gpus * 2 * P
     T_comm = comm_bytes / (bandwidth_TBpS * 1e12)  # 秒
     # 计算: 6PB FLOPS,每卡 6PB/N
     flops = 6 * P * B / N_gpus
@@ -160,12 +162,13 @@ def bottleneck_analysis(model_params, batch_size, N_gpus, bandwidth_TBpS, flops_
     print(f"  arithmetic intensity = {ai:.1f} FLOPS/byte")
     return bottleneck
 
-# 场景1: 大模型大 batch, compute-bound
-bottleneck_analysis(175e9, 2**20//175e9*175e9, 1024, 0.1, 312)  # GPT-3 175B
+# B 为全局 batch(按 token 计)
+# 场景1: 大模型大 batch(GPT-3 级), compute-bound
+bottleneck_analysis(175e9, 3200000, 1024, 0.1, 312)  # 175B, 全局 3.2M tokens/step
 # 场景2: 小 batch, comm-bound
 bottleneck_analysis(175e9, 8, 1024, 0.1, 312)
-# 场景3: 小模型小 N, compute-bound
-bottleneck_analysis(1e9, 32, 8, 0.6, 312)  # 1B 模型,8 GPU NVLink
+# 场景3: 1B 模型 8 GPU NVLink, 大 batch -> compute-bound
+bottleneck_analysis(1e9, 4096, 8, 0.6, 312)  # 全局 4096 tokens(每卡 512)
 
 print("\n规律:")
 print("  batch 大 -> compute-bound(DP AI=3B)")

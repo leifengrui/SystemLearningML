@@ -127,8 +127,8 @@ $M < M^*$（小消息，$\alpha$ 主导）→ tree 赢（步数少）；$M > M^*
 | 原语 | 每 rank 通信量 | ring 步数 | alpha-beta 时间（ring, 简化 $N\gg1$） | 谁用 |
 |---|---|---|---|---|
 | **all-reduce** | $\frac{2(N-1)}{N}M \to 2M$ | $2(N-1)$ | $2(N-1)\alpha + \frac{2M}{B}$ | DDP 梯度 |
-| **all-gather** | $M$（发 $M/N$ 收 $M$） | $N-1$ | $(N-1)\alpha + \frac{M}{B}$ | FSDP 参数聚合、TP AllGather |
-| **reduce-scatter** | $M$（发 $M$ 收 $M/N$） | $N-1$ | $(N-1)\alpha + \frac{M}{B}$ | FSDP 梯度分片、ZeRO |
+| **all-gather** | $M$（总发 $\frac{N-1}{N}M\to M$、总收 $M$；每步收发 $M/N$） | $N-1$ | $(N-1)\alpha + \frac{M}{B}$ | FSDP 参数聚合、TP AllGather |
+| **reduce-scatter** | $M$（总发 $\frac{N-1}{N}M\to M$，终持 $M/N$ 分片；每步收发 $M/N$） | $N-1$ | $(N-1)\alpha + \frac{M}{B}$ | FSDP 梯度分片、ZeRO |
 | **broadcast** | $M$ | $N-1$（ring）/ $\log N$（tree） | $(N-1)\alpha + \frac{M}{B}$ | 参数初始化、ckpt 加载 |
 | **all-to-all** | $M$（每 rank 给每其他 rank $M/N$） | $N-1$ | $(N-1)\alpha + \frac{M}{B}$ | MoE 专家路由 |
 
@@ -257,10 +257,12 @@ M = msg_size_bytes.astype(float)
 T = time_us.astype(float)
 alpha = T[M.argmin()]                       # 最小消息的时间 ≈ alpha (启动延迟)
 big = M > 64 * 1e6                          # 大消息点
-beta = np.polyfit(M[big], T[big], 1)[0]      # 大消息斜率 = beta (ns/byte 量级, 注意单位)
+beta = np.polyfit(M[big], T[big], 1)[0]      # 大消息斜率 = beta (us/byte)
 
 print(f"alpha (启动延迟) ≈ {alpha:.1f} us")
-print(f"beta  (每字节)  ≈ {beta*1e6:.3f} ns/byte  => B ≈ {1/(beta*1e-6)/1e3:.1f} GB/s 单向")
+# beta 单位是 us/byte: 换算 ns/byte 乘 1e3; 换算带宽 B[GB/s] = 1/(beta*1e3)
+# (1/beta = byte/us = 1e6/beta byte/s, 再 ÷1e9 得 GB/s, 即 1/(beta*1e3))
+print(f"beta  (每字节)  ≈ {beta*1e3:.6f} ns/byte  => B ≈ {1/(beta*1e3):.1f} GB/s 单向")
 # 预测某个消息大小的时间:
 M_pred = 1e9  # 1GB
 T_pred = alpha + beta * M_pred
@@ -272,15 +274,16 @@ print(f"预测 all-reduce {M_pred/1e9:.1f} GB -> {T_pred/1e3:.1f} ms")
 ```python
 import math
 # 给定 alpha, B_ring(带宽利用率高), B_tree_root(根瓶颈), 求 ring vs tree 临界消息 M*
-alpha = 1.5          # us, NVLink
-B_ring = 450         # GB/s, NVLink 单向全速
-B_tree = 150         # GB/s, tree 根带宽利用率低 (约 1/3)
+# 统一用 SI 单位: alpha 秒、B 字节/秒、M 字节, 避免混合单位出错
+alpha = 1.5e-6      # s, NVLink
+B_ring = 450e9      # B/s, NVLink 单向全速
+B_tree = 150e9      # B/s, tree 根带宽利用率低 (约 1/3)
 N = 8
 # ring: 2(N-1)*alpha + 2M/B_ring ;  tree: 2*log2(N)*alpha + 2M/B_tree
 # 相等: 2(N-1)*alpha + 2M/B_ring = 2*log2(N)*alpha + 2M/B_tree
 # => M*(2/B_tree - 2/B_ring) = 2*((N-1) - log2(N))*alpha
-M_star_bytes = (2*((N-1) - math.log2(N))*alpha) / (2/B_tree - 2/B_ring) * 1e3  # GB->MB 换算
-print(f"ring vs tree 临界消息 ~ {M_star_bytes:.0f} MB (小于此 tree 快, 大于此 ring 快)")
+M_star_bytes = (2*((N-1) - math.log2(N))*alpha) / (2/B_tree - 2/B_ring)
+print(f"ring vs tree 临界消息 ~ {M_star_bytes/1e6:.2f} MB (小于此 tree 快, 大于此 ring 快)")
 # 实际 NCCL 阈值经验约 KB~MB 级, 这里只是示意
 ```
 

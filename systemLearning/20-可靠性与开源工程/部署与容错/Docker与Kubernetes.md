@@ -145,7 +145,7 @@ Kubeflow Training-Operator 提供 CRD:
 
 - **CRD（CustomResourceDefinition）**：用户自定义资源类型（如 `PyTorchJob`），存到 etcd，有专属 controller（operator）watch 并 reconcile 成真实 Pod。把"跑分布式训练的领域知识"编码进 controller。
 - **Training-Operator**：Kubeflow 项目的训练 operator 集合。`PyTorchJob` spec 里写 `worker` 角色 `replicas: 4`、每副本 `nvidia.com/gpu: 1`，controller 自动起 4 Pod，注入 `MASTER_ADDR`/`WORLD_SIZE`/`RANK` env，跑 `torchrun`。
-- **Volcano / gang scheduling**：默认 K8s scheduler 是"逐 Pod 调度"——一个 4-worker 训练 job，可能只调度成功 3 个（第 4 个节点没 GPU），这 3 个 `Pending` 等着，但占着别人的资源（**死锁/资源碎片**）。**Volcano** 是批调度器，支持 **gang scheduling**（"all-or-nothing"——要么 4 个 Pod 全调度成功要么都不调度），避免分布式 job 调度半截卡死。生产大模型训练几乎必上 Volcano 或类似的 gang scheduler。
+- **成组调度**。假设训练要 4 个 worker 才能启动。逐个调度时可能已有 3 个占用资源并等待最后一个。成组调度在满足最低成员数后再推进。可选 Volcano 或集群版本支持的 Kubernetes 原生路径，见 [[扩容吞吐劣化排障]]。
 
 ### 3.6 与 SLURM 对比
 
@@ -158,7 +158,7 @@ Kubeflow Training-Operator 提供 CRD:
 | 弹性 | 强（HPA/VPA/Cluster Autoscaler/抢占） | 弱（sinfo 静态分区，弹性弱） |
 | 服务化 | 强（Deployment/Service/Ingress） | 弱（不是为长服设计的） |
 | 多租 | 强（namespace/ResourceQuota/NetworkPolicy） | 弱（partition/account） |
-| 批 HPC | 一般（需 Volcano gang） | 强（原生批 + 拓扑感知） |
+| 批 HPC | 核对原生成组调度开关或 Volcano 等调度器 | 支持批调度与拓扑配置 |
 | InfiniBand / 拓扑 | 需插件（如 NIC plugin、scheduling 拓扑约束） | 原生（`--gres=gpu`、`--constraint` 拓扑） |
 | ML 典型用法 | 推理服务、训练 Operator、Notebook、CI | 大模型训练（很多超算仍用 SLURM） |
 | 学习曲线 | 平缓（声明式 YAML + 大生态） | 陡（脚本语言 + HPC 黑话） |
@@ -212,7 +212,7 @@ $$R_{old} + R_{new} \le N + S, \quad R_{old} + R_{new} \ge N - U$$
 
 | K8s 字段 | cgroup 子系统 | 含义 |
 |---|---|---|
-| `requests.cpu: 500m` | cpu.shares (502) | 调度承诺 + 空闲时按比例抢 |
+| `requests.cpu: 500m` | cpu.shares (512) | 调度承诺 + 空闲时按比例抢 |
 | `limits.cpu: "2"` | cpu.cfs_quota_us | CFS 限 2 核，超了 throttle |
 | `requests.memory: 4Gi` | - | 调度承诺（节点 mem 够） |
 | `limits.memory: 8Gi` | memory.limit_in_bytes | 超了 OOMKilled |
@@ -352,7 +352,10 @@ spec:
 #   scheduling.volcano.sh/podgroup: ddp-train-gang
 ```
 
-`minMember: 4` = gang（"要么 4 个一起调度要么 0 个"），避免 3 个调度成功占着卡、第 4 个等不到的死锁。生产大训练必上。
+此例 `minMember: 4` 表示至少 4 个成员满足调度条件。应用仍需处理某个容器启动失败或进程未能加入通信组的情况。
+
+> [!note] Kubernetes 原生成组调度
+> [官方文档](https://kubernetes.io/docs/concepts/scheduling-eviction/gang-scheduling/) 将该功能列为从 v1.37 起进入 Beta，默认关闭。核对 `GenericWorkload`、`scheduling.k8s.io/v1beta1` API 和调度器配置。
 
 ### 5.5 推理服务 Deployment + Service（vLLM）
 
@@ -424,7 +427,7 @@ spec:
 > 不适合。time-slicing 裸轮转无显存/算力隔离（见 §3.4）。强隔离多租用 MIG 或单卡独占。
 
 > [!warning] 误区 6：K8s 能直接跑大模型训练（像跑推理）
-> 理论能，实践坑多。K8s 默认逐 Pod 调度会"半截卡死"（4 worker 只调度 3 个），需 Volcano gang；IB/RDMA 拓扑感知调度弱，P2P allreduce 性能可能掉；checkpoint 到 PVC 有 IO 瓶颈。很多大厂仍用 SLURM 跑训练 + K8s 跑推理，混用而非纯 K8s。
+> 可行。先验证成组调度、网络拓扑和设备分配，再压测跨机通信和 checkpoint 存储。调度成功也可能因通信路径或存储带宽导致吞吐下降。
 
 > [!warning] 误区 7：Pod 挂了原地重启
 > 不。Pod 是临时的（见 §3.3），挂了 controller 起新 Pod（新 IP 新名）。要"稳定 IP"用 Service；要"稳定身份 + 顺序"用 StatefulSet（训练几乎不用，worker 无状态可乱序）。

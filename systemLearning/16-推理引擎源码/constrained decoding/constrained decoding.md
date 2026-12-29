@@ -246,36 +246,40 @@ $$
 ```python
 import torch
 
-V = 5                                  # toy 词表: 0=y 1=e 2=s 3=n 4=o
-decode = {0:"y",1:"e",2:"s",3:"n",4:"o"}
+V = 6                                  # toy 词表: 0=y 1=e 2=s 3=n 4=o 5=EOS
+decode = {0:"y",1:"e",2:"s",3:"n",4:"o",5:""}
 # DFA: s0 -y-> s1 -e-> s2 -s-> s3(acc) ; s0 -n-> s4 -o-> s5(acc)
 trans = {
   0: {"y":1, "n":4},
   1: {"e":2},
   2: {"s":3},
-  3: {},     # accept (EOS)
+  3: {},     # accept (只能 EOS)
   4: {"o":5},
-  5: {},     # accept (EOS)
+  5: {},     # accept (只能 EOS)
 }
 accept = {3, 5}
+EOS = 5
 
 def legal_mask(state):
+    # 返回加到 logits 上的偏置: 合法 token 为 0.0, 非法为 -inf
     m = torch.full((V,), float("-inf"))
-    for c, ns in trans[state].items():
-        m[list(decode)[::-1].index(c) if False else
-          next(k for k,v in decode.items() if v==c)] = 0.0
+    for c in trans[state]:
+        tok = next(k for k, v in decode.items() if v == c)
+        m[tok] = 0.0
     if state in accept:
-        m = torch.full((V,), float("-inf"))   # 只允许 EOS（这里用 -1 占位）
+        m[EOS] = 0.0    # 接受态只放开 EOS; 全 -inf 会让 softmax 出 NaN
     return m
 
 state = 0
 out = []
 torch.manual_seed(0)
-for _ in range(3):
+for _ in range(5):
     logits = torch.randn(V)            # 假装是模型输出
     logits = logits + legal_mask(state)
     probs = torch.softmax(logits, dim=0)
     tok = torch.multinomial(probs, 1).item()
+    if tok == EOS:
+        break                           # 接受态采到 EOS, 生成结束
     out.append(decode[tok])
     state = trans[state][decode[tok]]
 print("".join(out))   # 形如 "yes" 或 "no"，结构 100% 合法

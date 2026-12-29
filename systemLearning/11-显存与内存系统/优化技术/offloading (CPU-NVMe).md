@@ -30,11 +30,11 @@ GPU HBM 容量小但带宽高（快），CPU 内存容量大但带宽低 30-60×
 
 ### 2.2 ZeRO + checkpointing 的极限
 
-7B 训练（8卡，ZeRO-3 + FA + ckpt）每卡 ~15GB，A100 40GB 够。但 70B：
+7B 训练（8卡，ZeRO-3 + FA + ckpt）每卡 ~18GB（$16N/8$ + 激活 4.3GB），A100 40GB 够。但 70B：
 
 | 配置 | 70B 8卡 每卡 |
 |---|---|
-| ZeRO-3 | 109 GB（超 A100 80GB） |
+| ZeRO-3 | 140 GB（16 字节布局，$16 \times 70\text{B} / 8$，超 A100 80GB） |
 | ZeRO-3 + offload opt | 39 GB |
 | ZeRO-3 + offload opt+param | 22 GB |
 
@@ -83,7 +83,7 @@ offloading 是 ZeRO 的延伸（ZeRO-Offload = ZeRO-2 + state 卸 CPU）。叠�
 | optimizer state | 56 GB | 每 step 1 次 | 中（低频） | **首选卸** |
 | gradient | 14 GB | 每 step（反向+allreduce） | 中 | 可卸 |
 | 参数 | 14 GB | 每层（前向+反向） | 高（高频） | ZeRO-Infinity 才卸 |
-| activation | 4-47 GB | 每层（反向） | 高 | 用 checkpointing 更优 |
+| activation | 4-77 GB | 每层（反向） | 高 | 用 checkpointing 更优 |
 
 ### 3.2 ZeRO-Offload
 

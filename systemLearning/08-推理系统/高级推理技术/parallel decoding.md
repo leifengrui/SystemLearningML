@@ -251,7 +251,7 @@ Lookahead 维护一个大小 $n$ 的滑动窗口，每轮并行更新窗口内 $
 
 ### 8.4 与 RLHF 的关系
 
-parallel decoding（尤其 Medusa/EAGLE）在 [[rollout worker]] 采样加速中渐成主流——不需独立 draft model、与 target 共享 backbone，适配 RLHF 中 $\theta$ 持续变化的场景（[[weight sync mechanism]] 后无需重训 draft，因头与 backbone 同步更新）。verl/vLLM 已集成 Medusa/EAGLE 选项。
+parallel decoding（尤其 Medusa/EAGLE）在 [[rollout worker]] 采样加速中渐成主流——省独立 draft model、与 target 共享 backbone。但注意：**Medusa/EAGLE 的头是独立训练的模块，不随 backbone 的 weight sync 自动更新**——RL 中 $\theta$ 持续变化（policy drift）后头与 backbone 失配，接受率下降，需协同重训/微调头（verl-SpeCo 正是解决"加速头随 policy 演化失配"的协同训练框架，见 [[speculative decoding]] §8.4 与 [[verl-SpeCo]]）。verl/vLLM 已集成 Medusa/EAGLE 选项。
 
 ### 8.5 局限与适用
 

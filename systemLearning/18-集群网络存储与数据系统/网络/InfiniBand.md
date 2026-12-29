@@ -20,7 +20,7 @@
 
 ### 2.1 以太网 + TCP 撑不住万卡训练
 
-万卡 all-reduce 每步要同步所有卡的梯度,通信量 ∝ 参数量(GPT-3 175B 约 700 MB/步 × 多次 all-reduce)。以太网 TCP/IP 路径:GPU→CPU 内存→TCP 栈(拷贝+校验+分段)→NIC→交换机→…→NIC→TCP 栈→CPU 内存→GPU,**两次内核态拷贝 + 协议栈处理**,延迟 10~50 μs,丢包重传抖动巨大。万卡下 all-reduce 时间被网络主导,训练效率塌陷。
+万卡 all-reduce 每步要同步所有卡的梯度,通信量 ∝ 参数量(GPT-3 175B fp16 梯度一步约 **350 GB**——175B 参数 × 2 B/参数,勿与 350M 参数量混淆;若嫌大可换 7B ≈ 14 GB 举例)。以太网 TCP/IP 路径:GPU→CPU 内存→TCP 栈(拷贝+校验+分段)→NIC→交换机→…→NIC→TCP 栈→CPU 内存→GPU,**两次内核态拷贝 + 协议栈处理**,延迟 10~50 μs,丢包重传抖动巨大。万卡下 all-reduce 时间被网络主导,训练效率塌陷。
 
 ### 2.2 RDMA 砍掉 CPU/OS
 
@@ -124,7 +124,7 @@ $$
 T \approx 2H\left(\alpha + \frac{M}{B}\right)
 $$
 
-NDR $B\approx50$ GB/s,$\alpha\approx1\mu s$,$M=700$ MB,$H=4$:$T\approx 8(1 + 700/50\times10^3\mu s)\approx 8\times 14001 = 112008\mu s$... 实际 ring 算法每卡只收发 $2(N-1)/N\cdot M$,上述是粗略上界,优化后实测 all-reduce 在万卡 NDR 上达 TB/s 聚合带宽。**精确建模见 [[alpha-beta性能模型]] 与 [[NCCL通信拓扑]]。**
+NDR $B\approx50$ GB/s,$\alpha\approx1\mu s$,$M=350$ GB,$H=4$:$T\approx 8(1 + 350/50\times10^6\mu s)\approx 8\times 7\times10^6 = 56\times10^6\mu s \approx 56\text{ s}$... 实际 ring 算法每卡只收发 $2(N-1)/N\cdot M$,上述是粗略上界,优化后实测 all-reduce 在万卡 NDR 上达 TB/s 聚合带宽(梯度分桶多流并行,单桶消息远小于 350 GB)。**精确建模见 [[alpha-beta性能模型]] 与 [[NCCL通信拓扑]]。**
 
 ### 4.3 SM 路径数与胖树
 

@@ -100,10 +100,10 @@ FP8 能表示的 max 是 448（E4M3）。但 BF16 权重可能 >448 或 <0.0156�
 量化（BF16 → FP8）：
 
 $$
-x_{fp8} = \text{Quant}_{E4M3}\!\left(\frac{x}{s}\right), \quad s = \frac{448}{\max|x|} \cdot \alpha
+x_{fp8} = \text{Quant}_{E4M3}\!\left(\frac{x}{s}\right), \quad s = \frac{\max|x|}{448}\cdot\frac{1}{\alpha}
 $$
 
-其中 $448$ 是 E4M3 的最大可表示正数，$\alpha \in (0,1]$ 是安全余量（防溢出，常用 0.9–1.0）。反量化（FP8 → BF16 参与计算）：
+其中 $448$ 是 E4M3 的最大可表示正数，$\alpha \in (0,1]$ 是安全余量（防溢出，常用 0.9–1.0）。**除法量化口径下 $s=\max|x|/448$（"每个 FP8 台阶代表多少原量值"），最大元素 $x/s$ 恰映射到 $448\alpha$**；若写成 $s=448/\max|x|$ 方向就反了——最大元素只映射到 $x_{\max}^2/448$（如 $\max=100$ 时只到 22），白白浪费 FP8 的表示范围。（若用乘法口径 $x_{fp8}=\text{Quant}(x\cdot\frac{448\alpha}{\max|x|})$ 则反量化用除法，两种口径勿混用。）反量化（FP8 → BF16 参与计算）：
 
 $$
 \hat x = x_{fp8} \times s
@@ -115,7 +115,7 @@ $$
 
 设张量 $X \in \mathbb{R}^{N}$，最大元素 $\max|x_i| = M$，但有少数大元素主导 $M$，多数元素 $|x_i| \ll M$。
 
-- **per-tensor**：一个 scale $s = 448/M$。小元素 $|x_i| \ll M$ 量化后 $x_i/s = |x_i| \cdot M/448 \ll 448$，可能落入 FP8 最小台阶以下被截成 0 → **相对误差巨大**。
+- **per-tensor**：一个 scale $s = M/448$。小元素 $|x_i| \ll M$ 量化后 $x_i/s = |x_i| \cdot 448/M \ll 448$，可能落入 FP8 最小台阶以下被截成 0 → **相对误差巨大**。
 - **per-block（MXFP8，32 元素一组）**：每块自己算 $\max$，小元素所在的块 $s$ 小 → $x_i/s$ 落在 FP8 有效台阶 → **相对误差小**。
 
 代价是每 32 元素存一个 scale（额外 2 字节/32 元素 = 6.25% overhead）。
@@ -179,15 +179,15 @@ def fp8_e4m3_quantize(x, scale):
 
 x = np.array([0.001, 0.002, 50.0, 100.0])     # 一大数主导 + 小数
 
-# per-tensor: 整个张量一个 scale = 448 / max|x|
-s_pt = 448 / np.abs(x).max()
+# per-tensor: 整个张量一个 scale = max|x| / 448 (除法量化, 最大元素恰映射到 448)
+s_pt = np.abs(x).max() / 448
 q_pt = fp8_e4m3_quantize(x, s_pt) * s_pt
 print("per-tensor:", q_pt)     # 小数 0.001 被压成 0 (相对误差 100%)
 
 # per-block (2 元素一组): 各组自己 scale
 for i in range(0, len(x), 2):
     block = x[i:i+2]
-    s_blk = 448 / np.abs(block).max()
+    s_blk = np.abs(block).max() / 448
     q_blk = fp8_e4m3_quantize(block, s_blk) * s_blk
     print(f"block {i}: {q_blk}")   # 小数组内 scale 小, 0.001 保得住
 ```
@@ -199,8 +199,8 @@ for i in range(0, len(x), 2):
 def kv_mem(seq, batch, layers, kv_heads, head_dim, bytes_per):
     return 2 * layers * kv_heads * head_dim * seq * batch * bytes_per
 
-fp16 = kv_mem(8192, 64, 32, 8, 128, 2) / 1e9   # ~2.1 GB
-fp8  = kv_mem(8192, 64, 32, 8, 128, 1) / 1e9   # ~1.05 GB
+fp16 = kv_mem(8192, 64, 32, 8, 128, 2) / 1e9   # ~68.7 GB (batch 64)
+fp8  = kv_mem(8192, 64, 32, 8, 128, 1) / 1e9   # ~34.4 GB (省一半)
 print(f"FP16 KV: {fp16:.2f} GB  ->  FP8 KV: {fp8:.2f} GB  (省 {(1-fp8/fp16)*100:.0f}%)")
 ```
 

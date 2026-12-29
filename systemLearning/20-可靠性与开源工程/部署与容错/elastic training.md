@@ -251,17 +251,18 @@ def main():
     loader = torch.utils.data.DataLoader(dataset, sampler=sampler,
                                          num_workers=8, pin_memory=True)
 
-    # 4. 从 ckpt 恢复 (成员变更后全员 reload)
+    # 4. 从 ckpt 恢复 (成员变更后全员 reload, 见 §3.5; 不能只 rank 0 恢复——
+    #    其余 rank 会带随机初始化权重进 all-reduce, 训练直接崩)
     ckpt_path = "/shared/ckpt.pt"
     step = 0
-    if rank == 0 and os.path.exists(ckpt_path):
+    if os.path.exists(ckpt_path):
         ckpt = torch.load(ckpt_path, map_location="cuda")
         model.load_state_dict(ckpt["model"])
         optimizer.load_state_dict(ckpt["optim"])
         step = ckpt["step"]
         sampler.set_epoch(step // len(loader))  # 对齐 epoch
         print(f"[elastic] recovered from step {step}, new world={world}")
-    dist.barrier()                          # 等 rank 0 load 完
+    dist.barrier()                          # 全员 reload 完再开训
 
     # 5. 训练 (周期 ckpt)
     for batch in loader:

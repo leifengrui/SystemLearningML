@@ -6,7 +6,7 @@
 
 ## 1. 一句话定义
 
-**AllGather（全收集）** 是集合通信原语：**每 rank 持有一片数据 $V_i$，经收集后所有 rank 得到完整的拼接全量 $[V_0, V_1, ..., V_{N-1}]$**。它与 [[all-reduce]]（归约）不同——AllGather 保留各片原值拼接，all-reduce 归约（sum）成单值。用途：[[weight sync mechanism]] 中 PT 向 PD/worker 广播全 $\theta$（push 模式）、[[Tensor Parallel|ColumnParallel]] 拼接输出、[[Fully Sharded Data Parallel|FSDP/ZeRO-3]] 算时 AllGather 权重分片拼全。ring AllGather 每卡通信量 $(N-1)/N\cdot V$（带宽最优）。[[NCCL通信拓扑]] 底层实现。它是 all-reduce 的"半边"——**all-reduce = reduce-scatter + AllGather**。
+**AllGather（全收集）** 是集合通信原语：**每 rank 持有一片数据 $V_i$，经收集后所有 rank 得到完整的拼接全量 $[V_0, V_1, ..., V_{N-1}]$**。它与 [[all-reduce]]（归约）不同——AllGather 保留各片原值拼接，all-reduce 归约（sum）成单值。用途：[[weight sync mechanism]] 中 PT 向 PD/worker 广播全 $\theta$（push 模式）、[[Tensor Parallel|孤立 ColumnParallel]] 需完整输出时拼接、[[Fully Sharded Data Parallel|FSDP/ZeRO-3]] 算时 AllGather 权重分片拼全。ring AllGather 每卡通信量 $(N-1)/N\cdot V$（带宽最优）。[[NCCL通信拓扑]] 底层实现。它是 all-reduce 的"半边"——**all-reduce = reduce-scatter + AllGather**。
 
 > [!note] AllGather 的语义
 > - 输入：每 rank $i$ 有 $V_i$（片）；
@@ -18,7 +18,7 @@
 多场景需"收集各片到全 rank"：
 1. **weight sync**：[[weight sync mechanism]] 中 PT/learner 把 $\theta$ 分片在多 rank，AllGather 拼全广播给 worker/PD（[[policy deployment (PD)]]）；
 2. **ZeRO-3**：权重存时分片（省显存），算时 AllGather 拼全（前向/反向用全权重）；
-3. **ColumnParallel**：[[Tensor Parallel]] 列切分，各卡算部分输出维，AllGather 拼完整输出；
+3. **孤立 ColumnParallel**：[[Tensor Parallel]] 列切**孤立使用且需完整输出**时（如取 logits），各卡算部分输出维，AllGather 拼完整输出（Megatron 夹心结构中列切前向零通信，见 [[Tensor Parallel]] §3.1）；
 4. **数据并行某些变种**：数据分片存，AllGather 拼全 batch；
 5. **检查点同步**：多 rank 拼完整 checkpoint。
 
@@ -54,7 +54,7 @@ $N$ rank 排环，片分 $N$ 块：
 |---|---|
 | **weight sync** | PT/learner 各 rank 持 $\theta$ 片，AllGather 拼全广播给 worker/PD |
 | **ZeRO-3** | 权重存分片，算时 AllGather 拼全（前向用） |
-| **ColumnParallel** | 各卡算部分输出维，AllGather 拼完整输出 |
+| **孤立 ColumnParallel** | 各卡算部分输出维，需完整输出时（如取 logits）AllGather 拼全；Megatron 夹心中列切前向零通信 |
 | **数据并行分片** | 数据分片存，AllGather 拼全 batch |
 | **checkpoint 拼全** | 多 rank 持 checkpoint 片，AllGather 拼完整 |
 
@@ -107,20 +107,25 @@ $$
 import torch
 
 def ring_all_gather(simulated_ranks):
-    """ring AllGather 概念模拟(N rank,各 V_i 片)"""
+    """ring AllGather 概念模拟(N rank,各 V_i 片)
+    已在 CPU torch 2.8 验证: 4 rank 结果与 cat(ranks) 一致(N=2/3/5/8 亦通过)"""
     N = len(simulated_ranks)
-    gathered = [[r.clone()] for r in simulated_ranks]  # 各 rank 持自己片
-    for step in range(N - 1):
-        new_gathered = [g[:] for g in gathered]
+    # gathered[i][j]: rank i 当前持的第 j 块(初始只有自己的第 i 块,其余为空)
+    gathered = [[None] * N for _ in range(N)]
+    for i in range(N):
+        gathered[i][i] = simulated_ranks[i].clone()
+    # 第 s 步: rank i 转发第 (i-s)%N 块给 rank (i+1)%N
+    # 块 j 从 rank j 出发,每步前传一跳,N-1 步后所有 rank 持所有块
+    for s in range(N - 1):
+        inflight = [gathered[i][(i - s) % N] for i in range(N)]  # 先快照,模拟同时收发
         for i in range(N):
-            send_rank = i
-            recv_rank = (i + 1) % N
-            # rank i 的最后收集片传给 rank recv
-            new_gathered[recv_rank].append(gathered[send_rank][-1].clone())
-        gathered = new_gathered
+            r = (i + 1) % N
+            gathered[r][(i - s) % N] = inflight[i].clone()
+    # 按块号 j 排序 cat,保证 [V_0, V_1, ..., V_{N-1}] 顺序(不能按到达顺序 append,否则各 rank 顺序不一)
     return [torch.cat(g, 0) for g in gathered]
 
 N, V_chunk = 4, 4
+torch.manual_seed(0)
 ranks = [torch.randn(V_chunk) for _ in range(N)]  # 各 rank 持一片
 expected = torch.cat(ranks, 0)  # 全量拼接
 result = ring_all_gather(ranks)
@@ -139,7 +144,7 @@ print("  # 或 NCCL 高级 API: dist.all_gather_into_tensor(单 tensor 输出)")
 print("\n用途:")
 print("  weight sync: PT θ 分片各 rank -> AllGather 拼全 -> 广播 worker/PD")
 print("  ZeRO-3: 权重存分片 -> 算时 AllGather 拼全前向")
-print("  ColumnParallel: 各卡部分输出 -> AllGather 拼完整")
+print("  孤立 ColumnParallel 需完整输出时: 各卡部分输出 -> AllGather 拼全(夹心结构中零通信)")
 print("  all-reduce = reduce-scatter + AllGather(ZeRO 分解)")
 ```
 
@@ -152,7 +157,7 @@ print("  all-reduce = reduce-scatter + AllGather(ZeRO 分解)")
 ## 6. 与其他知识点的关系
 
 - **上游（依赖）**: [[all-reduce]]（组合关系）、[[reduce-scatter]]（互补）、[[NCCL通信拓扑]]、[[rank与world size]]、[[process group]]、[[torch.distributed]]。
-- **下游（应用）**: [[weight sync mechanism]]（PT→PD/worker 广播 $\theta$）、[[Fully Sharded Data Parallel|FSDP/ZeRO-3]]（算时拼权重）、[[Tensor Parallel|ColumnParallel]]（拼输出）、[[policy deployment (PD)]]/[[rollout worker]]（接收 $\theta$）。
+- **下游（应用）**: [[weight sync mechanism]]（PT→PD/worker 广播 $\theta$）、[[Fully Sharded Data Parallel|FSDP/ZeRO-3]]（算时拼权重）、[[Tensor Parallel|孤立 ColumnParallel]]（需完整输出时拼全）、[[policy deployment (PD)]]/[[rollout worker]]（接收 $\theta$）。
 - **对比 / 易混**:
   - **AllGather vs [[all-reduce]]**：前者拼接保留各片，后者归约成单值。AllGather 通信量半。
   - **AllGather vs [[reduce-scatter]]**：前者片→全量，后者全量→归约片。方向反，互补。
@@ -189,12 +194,11 @@ print("  all-reduce = reduce-scatter + AllGather(ZeRO 分解)")
 - 通信量：$\sim2V$（与 all-reduce 同量级），但 ZeRO-3 省显存换通信；
 - 详见 [[Fully Sharded Data Parallel]]。
 
-### 8.3 AllGather 在 ColumnParallel
+### 8.3 AllGather 在 ColumnParallel（仅孤立使用时）
 
 - [[Tensor Parallel]] 列切：各卡算 $XW_i$（部分输出维）；
-- AllGather 拼完整 $[XW_0, ..., XW_{N-1}]$；
-- 通信量 $Bd$（激活大小，每层）；
-- Megatron 组合 RowParallel 用 all-reduce 替代（省通信）。
+- **Megatron 夹心结构（Column→GELU→Row）中列切前向零通信**——各卡输出直接喂下游行切，不 AllGather（见 [[Tensor Parallel]] §3.1 象限表）；
+- 只有**孤立使用列切且下游需要完整输出**（如最后一层取完整 logits）时，才 AllGather 拼完整 $[XW_0, ..., XW_{N-1}]$，通信量 $Bd$（激活大小，每层）。
 
 ### 8.4 AllGather 的优化
 

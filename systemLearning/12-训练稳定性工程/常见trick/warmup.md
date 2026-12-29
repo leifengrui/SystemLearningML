@@ -222,7 +222,7 @@ muP（maximal update parameterization）通过调 init scale 和 lr scale 让 up
 
 ### 8.2 LLM 的典型 schedule
 
-LLaMA-2 7B：warmup 2000 steps（~0.8%），cosine decay 到 10% peak，total 2T tokens。GPT-3 175B：warmup 375M tokens（~2%）。大模型 warmup 比例相近（1-2%），总量大。
+LLaMA-2 7B：warmup 2000 steps（~0.8%），cosine decay 到 10% peak，total 2T tokens。GPT-3 175B：warmup 375M tokens / 300B 总 tokens ≈ 0.125%。各家大模型 warmup 比例从 0.1% 到 2% 不等（GPT-3 0.125%、LLaMA-2 ~0.8%），总量随训练规模增大。
 
 ### 8.3 RLHF 的 warmup
 

@@ -83,9 +83,8 @@ vLLM/SGLang 的 decode 路径：
 ```python
 g = torch.cuda.CUDAGraph()
 static_input = torch.randn(B, H, device='cuda')
-torch.cuda.graph(g, pool=...)      # 捕获上下文
-out = model(static_input)         # 录入图
-torch.cuda.graph(g)               # 结束
+with torch.cuda.graph(g):           # 是上下文管理器, 须 with 使用 (捕获前先 warmup)
+    out = model(static_input)        # 录入图
 # replay
 static_input.copy_(real_input)   # 改输入 (地址不变)
 g.replay()
@@ -172,7 +171,7 @@ for step in range(5):
 ```python
 # nsys trace 看 graph replay 节点 (替代满屏小 kernel)
 # nsys profile -t cuda,nvtx python decode.py
-# vLLM: --enforce-eager=False 启用 cudagraph (默认 True for decode)
+# vLLM: enforce_eager 默认 False (cudagraph 默认启用, eager+graph 混合); 传 --enforce-eager 才强制纯 eager
 ```
 
 
@@ -227,7 +226,7 @@ cuDNN/cuBLAS 内部对固定 shape 的 op 也用 graph-like 思想缓存 plan。
 
 ### 8.4 vLLM/SGLang 的 graph 实践
 
-- vLLM：`--enforce-eager=False` 启用 cudagraph，按 batch size bucket 预捕获，decode 复用。prefill 多变长通常 eager 或选少量 bucket。
+- vLLM：`enforce_eager` **默认 False**（cudagraph 默认开，eager+graph 混合），传 `--enforce-eager` 才强制纯 eager；按 batch size bucket 预捕获，decode 复用。prefill 多变长通常 eager 或选少量 bucket。
 - SGLang：类似，且与 [[Radix Tree prefix cache]] 配合，prefix 命中走 graph，miss 走重算路径。
 - 两者的 graph 池管理与 [[KV block manager|block manager]] 的 KV 分配协同。
 

@@ -1,6 +1,6 @@
 # DeepSpeed ZeRO vs FSDP vs Megatron
 
-> **所属章节**: [[整体目录#65. 框架对比|框架对比]]
+> **所属章节**: [[整体目录#64. 框架对比|框架对比]]
 > **所属模块**: [[整体目录#十五、训练框架源码|15-训练框架源码]]
 > **别名**: DeepSpeed ZeRO vs FSDP vs Megatron / ZeRO vs FSDP vs Megatron-DO / 三大分布式训练框架对比 / 分布式优化器对比 / 框架选型
 > **难度**: 中高（需懂 [[ZeRO (DeepSpeed)|ZeRO]] + [[FSDP2]] + [[Megatron distributed optimizer]] + [[Fully Sharded Data Parallel|FSDP]] + [[3D parallelism]]）
@@ -134,10 +134,10 @@ ZeRO-3/FSDP 切 param（省显存大，但 all-gather 通信大）。Megatron-DO
 
 ### 3.7 通信量对比
 
-- ZeRO-3/FSDP：前向 all-gather param（$\propto N_{\text{param}}$ 每层，大）+ 反向 reduce-scatter grad（$\propto N_{\text{param}}$，大）
+- ZeRO-3/FSDP：前向 all-gather param（逐层触发，每层传该层 $\psi_l$，一步合计 $\approx\psi$）+ 反向 reduce-scatter grad（合计 $\approx\psi$）
 - Megatron-DO：反向 reduce-scatter grad（$\propto N_{\text{param}}/D$，每 rank）+ step all-gather param（$\propto N_{\text{param}}/D$）+ TP all-reduce（$\propto L \cdot B \cdot S \cdot d$，每层）
 
-ZeRO-3/FSDP 的 all-gather param 大（每层 $\propto N_{\text{param}}$）。Megatron-DO 的 opt all-gather 少（每 step 一次），但需 TP all-reduce（每层）。权衡：ZeRO-3 省显存但通信大，Megatron-DO 通信少但需 TP。
+ZeRO-3/FSDP 的 all-gather param 一步合计 $\approx\psi$（分摊每层 $\psi_l$，与 L 无关）。Megatron-DO 的 param all-gather 每 step 一次（$\psi/D$ 每 rank），但需 TP all-reduce（每层）。权衡：ZeRO-3 省显存但 param 通信随 step 往返，Megatron-DO param 常驻但需 TP。
 
 ### 3.8 overlap 策略
 
@@ -179,18 +179,20 @@ FSDP2 是 torch.compile 的最佳搭档（PyTorch 原生 + DTensor）。是新�
 | ZeRO-2 | $\psi$ | $\frac{\psi}{D}$ | $\frac{\psi k}{D}$ | $\propto L \cdot B \cdot S \cdot d$ |
 | ZeRO-3 | $\frac{\psi}{D}$ | $\frac{\psi}{D}$ | $\frac{\psi k}{D}$ | $\propto L \cdot B \cdot S \cdot d$ |
 | FSDP2 | $\frac{\psi}{D}$ | $\frac{\psi}{D}$ | $\frac{\psi k}{D}$ | $\propto L \cdot B \cdot S \cdot d$ |
-| Megatron-DO | $\frac{\psi}{T \cdot E}$ | $\frac{\psi}{D}$ | $\frac{\psi k}{D}$ | $\propto \frac{L \cdot B \cdot S \cdot d}{P \cdot C}$ |
+| Megatron-DO | $\frac{\psi}{T}$（TP 维；MoE 专家参数另按 EP 切 $\frac{\psi_E}{E}$） | $\psi$（FP32 main grad buffer，规约后仅 $\frac{\psi}{D}$ 有效） | $\frac{\psi k}{D}$ | $\propto \frac{L \cdot B \cdot S \cdot d}{P \cdot C}$ |
 
 $\psi = N_{\text{param}}$，$k$ = opt state 系数（Adam $k=2$），$T$=TP，$D$=DP，$E$=EP，$P$=PP，$C$=CP。
 
-ZeRO-3/FSDP 切 param（$\frac{\psi}{D}$），Megatron-DO 靠 TP 切（$\frac{\psi}{T \cdot E}$，TP 更省）。
+注意 Megatron-DO 两处口径（与 [[Megatron distributed optimizer]] 专篇一致）：① **grad 不是 $\psi/D$**——flat main gradient buffer 规约前完整分配（FP32，约 $4\psi$ 字节），reduce-scatter 后仅本 rank 的 $\psi/D$ 有效，但 buffer 本身不缩；② **权重不能写 $\psi/(T\cdot E)$**——TP 切的是 attention/dense 等非专家参数，EP 切的是 MoE 专家参数，两者作用于**不同参数子集**（$\psi = \psi_{\text{dense}} + \psi_E$），不能在同一 $\psi$ 上叠乘。若专家也开 TP，专家部分为 $\psi_E/(E\cdot T)$。
+
+ZeRO-3/FSDP 切 param（$\frac{\psi}{D}$），Megatron-DO 靠 TP 切（$\frac{\psi_{\text{dense}}}{T} + \frac{\psi_E}{E}$，TP+EP 组合下常更省）。
 
 ### 4.2 通信量
 
-- ZeRO-3/FSDP：$\propto 2 L \cdot \psi$（每层 all-gather + reduce-scatter，每层 $\psi$）
-- Megatron-DO：$\propto \psi$（每 step 一次 reduce-scatter + all-gather）+ $L \cdot B \cdot S \cdot d$（TP all-reduce 每层）
+- ZeRO-3/FSDP：$\propto 2\psi$（每 step：前向 all-gather param $\approx\psi$ + 反向 reduce-scatter grad $\approx\psi$。all-gather 逐层触发，但每次只传**该层参数** $\psi_l$，一个 step 合计 $O(\psi)$——**不随 L 放大**，勿写成 $2L\cdot\psi$）
+- Megatron-DO：$\propto \psi$（每 step 一次 grad reduce-scatter + step 末 all-gather 更新后的 param 分片，合计 $O(\psi)$）+ $L \cdot B \cdot S \cdot d$（TP all-reduce 每层）
 
-ZeRO-3 通信 $\propto L \cdot \psi$（大，每层）。Megatron-DO 通信 $\propto \psi$（每 step）+ TP（每层）。Megatron-DO 用 TP 切 param 避免每层 all-gather param，通信更优（但需 TP 配合）。
+ZeRO-3 通信 $\propto 2\psi$（每 step，分摊每层 $\psi_l$）。Megatron-DO 的 grad/param 通信同为每 step $O(\psi)$ 量级，param 由 TP 静态切分**常驻**（免逐层 all-gather param），另付每层 TP all-reduce（$L \cdot B \cdot S \cdot d$，量级远小于 $\psi$）。
 
 ### 4.3 overlap 的收益
 
@@ -302,4 +304,4 @@ torch.compile（[[torch.compile]]）是大模型训练新主线（提算力）�
 DeepSpeed ZeRO vs FSDP vs Megatron 对比整理自 DeepSpeed 文档、PyTorch FSDP 文档、Megatron-LM 文档、ZeRO 论文、社区对比文章（如 PyTorch blog "Introducing FSDP2"）。torch.compile 集成见 [[torch.compile]] 与 PyTorch compile 文档。融合趋势见 Megatron Core 与 FSDP2 的 DTensor 对齐。
 
 ---
-相关: [[整体目录#65. 框架对比|框架对比]] | [[ZeRO (DeepSpeed)|ZeRO]] | [[FSDP2]] | [[Fully Sharded Data Parallel|FSDP]] | [[Megatron distributed optimizer]] | DeepSpeed | [[DTensor]] | [[DeviceMesh]] | [[torch.compile]] | [[3D parallelism]] | [[gradient bucket与通信重叠]] | [[overlap strategy]] | [[HF与Megatron checkpoint转换]] | [[checkpoint转换]] | [[Megatron-LM]]
+相关: [[整体目录#64. 框架对比|框架对比]] | [[ZeRO (DeepSpeed)|ZeRO]] | [[FSDP2]] | [[Fully Sharded Data Parallel|FSDP]] | [[Megatron distributed optimizer]] | DeepSpeed | [[DTensor]] | [[DeviceMesh]] | [[torch.compile]] | [[3D parallelism]] | [[gradient bucket与通信重叠]] | [[overlap strategy]] | [[HF与Megatron checkpoint转换]] | [[checkpoint转换]] | [[Megatron-LM]]

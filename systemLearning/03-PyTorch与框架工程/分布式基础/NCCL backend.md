@@ -160,8 +160,8 @@ $$
 
 ### all-gather / reduce-scatter 通信量
 
-- all-gather：每 rank 发 $M/N$、收 $M$，总 $M$ per rank。
-- reduce-scatter：每 rank 发 $M$、收 $M/N$，总 $M$ per rank。
+- all-gather：每 rank 发 $\frac{N-1}{N}M\approx M$、收 $M$。（环上 N-1 步、每步发 M/N，累计发送 ≈M——发 M/N 是**每步**的量，不是总量。）
+- reduce-scatter：每 rank 发 $\frac{N-1}{N}M\approx M$、收 $M/N$。
 
 FSDP 把参数 all-gather（$M$）+ 梯度 reduce-scatter（$M$）= $2M$ per step，与 DDP 的 all-reduce $2M$ 相当，但分片后峰值显存大降。
 

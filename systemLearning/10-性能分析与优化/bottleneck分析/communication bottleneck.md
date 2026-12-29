@@ -234,7 +234,7 @@ print(f'overlap η=0.8: step = {(t_compute+exposed)*1e3:.1f}ms, 通信占 {expos
 [[ZeRO (DeepSpeed)]]/[[Fully Sharded Data Parallel]] 把模型/梯度/optimizer state 分片到各卡：
 
 - ZeRO-1（optimizer state 分片）：通信同 DP（allreduce 梯度）。
-- ZeRO-2（+梯度分片）：allreduce → reduce-scatter（每卡只收自己分片），通信量减。
+- ZeRO-2（+梯度分片）：allreduce → reduce-scatter（每卡只收自己分片）+ 参数同步 all-gather，两阶段合计通信量与一次 allreduce 同量，**不减总量**（只减每卡 gradient 显存）。
 - ZeRO-3（+参数分片）：前向/反向前 all-gather 参数，通信增但显存大减。
 
 ZeRO-3 的 all-gather 增通信，是 trade 显存/通信。显存紧时用，通信富余时用。

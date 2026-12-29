@@ -68,8 +68,9 @@ event loop:
 
 ```python
 async def fetch(url):
-    data = await aiohttp.get(url)   # await 让出控制权, loop 跑别的
-    return data
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url) as resp:   # await 让出控制权, loop 跑别的
+            return await resp.read()
 ```
 
 - `async def` 定义协程函数，调用它返回一个 **coroutine 对象**（不立即执行）。
@@ -81,7 +82,9 @@ async def fetch(url):
 ```python
 results = await asyncio.gather(coro1(), coro2(), coro3())
 # 三个协程并发跑, gather 等全部完成, 返回 [r1, r2, r3]
-# 一个 raise 异常 -> gather 默认取消其他并抛出 (return_exceptions=False)
+# 一个 raise -> gather 默认 (return_exceptions=False) 把首个异常立即抛给调用方,
+# 但【不取消】其他协程——其余照旧跑完/挂着 (实测如此)。
+# 要"一错全停"的结构化取消用 TaskGroup (3.11+, §8.2): 任一 raise -> 取消其余 + 抛 ExceptionGroup
 ```
 
 `gather` 把多个协程**并发**调度（不是串行），等全部完成返回结果列表。是 asyncio 里"并发 N 个任务"的主力 API。还有 `asyncio.wait`（返回 done/pending 两组）、`asyncio.as_completed`（先完成的先 yield）、`TaskGroup`（3.11+，结构化并发，更安全）。
@@ -100,8 +103,10 @@ async def bad():
 
 async def bad2():
     resp = requests.get(url)   # 阻塞! 同步 IO
-    # 必须用:
-    resp = await aiohttp.get(url)  # 异步 IO
+    # 必须用 (aiohttp 没有 aiohttp.get 这个顶层函数, 须走 ClientSession 或 aiohttp.request):
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url) as resp:   # 异步 IO
+            data = await resp.read()
 
 async def bad3():
     torch.cuda.synchronize()   # 阻塞等 GPU! loop 冻结

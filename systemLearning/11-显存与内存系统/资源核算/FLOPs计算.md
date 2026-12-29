@@ -234,7 +234,7 @@ N = 6.7e9
 D = 2e12
 print(f'7B 训练 2T tokens: {training_flops(N, D):.2e} FLOP')
 print(f'  前向: {forward_flops(N, D):.2e}')
-print(f'  反向: {3*forward_flops(N, D):.2e} (前向的2倍)')
+print(f'  反向: {2*forward_flops(N, D):.2e} (前向的2倍, 与前向合计 6ND)')
 
 # 注意力 T^2 项占比（短 vs 长序列）
 L, d = 32, 4096

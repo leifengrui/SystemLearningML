@@ -114,11 +114,17 @@ def gemm_kernel(...): ...
 ### 3.7 swizzle：bank conflict 与 cache 友好
 
 ```python
-# tl.swizzle 改 program 到 block 的映射, 让访存合并 + 少 L2 bank conflict
-pid = tl.swizzle(pid, GROUP_M, ...)
+# grouped ordering: 手写算术重排 program→tile 映射 (Triton 无 tl.swizzle 原语, 需自己写)
+num_pid_m = tl.cdiv(M, BLOCK_M); num_pid_n = tl.cdiv(N, BLOCK_N)
+num_pid_in_group = GROUP_M * num_pid_n
+group_id = pid // num_pid_in_group
+first_pid_m = group_id * GROUP_M
+group_size_m = min(num_pid_m - first_pid_m, GROUP_M)
+pid_m = first_pid_m + (pid % group_size_m)
+pid_n = (pid % num_pid_in_group) // group_size_m
 ```
 
-L2 cache 友好的 block 排布（如 grouped ordering）让相邻 program 访问相邻数据，提 L2 命中。Triton 提供原语，比 CUDA 手写简单。
+两个易混点：**bank conflict 是 shared memory 的概念**（smem 分 bank 访问冲突，编译器自动 padding 处理），L2 cache 只谈**命中率**、没有 "L2 bank conflict" 一说。L2 友好的 block 排布（grouped ordering，如上）让同组 program 访问相邻行块、提高 L2 命中率——这段重排算术在 Triton 里要**手写**（不像 smem bank padding 有编译器自动支持）。
 
 ### 3.8 与 torch.compile / Inductor
 
@@ -206,8 +212,8 @@ def gemm_kernel(a_ptr, b_ptr, c_ptr, M, N, K,
     b_ptrs = b_ptr + offs_k[:, None]*stride_bk + offs_n[None, :]*stride_bn
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     for k in range(0, tl.cdiv(K, BLOCK_K)):
-        a = tl.load(a_ptrs, mask=offs_m[:, None]<M, other=0.)
-        b = tl.load(b_ptrs, mask=offs_k[:, None]<K, other=0.)
+        a = tl.load(a_ptrs, mask=(offs_m[:, None]<M) & (offs_k[None,:]<K), other=0.)
+        b = tl.load(b_ptrs, mask=(offs_k[:, None]<K) & (offs_n[None,:]<N), other=0.)
         acc = tl.dot(a, b, acc)
         a_ptrs += BLOCK_K * stride_ak
         b_ptrs += BLOCK_K * stride_bk
@@ -217,7 +223,9 @@ def gemm_kernel(a_ptr, b_ptr, c_ptr, M, N, K,
 def gemm(a, b):
     M,K = a.shape; K2,N = b.shape
     c = torch.empty(M, N, device='cuda', dtype=torch.float32)
-    gemm_kernel[(tl.cdiv(M,128)*tl.cdiv(N,128),)](a, b, c, M, N, K,
+    # grid 必须用 lambda META 读 autotune 选中的 BLOCK_M/BLOCK_N, 不能硬编码 128
+    grid = lambda META: (triton.cdiv(M, META['BLOCK_M']) * triton.cdiv(N, META['BLOCK_N']),)
+    gemm_kernel[grid](a, b, c, M, N, K,
         a.stride(0), a.stride(1), b.stride(0), b.stride(1), c.stride(0), c.stride(1))
     return c
 ```

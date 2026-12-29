@@ -8,24 +8,26 @@
 
 ## 1. 一句话定义
 
-**GPU绑定** 是把 Ray 的 task/actor **物理绑定到指定 GPU 卡**（如 `RAY_visible_cuda_devices=0,1` 或 worker 启动 `--num-gpus` + `CUDA_VISIBLE_DEVICES`），让 [[resource request]] 的逻辑声明（`num_gpus=1`）升级为**物理独占**——该 task 只看到并独占绑定的物理 GPU，避免与其他 task 争抢算力/显存。它是 [[placement group]] 之后的进一步约束：PG 管"放哪个 worker"，GPU绑定 管"用 worker 里哪几张卡"。
+**GPU绑定** 是把 Ray 的 task/actor **指定到具体物理 GPU 卡**（显式设置 `CUDA_VISIBLE_DEVICES` / Ray 的可见设备变量，或 worker 独占配置）。注意 Ray **默认已对整数 `num_gpus` 做卡级分配**：调度器通过 `CUDA_VISIBLE_DEVICES` 给每个 task 分配**互不重叠**的 GPU id，task 只看到自己的卡；**只有 fractional（如 `num_gpus=0.5`）才默认多 task 共享一卡**。显式绑定的用途是指定**具体哪张卡**（拓扑/NVLink 对、固定卡号）或 fractional 场景强制隔离。它是 [[placement group]] 之后的进一步约束：PG 管"放哪个 worker"，GPU绑定 管"用 worker 里哪几张卡"。
 
 > [!note] 三句话定位
-> - **是什么**：把 task/actor 物理钉到指定 GPU 卡，逻辑声明变物理独占。
-> - **为什么**：`num_gpus` 只记账，多 task 可能物理共享一卡（fractional/超额）→ 算力争抢、显存 OOM；绑定强制隔离。
-> - **关键认知**：`num_gpus=1` ≠ 绑定。绑定需显式 `visible_cuda_devices` 或 worker 独占配置。
+> - **是什么**：把 task/actor 钉到指定物理 GPU 卡；显式控制可见设备。
+> - **为什么**：整数 `num_gpus` 默认已互不重叠分卡（但卡号由 Ray 定、显存不隔离）；fractional 会共享一卡，算力争抢、显存 OOM；绑定可指定具体卡并强制隔离。
+> - **关键认知**：整数 `num_gpus=1` 默认即独占一张卡（Ray 设 `CUDA_VISIBLE_DEVICES`）；fractional 才默认共享。显式绑定 = 指定具体哪张卡。
 
 
 ## 2. 为什么需要它（动机与背景）
 
 ### 2.1 逻辑声明 vs 物理现实
 
-[[resource request]] 的 `num_gpus=1` 是**调度记账**：Ray 保证该 worker 上 ≤4 个 `num_gpus=1` task（不超额调度）。但物理上：
+[[resource request]] 的 `num_gpus=1` 不只是**调度记账**：Ray 调度**整数** GPU 请求时，会通过设置 `CUDA_VISIBLE_DEVICES` 给每个 task 分配**互不重叠**的 GPU id——task 只看到自己分到的卡。因此 4 个 `num_gpus=1` task 在 4 GPU worker 上默认各占一张卡，互不争抢（Ray 官方口径，见 [Accelerator support](https://docs.ray.io/en/latest/core/scheduling/accelerators.html)）。
 
-- 4 个 task 共享 worker 的 4 GPU，**默认不绑定** → Ray 给每个 task 看 4 卡，task 可能全用 0 号卡（争抢），或分散（无保证）。
-- `num_gpus=0.5` 更甚——2 个 task 共享 1 GPU 配额，物理共享整张卡。
+但两种情况物理上仍共享/不受限：
 
-结果：算力争抢（kernel 串行化）、显存 OOM（两 task 各加载大模型超显存）、性能不可预测。
+- **fractional**：`num_gpus=0.5`——2 个 task 共享 1 GPU 配额，`CUDA_VISIBLE_DEVICES` 指向**同一张卡**，物理共享整卡；
+- **显存不隔离**：Ray 只管卡级可见性，不限单卡内显存用量——一个 task 自己超显存照样 OOM（见误区 5）。
+
+结果：fractional 共享时算力争抢（kernel 串行化）、显存 OOM（两 task 各加载大模型超显存）、性能不可预测。
 
 ### 2.2 物理绑定的好处
 
@@ -48,10 +50,11 @@ GPU绑定 把 task 钉到特定卡：
 
 ### 3.1 Ray 的 GPU 暴露机制
 
-worker 启动时 `ray start --num-gpus=8` 声明 8 GPU。Ray 默认通过 `CUDA_VISIBLE_DEVICES` 给 task 暴露 GPU：
+worker 启动时 `ray start --num-gpus=8` 声明 8 GPU。Ray 默认通过 `CUDA_VISIBLE_DEVICES` 给 task 分配 GPU：
 
-- task 声明 `num_gpus=2` → Ray 把 `CUDA_VISIBLE_DEVICES` 设为 2 个 GPU id（如 `0,1`），task 内 `torch.cuda.device_count()` 看到 2。
-- 但这是**逻辑暴露**——Ray 不保证这 2 卡不被其他 task 同时看到（除非独占模式）。
+- task 声明 `num_gpus=2` → Ray 把 `CUDA_VISIBLE_DEVICES` 设为 2 个 GPU id（如 `3,5`），并在 task 内**重映射**为 `0,1`——task 内 `torch.cuda.device_count()` 看到 2，`device(0)` 实际是物理 3 号卡。
+- **整数请求的分配互不重叠**（资源记账保证每张卡的分配总量 ≤ 1）；`num_gpus=0.5` 等 fractional 请求才允许多 task 分到同一张卡（共享）。
+- 注意：这是**卡级可见性隔离**，不是显存隔离；若在 `runtime_env` 里手动设 `CUDA_VISIBLE_DEVICES` 会**覆盖** Ray 的分配（记账被绕过，可能超额）。
 
 ### 3.2 visible_cuda_devices（显式绑定）
 
@@ -192,8 +195,8 @@ print('共享 5 号卡:', s1, s2)                # True True
 
 ## 7. 常见误区与易错点
 
-> [!warning] 误区 1：以为 num_gpus=1 就是绑定
-> 不是。`num_gpus=1` 只保证调度配额（worker 上 ≤4 个这样的 task），不保证物理独占。task 可能与其他 task 看到同一卡（默认 Ray 暴露所有可见 GPU）。需显式 `CUDA_VISIBLE_DEVICES` 或独占模式才真绑定。
+> [!warning] 误区 1：把整数 num_gpus 与 fractional 的默认行为记反
+> Ray 默认就给**整数** `num_gpus` 请求分配互不重叠的 GPU id（设 `CUDA_VISIBLE_DEVICES`，task 只看到自己的卡）——整数 `num_gpus=1` 已是卡级独占，不会"看到全部 4 卡抢 0 号卡"。真正默认共享一卡的是 **fractional**（两个 `num_gpus=0.5` task 同卡）。两点保留：(a) 整数分配的卡号由 Ray 定，不保证指定具体卡（拓扑需求要显式绑定）；(b) 显存不隔离。
 
 > [!warning] 误区 2：CUDA_VISIBLE_DEVICES 理解错
 > 它是环境变量，限制 task **看到**的 GPU id（逻辑重映射）。设 `CUDA_VISIBLE_DEVICES=2,3` → task 内 `torch.cuda.device(0)` 实际是物理 2 号。绑定即用此变量钉到物理卡。

@@ -14,7 +14,7 @@
 ## 2. 为什么需要它（动机与背景）
 
 [[RLHF (PPO)]] 三阶段（SFT→RM→PPO）能对齐，但 PPO 阶段工程极重：
-1. **四模型协同**：actor + critic + reference + RM 同显存，约 SFT 的 4 倍显存（[[PPO optimization]] §8.2）；
+1. **四模型协同**：actor + critic + reference + RM 权重层面约 $4P$（$P$ 为单模型参数量，前提是四者等规模且同时驻留）；整机显存要另算优化器状态/激活/[[KV cache]]，实际约 SFT 的 2~3 倍，不能直接套 4 倍（[[PPO optimization]] §8.2）；
 2. **rollout 昂贵**：actor 需在线自回归生成，是训练瓶颈（[[训推分离]]）；
 3. **多环节误差累积**：RM 学不准 → PPO 优化错误 reward → [[reward hacking]]；
 4. **超参敏感**：β/K/ε/lr 调不好就 [[KL explosion]]/[[policy collapse]]；
@@ -253,7 +253,7 @@ print("DPO 训练完成:π_SFT -> π_θ(对齐后),无 RM 无 rollout")
 - **下游（应用）**: 对齐后 LLM（Zephyr/Llama-chat 的 DPO 版）、[[IPO]]（DPO 的过拟合修正版）、[[KTO]]（非成对版）、DPO 衍生（SimPO、rDPO、Iterative DPO）。
 - **对比 / 易混**:
   - **DPO vs [[RLHF (PPO)]]**：同目标（§4.1），DPO 闭式无 rollout（轻），PPO 显式 RL（重但灵活）。详见 §3.5 表。
-  - **DPO vs [[IPO]]**：DPO 用 BT 损失（概率模型），IPO 用 Kelley-Mesterton 损失防概率过拟合，损失形式略变。
+  - **DPO vs [[IPO]]**：DPO 用 BT 损失（概率模型），IPO 用 squared 回归损失（给 margin 有界 target $\frac{1}{2\beta}$）防概率过拟合，损失形式略变。
   - **DPO vs [[KTO]]**：DPO 需成对 $(y_w, y_l)$，KTO 只需二元标签（好/坏，非成对），数据门槛更低。
   - **DPO vs SFT**：SFT 只学 chosen（teacher forcing），DPO 同时学 chosen 提升 + rejected 压低，且用 $\pi_{\text{ref}}$ 做 KL 锚点。
   - **DPO 的 reward vs RM 的 reward**：DPO 的隐式 reward $\hat r=\beta\log(\pi_\theta/\pi_{\text{ref}})$ 是策略表出，RM 是显式学；两者在 §4.1 目标下等价，但 DPO 一步到位。
@@ -289,7 +289,7 @@ DPO 成立的关键假设：
 
 ### 8.2 DPO 的衍生
 
-- **[[IPO]]**：用 Kelley-Mesterton-leaping 损失替换 BT，防概率过拟合（DPO 易把 margin 推过大）；
+- **[[IPO]]**：用 squared 回归损失（target $\frac{1}{2\beta}$）替换 BT，防概率过拟合（DPO 易把 margin 推过大）；
 - **[[KTO]]**：只需二元好/坏标签（非成对），数据门槛低；
 - **SimPO**：去 reference，用序列长度归一化的 margin，更省；
 - **rDPO**：robust DPO，对偏好噪声鲁棒；

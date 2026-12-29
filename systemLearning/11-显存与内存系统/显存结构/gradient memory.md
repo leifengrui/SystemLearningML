@@ -76,7 +76,7 @@
 | 权重 | 14 GB | 无关 | 全程 |
 | **gradient** | 14 GB | **无关** | 反向产生→optimizer 用完释放 |
 | [[optimizer state memory\|optimizer state]] | 28-56 GB | 无关 | 全程 |
-| [[activation memory\|activation]] | 4-253 GB | 线性 + $s^2$ | 前向→反向释放 |
+| [[activation memory\|activation]] | 4-283 GB | 线性 + $s^2$ | 前向→反向释放 |
 
 gradient（14GB）小于 optimizer state（28-56GB），但大于权重的"静态"部分（gradient 是动态分配）。峰值显存含 gradient（反向时产生）。
 
@@ -167,11 +167,11 @@ $$
 | 组成 | 大小 |
 |---|---|
 | gradient (fp16) | 14 GB |
-| [[activation memory\|activation]] (标准, 无 ckpt) | 253 GB |
-| [[activation memory\|activation]] (FA) | 47 GB |
+| [[activation memory\|activation]] (标准, 无 ckpt) | 283 GB |
+| [[activation memory\|activation]] (FA) | 77 GB |
 | [[activation memory\|activation]] (FA + ckpt) | 4.3 GB |
 
-gradient（14GB）相对 activation（标准 253GB）小很多，但相对 FA+ckpt 后的 activation（4.3GB）大。故**优化 activation 后，gradient 反成显存大头**，此时 ZeRO-2 分片 gradient 才关键。
+gradient（14GB）相对 activation（标准 283GB）小很多，但相对 FA+ckpt 后的 activation（4.3GB）大。故**优化 activation 后，gradient 反成显存大头**，此时 ZeRO-2 分片 gradient 才关键。
 
 
 ## 5. 代码示例（可选
@@ -272,7 +272,7 @@ PyTorch DDP `gradient_as_bucket_view=True`：gradient 是 bucket 的 view，buck
 
 ### 8.5 LLM 训练的 gradient
 
-7B 训练 gradient 14GB（fp16）。单卡 A100 80GB 放得下（权重 14 + gradient 14 + optimizer 56 + activation 47(FA+ckpt) ≈ 131GB > 80GB），故 7B 单卡放不下，需 ZeRO/TP。70B 更需分布式。gradient 分片（ZeRO-2/3）是大模型训练标配。
+7B 训练 gradient 14GB（fp16）。单卡 A100 80GB 装不下（权重 14 + gradient 14 + master 权重 28 + optimizer 56（16N 布局共 112GB）+ activation 4.3（FA+ckpt）≈ 116GB > 80GB），故 7B 单卡放不下，需 ZeRO/TP。70B 更需分布式。gradient 分片（ZeRO-2/3）是大模型训练标配。
 
 ### 8.6 梯度压缩
 

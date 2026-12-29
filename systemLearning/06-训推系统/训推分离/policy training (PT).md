@@ -125,14 +125,15 @@ pi = LM(V, D)   # 预训练模型
 def pretrain(model, data, steps=10):
     opt = torch.optim.Adam(model.parameters(), 1e-4)
     for _ in range(steps):
-        loss = -torch.log_softmax(model(data), -1).gather(-1, data[:, 1:]).mean()  # next-token
+        # next-token:前 T-1 个位置预测后 T-1 个目标(照 [[SFT]] §5 的移位写法)
+        loss = -torch.log_softmax(model(data[:, :-1]), -1).gather(-1, data[:, 1:].unsqueeze(-1)).mean()
         opt.zero_grad(); loss.backward(); opt.step()
     return model
 
 def sft(model, data, steps=10):
     opt = torch.optim.Adam(model.parameters(), 1e-5)
     for _ in range(steps):
-        loss = -torch.log_softmax(model(data), -1).gather(-1, data[:, 1:]).mean()
+        loss = -torch.log_softmax(model(data[:, :-1]), -1).gather(-1, data[:, 1:].unsqueeze(-1)).mean()
         opt.zero_grad(); loss.backward(); opt.step()
     return model
 

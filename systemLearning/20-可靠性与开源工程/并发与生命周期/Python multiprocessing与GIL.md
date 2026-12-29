@@ -8,7 +8,7 @@
 
 ## 1. 一句话定义
 
-**GIL（Global Interpreter Lock，全局解释器锁）** 是 CPython 实现的一个**进程级互斥锁**——任一时刻**只有一个线程能执行 Python 字节码**，导致多线程在 **CPU 密集任务上无法真并行**（多核跑不满）；**multiprocessing** 则用**多进程**绕开 GIL（每个进程有独立解释器、独立 GIL，真并行），是 Python 里 CPU 密集并行的事实标准。ML 工程里两条主线：① **DataLoader 的 `num_workers`**（多进程预取数据，绕 GIL 做数据增强/IO，§2.4 / §3.5），② **DDP/[[Distributed Data Parallel|DDP]] 的"每进程一卡"**（`torchrun --nproc_per_node=N` 起N个进程，每进程独立 GIL + 独立 CUDA context，§2.4 / §3.6）。GIL 只锁 **Python 字节码**，不锁 **C 扩展里跑的 native 代码**——NumPy/Torch 的 C++/CUDA kernel 执行时会**显式释放 GIL**（`Py_BEGIN_ALLOW_THREADS`，§3.1 / §3.7），所以 GPU 训练的计算阶段不被 GIL 卡（kernel 在 GPU 上跑、主线程已放锁）。**PEP 703（GIL-free CPython，nogil）** 已合入 3.13+ 实验分支，但默认仍带 GIL，生产 ML 栈短期以带 GIL 的 CPython 为准（§8.1，待核实）。
+**GIL（Global Interpreter Lock，全局解释器锁）** 是 CPython 实现的一个**进程级互斥锁**——任一时刻**只有一个线程能执行 Python 字节码**，导致多线程在 **CPU 密集任务上无法真并行**（多核跑不满）；**multiprocessing** 则用**多进程**绕开 GIL（每个进程有独立解释器、独立 GIL，真并行），是 Python 里 CPU 密集并行的事实标准。ML 工程里两条主线：① **DataLoader 的 `num_workers`**（多进程预取数据，绕 GIL 做数据增强/IO，§2.4 / §3.5），② **DDP/[[Distributed Data Parallel|DDP]] 的"每进程一卡"**（`torchrun --nproc_per_node=N` 起N个进程，每进程独立 GIL + 独立 CUDA context，§2.4 / §3.6）。GIL 只锁 **Python 字节码**，不锁 **C 扩展里跑的 native 代码**——NumPy/Torch 的 C++/CUDA kernel 执行时会**显式释放 GIL**（`Py_BEGIN_ALLOW_THREADS`，§3.1 / §3.7），所以 GPU 训练的计算阶段不被 GIL 卡（kernel 在 GPU 上跑、主线程已放锁）。**PEP 703（GIL-free CPython，free-threading）**：3.13 起实验性可选构建，3.14 起按 PEP 779 升级为 officially supported（仍非默认），生产 ML 栈短期以带 GIL 的 CPython 为准（§8.1）。
 
 > [!note] 三句话定位
 > - **是什么**：CPython 进程级互斥锁，任一时刻只一个线程跑 Python 字节码；多线程 CPU 密集任务被它锁成串行。
@@ -319,9 +319,9 @@ for x, y in loader:
 
 ## 8. 延伸细节
 
-### 8.1 PEP 703（nogil CPython）
+### 8.1 PEP 703 / PEP 779（free-threading CPython）
 
-PEP 703（2023 接受）提出**移除 GIL 的 CPython**（nogil），用 biased reference counting + 无锁分配器替代 GIL 保线程安全。已合入 3.13 作为**实验可选构建**（`--disable-gil`），3.14 继续推进。但：① 默认仍带 GIL（nogil 需特制构建）；② PyTorch/CUDA 生态对 nogil 的适配滞后；③ nogil 单线程有 ~10% 回退（biased refcnt 开销）。**生产 ML 短期仍以带 GIL CPython 为准**，nogil 成熟后多线程 CPU 密集才可能真并行。截至 2026-07，nogil 仍标"实验"，待核实。
+PEP 703（2023 接受）提出**移除 GIL 的 CPython**（free-threading，俗称 nogil），用 biased reference counting + 无锁分配器替代 GIL 保线程安全。状态按 **PEP 779**（2024 接受的 free-threading 阶段划分）：**3.13 为 experimental**（实验性可选构建，`--disable-gil`）；**3.14 起升级为 officially supported**——官方支持级别，但仍**非默认**（默认 CPython 继续带 GIL，free-threading 需显式选 free-threaded 构建；何时转默认 PEP 779 未定时间表）。另有：① PyTorch/CUDA 生态对 free-threading 的适配仍在推进；② free-threaded 构建单线程有 ~10% 回退（biased refcnt 开销）。**生产 ML 短期仍以带 GIL CPython 为准**，free-threading 成熟后多线程 CPU 密集才可能真并行。
 
 ### 8.2 free-threading（PEP 703）对 ML 的影响
 

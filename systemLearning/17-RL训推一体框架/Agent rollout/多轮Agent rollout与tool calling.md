@@ -523,7 +523,7 @@ OpenRLHF 也在推进多轮/tool-use rollout 支持。其架构（single-control
 
 ### 8.4 KV cache 跨步复用的细节
 
-多轮 trajectory 第 $k$ 步生成时，上文是 `prompt + A1 + O1 + ... + A_{k-1} + O_{k-1} + O_{k-1}`（越来越长）。若每步重新 prefill 整个上文，算力 $O(K^2 L)$（$L$ 平均步长）。用 prefix caching：
+多轮 trajectory 第 $k$ 步生成时，上文是 `prompt + A1 + O1 + ... + A_{k-1} + O_{k-1}`（越来越长）。若每步重新 prefill 整个上文，算力 $O(K^2 L)$（$L$ 平均步长）。用 prefix caching：
 
 - 第 $k$ 步的 KV = 第 $k-1$ 步已算的 KV（prompt+...+O_{k-1} 的 KV 都在 cache）+ 新增 $A_k$ 的 KV；
 - 续生成时只对 $A_k$ 的 token 算 KV（$O(L)$/步），共 $O(KL)$。

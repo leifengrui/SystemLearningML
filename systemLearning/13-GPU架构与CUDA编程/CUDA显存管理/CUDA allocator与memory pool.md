@@ -103,7 +103,7 @@ torch.cuda.memory._dump_snapshot() # 导出 snapshot 给 nvis ues (见 GPU memor
 `PYTORCH_CUDA_ALLOC_CONF` 环境变量调碎片策略：
 
 - `expandable_segments:True`：用可扩展 segment 减碎片（新版）。
-- `roundup_power2_quantum`：分配 round 到 2 的幂（减 split）。
+- `roundup_power2_divisions`：把请求尺寸 round 到最近的 2 的幂分桶边界（默认 512B 对齐变粗粒度），让相近尺寸的 free 块可复用、减碎片。
 - `max_split_size_mb`：限制 split，防大块被切碎。
 
 ### 3.7 graph-aware allocator

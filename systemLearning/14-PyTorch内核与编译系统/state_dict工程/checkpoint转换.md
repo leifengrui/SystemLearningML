@@ -159,7 +159,7 @@ import torch
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 from torch.distributed.fsdp import StateDictType
 
-model = FSDP(MyModel().cuda(), ...)  # FSDP2 shard
+model = FSDP(MyModel().cuda(), ...)  # 注意: 这是 FSDP1 API (FSDP2 用 fully_shard, 取 full state 见 torch.distributed.checkpoint.state_dict)
 # 切 FULL 聚合完整
 with FSDP.state_dict_type(model, StateDictType.FULL_STATE_DICT):
     sd = model.state_dict()  # rank 0 完整, 其他空
@@ -174,15 +174,15 @@ with FSDP.state_dict_type(model, StateDictType.FULL_STATE_DICT):
 
 ```python
 from transformers import AutoModelForCausalLM
+from torch.distributed.fsdp import fully_shard
 model = AutoModelForCausalLM.from_pretrained("hf_ckpt")  # HF 完整
-# 转 FSDP2: shard param 沿 fsdp mesh
+# 转 FSDP2: 逐子模块 fully_shard (不是 FSDP1 的 FSDP(model, mesh=...))
 mesh = init_device_mesh("cuda", (8,), mesh_dim_names=("fsdp",))
-for p in model.parameters():
-    p.data = distribute_tensor(p.data, mesh, [Shard(0)])
-model = FSDP(model, mesh=mesh)
-# 存 SHARDED (DCP)
-with FSDP.state_dict_type(model, StateDictType.SHARDED_STATE_DICT):
-    DCP.save(model.state_dict(), writer)
+for layer in model.layers:
+    fully_shard(layer, mesh=mesh)   # param 变 DTensor (Shard(0))
+fully_shard(model, mesh=mesh)
+# 存 SHARDED (DCP): FSDP2 的 state_dict 直接是分片, 不需 FSDP1 的 state_dict_type 上下文
+DCP.save(model.state_dict(), writer)
 ```
 
 ### 5.3 HF ↔ Megatron（用 Megatron 工具）

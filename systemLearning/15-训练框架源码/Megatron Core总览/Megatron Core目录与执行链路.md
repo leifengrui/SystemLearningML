@@ -8,7 +8,7 @@
 
 ## 1. 一句话定义
 
-**Megatron Core 目录与执行链路** 是 [[Megatron-LM]] 训练库的**源码模块拆分**（`megatron/core/` 下 `transformer/`（层数据流：embedding/attention/MLP/layernorm/rotary）、`tensor_parallel/`（[[ColumnParallelLinear]]/[[RowParallelLinear]]/[[Sequence Parallel]] 等切分算子）、`pipeline_parallel/`（[[1F1B调度]]/[[Interleaved schedule]] 的 stage manager + schedule）、`optimizer/`（[[Megatron distributed optimizer]] 的 D-optimier、grad bucket）、`moe/`（[[MoE token dispatcher]]/[[grouped GEMM]]）、`fusions/`（融合 kernel）、`distributed/`（[[DeviceMesh]]-like 的 `ParallelState`/rank group））与**一个训练步的通信时序**（forward：TP 行列并行 `all-gather`/`all-reduce`、PP `send/recv` micro-batch；backward：grad 反向 + DP `all-reduce` grad + TP `reduce-scatter`；optimizer step：D-optimier 分片更新）。它把 [[Megatron-LM]] 的"框架概述"落到**代码模块**与**时序**上——哪个目录管什么、一次 `forward` 内部按什么顺序触发哪些 NCCL 集合通信、通信与计算如何 overlap。是读懂 [[ColumnParallelLinear]]、[[1F1B调度]]、[[MoE token dispatcher]] 等具体源码的"地图"。
+**Megatron Core 目录与执行链路** 是 [[Megatron-LM]] 训练库的**源码模块拆分**（`megatron/core/` 下 `transformer/`（层数据流：embedding/attention/MLP/layernorm/rotary）、`tensor_parallel/`（[[ColumnParallelLinear]]/[[RowParallelLinear]]/[[Sequence Parallel]] 等切分算子）、`pipeline_parallel/`（[[1F1B调度]]/[[Interleaved schedule]] 的 stage manager + schedule）、`optimizer/`（[[Megatron distributed optimizer]] 的 D-optimier、grad bucket）、`moe/`（[[MoE token dispatcher]]/[[grouped GEMM]]）、`fusions/`（融合 kernel）、`distributed/`（[[DeviceMesh]]-like 的 `ParallelState`/rank group））与**一个训练步的通信时序**（forward：TP 列切零通信 / 行切 `all-reduce`（SP 时 reduce-scatter）、PP `send/recv` micro-batch；backward：TP 列切 `all-reduce` 输入梯度（SP 时 reduce-scatter）/ 行切零通信 + DP `all-reduce` grad；optimizer step：D-optimier 分片更新）。它把 [[Megatron-LM]] 的"框架概述"落到**代码模块**与**时序**上——哪个目录管什么、一次 `forward` 内部按什么顺序触发哪些 NCCL 集合通信、通信与计算如何 overlap。是读懂 [[ColumnParallelLinear]]、[[1F1B调度]]、[[MoE token dispatcher]] 等具体源码的"地图"。
 
 > [!note] 三句话定位
 > - **是什么**：`megatron/core/` 的目录拆分（transformer/tensor_parallel/pipeline_parallel/optimizer/moe/...）+ 一次训练步的 forward→backward→all-reduce 通信时序。
@@ -119,7 +119,7 @@ class ParallelState:
   for layer in transformer:
     # Sequence Parallel: all-gather 激活 (Shard -> Replicate)
     x = all_gather(x, sp_group)  # (若开 SP)
-    # ColumnParallelLinear: input replicate, weight Shard(1), output Replicate (无通信)
+    # ColumnParallelLinear: input replicate, weight Shard(1), output Shard(1) (前向零通信, f=identity)
     qkv = col_linear(x)  # 各 rank 算自己 col 片
     # attention (FlashAttention, 各 rank 独立 head)
     attn = flash_attn(qkv)
@@ -133,8 +133,8 @@ class ParallelState:
 [backward]
   for layer reversed:
     grad = backward(layer)  # 各算子反向
-    # RowParallelLinear 反向: grad -> reduce-scatter (Shard)
-    # ColumnParallelLinear 反向: 无通信 (col shard 各自算)
+    # ColumnParallelLinear 反向: grad_input all-reduce (SP 时 reduce-scatter)
+    # RowParallelLinear 反向: 无通信 (grad_weight 各 rank 算自己 shard, input grad 本地算)
     # DP grad all-reduce (overlap 与下一层 backward)
     grad = all_reduce(grad, dp_group)  # DP grad 同步
 [optimizer step]
@@ -209,13 +209,11 @@ Megatron 的时序设计核心是**通信藏到计算后**：
 model = GPTModel(...)  # TP/PP/DP 切分
 optimizer = DistributedOptimizer(...)  # D-optimier
 for batch in dataloader:
-    # forward (PP schedule 内部触发 send/recv)
-    if pp_stage:
-        loss = forward_backward_step(model, batch, pp_schedule="1f1b")
-        # 内部: forward (TP all-gather/all-reduce, SP all-gather)
-        #       backward (TP reduce-scatter, DP grad all-reduce overlap)
-    optimizer.zero_grad()
-    loss.backward()  # 触发 backward + grad bucket all-reduce (async)
+    optimizer.zero_grad()  # 清 grad buffer (在最前, backward 之前)
+    # forward_backward_func 已包含 forward + backward (PP schedule 内部触发 send/recv)
+    loss = forward_backward_step(model, batch, pp_schedule="1f1b")
+    # 内部: forward (TP col 零通信 / row all-reduce, SP all-gather)
+    #       backward (TP col all-reduce / row 零通信, DP grad all-reduce overlap)
     optimizer.step()  # D-optimier shard 更新
 ```
 

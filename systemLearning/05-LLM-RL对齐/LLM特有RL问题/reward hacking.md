@@ -140,26 +140,15 @@ $K$ 个 RM $r_{\phi_1},\dots,r_{\phi_K}$，集成 reward $\bar r=\frac1K\sum_k r
 ## 5. 代码示例
 
 ```python
-import torch, torch.nn as nn, torch.nn.functional as F
-
-# reward hacking 的诊断:reward 涨但人类评估(代理)降
-class RM(nn.Module):
-    def __init__(s, v, d):
-        super().__init__(); s.emb=nn.Embedding(v,d); s.lstm=nn.LSTM(d,d,batch_first=True); s.s=nn.Linear(d,1)
-    def forward(s, x):
-        h,_=s.lstm(s.emb(x)); return s.s(h[:,-1]).squeeze(-1)
-
-V, D = 50, 32
-rm = RM(V, D)
-# 模拟:PPO 训练中记录 reward 与人类评估(用真实 RM 代理)
+# reward hacking 的诊断:proxy reward 涨但 true reward 先升后降
+# 曲线显式构造(不用随机网络打分——随机 RM 对随机 y 的输出是噪声,演示不出单调涨):
+#   proxy = RM 的长度偏置,只看长度,单调涨
+#   true  = 质量在最优长度 L≈9 达峰,再长被"堆砌"拖垮,先升后降
 steps, r_proxy, r_true = [], [], []
-true_rm = RM(V, D)  # 假装这是"真实偏好"(实际不可得,这里仅演示)
 for step in range(50):
-    # 模拟 actor 生成的 response(随训练变长/变重复)
-    L = 8 + step // 5          # response 越来越长(reward hacking 的长度现象)
-    y = torch.randint(0, V, (4, L))
-    rp = rm(y).mean().item()   # proxy reward(RM 输出,单调涨)
-    rt = true_rm(y).mean().item() - 0.01 * L  # true reward 扣长度(先升后降)
+    L = 8 + step // 5                 # response 越来越长(reward hacking 的长度现象)
+    rp = 0.06 * L                     # proxy reward:RM 长度偏置 → 单调涨(显式构造)
+    rt = 1.0 - 0.008 * (L - 9) ** 2   # true reward:峰值在 L≈9,偏长质量崩
     steps.append(step); r_proxy.append(rp); r_true.append(rt)
 
 # 诊断:reward 涨但 true 降 → reward hacking
@@ -168,8 +157,8 @@ print(f"true reward 在 step {peak} 达峰 {max(r_true):.3f},之后下降 → re
 print(f"proxy reward 单调涨: {r_proxy[0]:.3f} -> {r_proxy[-1]:.3f}")
 print(f"建议:在 step {peak} early stop,或加长度惩罚/集成 RM")
 
-# 长度惩罚防法演示
-alpha = 0.05
+# 长度惩罚防法演示(α 取 0.07 > proxy 斜率 0.06,拉长反而净扣分)
+alpha = 0.07
 r_penalized = [rp - alpha * (8 + s//5) for s, rp in zip(steps, r_proxy)]
 print(f"加长度惩罚后 reward 不再单调鼓励拉长:{r_penalized[0]:.3f} -> {r_penalized[-1]:.3f}")
 ```

@@ -63,13 +63,13 @@ Megatron-LM 的贡献是把 2、3 和数据并行**整合成一套可训、可�
 
 Megatron 把线性层 $Y = XW$（$X\in\mathbb{R}^{B\times d_\text{in}}$，$W\in\mathbb{R}^{d_\text{in}\times d_\text{out}}$）切成两种基本算子：
 
-| 算子 | 切哪一维 | 每卡算什么 | 输出聚合 | 典型用途 |
-|---|---|---|---|---|
-| **ColumnParallelLinear**（列切） | $W$ 按**输出维** $d_\text{out}$ 切 N | $Y_i = X W_i$，$W_i\in\mathbb{R}^{d_\text{in}\times d_\text{out}/N}$ | **AllGather** 拼完整 $Y=[Y_1,\dots,Y_N]$ | FFN 升维层、QKV 投影 |
-| **RowParallelLinear**（行切） | $W$ 按**输入维** $d_\text{in}$ 切 N | $Y_i = X_i W_i$，$X_i\in\mathbb{R}^{B\times d_\text{in}/N}$，$W_i\in\mathbb{R}^{d_\text{in}/N\times d_\text{out}}$ | **AllReduce** $\sum_i Y_i$ | FFN 降维层、attention 输出投影 |
+| 算子 | 切哪一维 | 每卡算什么 | 前向通信 | 反向通信 | 典型用途 |
+|---|---|---|---|---|---|
+| **ColumnParallelLinear**（列切） | $W$ 按**输出维** $d_\text{out}$ 切 N | $Y_i = X W_i$，$W_i\in\mathbb{R}^{d_\text{in}\times d_\text{out}/N}$ | **零通信**（$f$=identity，各卡持自己那段输出） | **AllReduce 输入梯度** $\delta X=\sum_i \delta Y_i W_i^T$ | FFN 升维层、QKV 投影 |
+| **RowParallelLinear**（行切） | $W$ 按**输入维** $d_\text{in}$ 切 N | $Y_i = X_i W_i$（部分和），$X_i\in\mathbb{R}^{B\times d_\text{in}/N}$，$W_i\in\mathbb{R}^{d_\text{in}/N\times d_\text{out}}$ | **AllReduce** $\sum_i Y_i$（部分和求和） | **零通信**（$g$=identity，输入梯度天然按输入维分片） | FFN 降维层、attention 输出投影 |
 
-- **列切**：每卡算的是"完整输入 × 部分输出列"，结果沿输出维拼起来即可（AllGather），不需要相加；
-- **行切**：每卡算的是"部分输入 × 部分权重 = 部分结果"，需要把各卡的部分结果**求和**（AllReduce）才得到完整 $Y$。
+- **列切**：每卡算"完整输入 × 部分输出列"，前向各卡持自己那段输出即可（这正是 §3.2"列切+行切夹心"省通信的关键）；反向输入梯度 $\delta X=\sum_i\delta Y_iW_i^T$ 是各卡部分和，需 **AllReduce**。**AllGather 拼完整输出只在孤立使用列切且下游需要完整输出时发生**（如直接取 logits）；
+- **行切**：每卡算"部分输入 × 部分权重 = 部分结果"，前向把各卡部分和 **AllReduce 求和**得完整 $Y$；反向零通信（各卡的输入梯度与自己的输入分片天然对应）。
 
 ### 3.2 Megatron MLP：列切 + 行切的"夹心"组合
 
@@ -136,7 +136,7 @@ $$
 Y = X[W_1,\dots,W_N] = [XW_1, \dots, XW_N] = [Y_1,\dots,Y_N]
 $$
 
-每卡算 $Y_i = XW_i$，AllGather 拼起来 $\Leftrightarrow$ 全量算一次。**注意**：列切要求每卡都有**完整输入 $X$**（输入不切），所以列切前如果 $X$ 是行切的结果，要先 AllGather。
+每卡算 $Y_i = XW_i$，数学上 AllGather 拼起来 $\Leftrightarrow$ 全量算一次（Megatron 夹心结构中通常**不**拼，各卡保留自己那段输出直接喂下游行切，见 §3.1）。**注意**：列切要求每卡都有**完整输入 $X$**（输入不切），所以列切前如果 $X$ 是行切的结果，要先 AllGather。
 
 ### 4.2 行切的等价性
 
@@ -167,10 +167,10 @@ $$
 |---|---|
 | 权重 | $\dfrac{P}{T \cdot P_p}$（TP+PP 切权重，DP 不切） |
 | 梯度 | $\dfrac{P}{T \cdot P_p}$（同上，DP 可再 ZeRO-2 切） |
-| 优化器状态 | $\dfrac{K \cdot P}{T \cdot P_p \cdot D}$（$K=8$ for AdamW fp32；ZeRO-1/3 切 DP 维） |
+| 优化器状态 | $\dfrac{K \cdot P}{T \cdot P_p \cdot D}$（$K=12$ for 混合精度 AdamW：fp32 master 权重 4B + 一阶矩 4B + 二阶矩 4B，含 master；与 [[3D parallelism]] 的 $o=12$ 口径一致；ZeRO-1/3 切 DP 维） |
 | 激活 | $\dfrac{\text{单 stage 激活}}{T}$（TP 切激活；配 [[gradient checkpointing|重算]] 进一步降） |
 
-70B 模型、TP=8、PP=4、DP=8、bf16 权重+fp32 AdamW：权重 $140\text{GB}/(8\cdot4)\approx 4.4$GB/卡，优化器状态 $1120\text{GB}/(8\cdot4\cdot8)\approx 4.4$GB/卡——总显存可控，单卡 80GB 富余跑得起来。
+70B 模型、TP=8、PP=4、DP=8、bf16 权重+fp32 AdamW：权重 $140\text{GB}/(8\cdot4)\approx 4.4$GB/卡，优化器状态 $840\text{GB}/(8\cdot4\cdot8)\approx 3.3$GB/卡——总显存可控，单卡 80GB 富余跑得起来。
 
 ## 5. 代码示例
 
@@ -285,7 +285,7 @@ LM head 输出 $V$ 维 logits（$V$ 可能 15 万+），算 softmax 交叉熵时
 
 ### 8.3 Interleaved Pipeline Schedule
 
-1F1B 还有气泡（$P-1$ 个 forward 的空窗）。Megatron 3 把每 stage 的连续层换成"交错多段"：stage $i$ 持有层 $i, i+P, i+2P, \dots$，让 stage 间接力更紧凑，气泡压到 $\frac{P-1}{m \cdot L}$（$m$ 为每 stage 的虚拟段数）。代价是 stage 间点对点通信次数变多，但每次传的激活更小，对 IB 友好。
+1F1B 还有气泡（$P-1$ 个 forward 的空窗）。Megatron 3 把每 stage 的连续层换成"交错多段"：stage $i$ 持有层 $i, i+P, i+2P, \dots$，让 stage 间接力更紧凑，气泡占比压到 $\frac{P-1}{v \cdot M}$（$v$ 为每 stage 的虚拟段数，$M$ 为 microbatch 数；与 [[Pipeline Parallel]] §3.4 的 $(P-1)/(M\cdot V)$ 口径一致）。代价是 stage 间点对点通信次数变多，但每次传的激活更小，对 IB 友好。
 
 ### 8.4 Megatron 与 FSDP2 的融合趋势
 

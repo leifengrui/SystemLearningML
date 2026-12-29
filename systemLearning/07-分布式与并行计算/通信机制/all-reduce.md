@@ -155,35 +155,39 @@ $$
 ## 5. 代码示例
 
 ```python
-import torch, torch.distributed as dist
-# 概念模拟(单进程模拟 N rank)
+import torch
 
-def ring_all_reduce(simulated_ranks):
-    """ring all-reduce 概念模拟(N rank,各 V 向量)"""
-    N = len(simulated_ranks)
-    V = simulated_ranks[0].shape[0]
-    chunk = V // N
-    # scatter-reduce 阶段
-    blocks = [r.clone().chunk(N, 0) for r in simulated_ranks]  # 各 rank 数据分 N 块
-    for step in range(N - 1):
-        new_blocks = [b.clone() for b in blocks]
+def ring_all_reduce(data):
+    """ring all-reduce 概念模拟(N rank,各 V 向量;两段式 = reduce-scatter + all-gather)
+    已在 CPU torch 2.8 验证: 4 rank 结果与 sum() 一致(N=2/3/5/8 亦通过)"""
+    N = len(data)
+    V = data[0].shape[0]
+    assert V % N == 0
+    # 各 rank 数据分 N 块: blocks[i][j] = rank i 的第 j 块
+    blocks = [list(r.chunk(N, 0)) for r in data]
+
+    # ---- 阶段1 reduce-scatter(N-1 步) ----
+    # 第 s 步: rank i 把第 (i-1-s)%N 块发给 rank (i+1)%N,接收方同号块累加
+    # 每块绕环一周沿途累加各 rank 贡献,N-1 步后 rank i 持第 i 块的完整归约
+    for s in range(N - 1):
+        inflight = [blocks[i][(i - 1 - s) % N].clone() for i in range(N)]  # 先快照发送内容,模拟同时收发
         for i in range(N):
-            send = (i + step) % N
-            recv = (i + step + 1) % N
-            # rank i 的 block[send] 传给 rank recv,累加
-            new_blocks[recv][send] = blocks[recv][send] + blocks[i][send]
-        blocks = new_blocks
-    # all-gather 阶段
-    for step in range(N - 1):
-        new_blocks = [b.clone() for b in blocks]
+            r = (i + 1) % N
+            blocks[r][(i - 1 - s) % N] = blocks[r][(i - 1 - s) % N] + inflight[i]
+
+    # ---- 阶段2 all-gather(N-1 步) ----
+    # 第 s 步: rank i 转发第 (i-s)%N 完整块给 rank (i+1)%N(完整块逐步下传)
+    # N-1 步后所有 rank 持所有块的归约
+    for s in range(N - 1):
+        inflight = [blocks[i][(i - s) % N].clone() for i in range(N)]
         for i in range(N):
-            send = (i + step - (N-1)) % N
-            recv = (i + step + 1 - (N-1)) % N
-            new_blocks[recv][send] = blocks[i][send]
-        blocks = new_blocks
+            r = (i + 1) % N
+            blocks[r][(i - s) % N] = inflight[i]
+
     return [torch.cat(b, 0) for b in blocks]
 
 N, V = 4, 8
+torch.manual_seed(0)
 ranks = [torch.randn(V) for _ in range(N)]
 expected = sum(ranks)  # 全归约(sum)
 result = ring_all_reduce(ranks)
@@ -215,7 +219,7 @@ print("  TP 激活聚合: RowParallel 各卡部分结果 -> all-reduce sum -> �
 - **上游（依赖）**: [[NCCL通信拓扑]]（底层实现）、[[rank与world size]]、[[process group]]、[[torch.distributed]]、集合通信理论。
 - **下游（应用）**: [[Data Parallel]]（梯度聚合）、[[Tensor Parallel]]（激活聚合）、[[Distributed Data Parallel|DDP]]、[[Fully Sharded Data Parallel|FSDP/ZeRO]]（reduce-scatter+all-gather 分解）、[[3D parallelism]]。
 - **对比 / 易混**:
-  - **all-reduce vs [[AllGather]]**：前者归约（输出相同归约值），后者拼接（输出拼接全量）。DP 梯度用 all-reduce，weight sync/ColumnParallel 用 all-gather。
+  - **all-reduce vs [[AllGather]]**：前者归约（输出相同归约值），后者拼接（输出拼接全量）。DP 梯度用 all-reduce，weight sync/孤立 ColumnParallel 取完整输出用 all-gather。
   - **all-reduce vs [[reduce-scatter]]**：前者输出全归约，后者输出归约片（分散）。all-reduce = reduce-scatter + all-gather。
   - **all-reduce vs broadcast**：前者所有 rank 都参与归约，后者一 rank 广播。
   - **ring vs tree**：ring 带宽优（大消息），tree 延迟优（小消息）。
@@ -239,12 +243,14 @@ print("  TP 激活聚合: RowParallel 各卡部分结果 -> all-reduce sum -> �
 
 **阶段1 scatter-reduce**（$N-1$ 步）：
 - 每 rank 把数据分 $N$ 块 $V_i=[b_{i,0},...,b_{i,N-1}]$；
-- 每步 rank $i$ 发 $b_{i,(i+s)\%N}$ 给 rank $(i+1)\%N$，收后累加；
-- $N-1$ 步后 rank $i$ 有 $b_{*,(i+N-1)\%N}$ 的完整归约；
+- 第 $s$ 步（$s=0..N-2$）rank $i$ 发 $b_{i,(i-1-s)\%N}$ 给 rank $(i+1)\%N$，接收方累加到自己的同号块；
+- 每块沿环前传一跳、累加一 rank 的贡献，绕环一周后 $N-1$ 步末 rank $i$ 持第 $i$ 块的完整归约；
 
 **阶段2 all-gather**（$N-1$ 步）：
-- 每步 rank $i$ 发完整块给下一 rank，下一 rank 复制；
+- 第 $s$ 步 rank $i$ 转发第 $(i-s)\%N$ 完整块给 rank $(i+1)\%N$，接收方用完整块覆盖同号块；
 - $N-1$ 步后所有 rank 有所有块的归约。
+
+（与 §5 代码的索引约定一致；$N-1$ 步内每块恰绕环一周，故各 rank 恰持一个完整归约块。）
 
 ### 8.2 NCCL 的多 ring
 

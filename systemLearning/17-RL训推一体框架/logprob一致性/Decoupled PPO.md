@@ -40,10 +40,10 @@ verl `docs/algo/rollout_corr_math.md` §2 把 Decoupled PPO 实现为三个独�
 | 策略 | 角色 | 何时产生 | 训练中状态 |
 |---|---|---|---|
 | $\pi_{\text{rollout}}$（=行为策略 $\mu$） | 采集数据 | rollout 阶段 | 一个 batch 上冻结 |
-| $\pi_{\text{old}}$（=近端策略 $\pi_{\text{prox}}$） | PPO clip 锚点 | **每个训练 epoch 开头单独 `compute_log_prob()` 算一次** | 整个 batch 的所有 PPO update epoch 上冻结 |
+| $\pi_{\text{old}}$（=近端策略 $\pi_{\text{prox}}$） | PPO clip 锚点 | **每个训练 batch 开头单独 `compute_log_prob()` 算一次**（V1 每次 `_step_once` 触发） | 该 batch 内全部 ppo_epochs×mini-batch 上冻结 |
 | $\pi_\theta$（当前策略） | 被优化 | 每步梯度更新 | 持续变化 |
 
-关键：$\pi_{\text{old}}$ 与 $\pi_{\text{rollout}}$ **分离**——$\pi_{\text{old}}$ 是训练 epoch 开始时重算的快照，而非 rollout 时的旧权重。这正是"decouple"的字面含义。
+关键：$\pi_{\text{old}}$ 与 $\pi_{\text{rollout}}$ **分离**——$\pi_{\text{old}}$ 是训练 batch 开始时重算一次的快照（batch 内所有 PPO epoch 复用同一份），而非 rollout 时的旧权重。这正是"decouple"的字面含义。
 
 ### 3.2 两段漂移（Two Drifts）
 
@@ -85,7 +85,7 @@ verl `RolloutCorrectionConfig`（`verl/trainer/config/algorithm.py`）用 `bypas
 
 | `bypass_mode` | 策略数 | $\pi_{\text{old}}$ 来源 | 算法 |
 |---|---|---|---|
-| `False`（默认，**decoupled**） | 3 | epoch 开头 `actor.compute_log_prob()` 单独算 | Full Decoupled PPO，batch size 不变 |
+| `False`（默认，**decoupled**） | 3 | 每个训练 batch 开头 `actor.compute_log_prob()` 单独算一次（batch 内所有 ppo_epochs 复用） | Full Decoupled PPO，batch size 不变 |
 | `True`（**bypass**） | 2 | $\pi_{\text{old}}=\pi_{\text{rollout}}$（复用 rollout log_prob） | 退化为标准 PPO 或 PG-IS，更快但不不变 |
 
 Decoupled 模式预设（三策略，IS 权重校正 Drift 1）：
@@ -105,7 +105,7 @@ cfg = RolloutCorrectionConfig.decoupled_token_icepop()   # token IcePop（IS 截
 关键实现点（`algorithm.py:126` docstring）：`bypass_mode=False` 时走标准 PPO loss + 显式 IS 权重；`bypass_mode=True` 时跳过 `compute_log_prob()` 调用，省一次前向，用 `loss_type="ppo_clip"` 或 `"reinforce"`。完整预设表见 `algorithm.py:144-170` 注释。
 
 > [!tip] 何时选 decoupled vs bypass
-> - **decoupled**：异步 / 跨 worker 聚合 / replay / 训推不一致显著——Drift 1 不可忽略，需显式 IS 校正。代价是每 epoch 多一次 `compute_log_prob` 前向。
+> - **decoupled**：异步 / 跨 worker 聚合 / replay / 训推不一致显著——Drift 1 不可忽略，需显式 IS 校正。代价是每 batch 多一次 `compute_log_prob` 前向（batch 内所有 ppo_epochs 共用这一次，不是每 epoch 一次）。
 > - **bypass**：严格 on-policy、rollout 与训练同引擎同精度、Drift 1 可忽略——省前向，等价标准 PPO。
 
 ## 6. 与其他知识点的关系
@@ -118,7 +118,7 @@ cfg = RolloutCorrectionConfig.decoupled_token_icepop()   # token IcePop（IS 截
 
 - ❌ 把 "Decoupled PPO" 与 [[DPPO]]（Divergence Proximal）混为一个——两者目标、方法、出处全不同（见顶部 warning）。
 - ❌ 把 [[DAPO]] 的 "Decoupled Clip"（上下 clip 范围不对称）当成本条——DAPO 解耦的是 clip 上下界，不是策略角色。
-- ❌ 以为 decoupled 总是更好——它每 epoch 多一次前向（`compute_log_prob`），严格 on-policy 时是浪费；Drift 1 可忽略时用 bypass 更快。
+- ❌ 以为 decoupled 总是更好——它每 batch 多一次前向（`compute_log_prob`，频率是每 batch 一次而非每 epoch 一次，ppo_epochs=2 时开销只有 epoch 级口径的一半）；严格 on-policy 时是浪费，Drift 1 可忽略时用 bypass 更快。
 - ❌ 忘了 $w_t$ 在 decoupled 模式下是常数（$\pi_{\text{old}}$ 冻结），还去 stopgrad——标准 PPO 里 $\pi_{\text{old}}$ 是数据自带不需 stopgrad，decoupled 同理，IS 权重常数项不传梯度。
 - ❌ 把 Drift 1 和 Drift 2 混为一谈——前者 IS 权重校正（冻结→常数），后者 PPO clip 校正（随 $\theta$ 变），机制不同。
 

@@ -8,16 +8,16 @@
 
 ## 1. 一句话定义
 
-**CUTLASS**（CUDA Templates for Linear Algebra Subroutines）是 NVIDIA 开源的 **C++ 模板库**，把 GPU 上的矩阵乘（GEMM）及相关算子按 **instruction / warp / threadblock / tile 四级层次**模板化——程序员通过组合模板参数（tile 尺寸、warp 分块、data layout、epilogue、精度）声明一个 GEMM，库内部生成高效的 shared memory tiling + warp 协作 tensor core 指令 + 访存合并 + epilogue 融合代码。
+**CUTLASS**（CUDA Templates for Linear Algebra Subroutines）是 NVIDIA 开源的 **C++ 模板库**，把 GPU 上的矩阵乘（GEMM）及相关算子按 **threadblock / warp / instruction 三级层次**模板化——程序员通过组合模板参数（各层 tile 尺寸、data layout、epilogue、精度）声明一个 GEMM，库内部生成高效的 shared memory tiling + warp 协作 tensor core 指令 + 访存合并 + epilogue 融合代码。
 
 > [!note] 三句话定位
-> - **是什么**：NVIDIA C++ 模板库，把 GEMM 拆成 tile/threadblock/warp/instruction 四级，模板参数化生成高效 tensor core 代码。
+> - **是什么**：NVIDIA C++ 模板库，把 GEMM 拆成 threadblock/warp/instruction 三级 tile，模板参数化生成高效 tensor core 代码。
 > - **为什么**：GEMM 是 LLM 训练/推理的计算主体（~70% FLOP），极致性能直接决定 MFU；CUTLASS 给出接近硬件峰值的参考实现。
 > - **与 Triton 区别**：CUTLASS C++ 模板控制更细（epilogue/流水/double buffer 可手调）但门槛高；Triton Python block-level 易用，多数 op 用 Triton，极致 GEMM/特殊 epilogue 用 CUTLASS。
 
 
 > [!note] 解答：什么是 GEMM？
-> **GEMM** = **GEneral Matrix Multiply**（通用矩阵乘），源自 BLAS（Basic Linear Algebra Subprograms）Level 3 的核心例程 `xGEMM`（按精度分 `SGEMM`/`DGEMM`/`HGEMM`/`HGEMM` 等，前缀 S/D/H/Z 表示 float/double/half/bf16...）。它的标准定义是：
+> **GEMM** = **GEneral Matrix Multiply**（通用矩阵乘），源自 BLAS（Basic Linear Algebra Subprograms）Level 3 的核心例程 `xGEMM`（标准 BLAS 前缀 **S/D/C/Z** 表示 float/double/复数float/复数double，即 `SGEMM`/`DGEMM`/`CGEMM`/`ZGEMM`；half/bf16 是 cuBLAS 的扩展前缀，如 `HGEMM`=half，非标准 BLAS）。它的标准定义是：
 > 
 > $$ C \;=\; \alpha\, A B \;+\; \beta\, C \qquad A\in\mathbb{R}^{M\times K},\; B\in\mathbb{R}^{K\times N},\; C\in\mathbb{R}^{M\times N} $$
 > 
@@ -69,16 +69,15 @@ Triton 易用，多数自定义 op（elementwise/norm/attention）用它。但�
 
 ## 3. 核心概念详解
 
-### 3.1 四级层次
+### 3.1 三级层次
 
-CUTLASS 把 GEMM 自顶向下分四级：
+CUTLASS 把 GEMM 自顶向下分三级（与 §3.5 的模板声明一一对应）：
 
 | 层级 | 含义 | 硬件落点 | 典型尺寸 |
 |---|---|---|---|
-| **tile（block-level）** | 整个 block 负责的输出 tile | 一个 block（CTA） | $128\times128$ 输出 |
-| **threadblock** | block 内部分给各 warp 的子 tile | warp 协作 | $64\times64$ 每 warp |
-| **warp** | 一个 warp 用 tensor core 算的 tile | `mma.sync` | $16\times8\times16$ 等 |
-| **instruction** | 单条 tensor core 指令 | `mma.sync` 一条 | $16\times8\times16$（bf16） |
+| **threadblock tile** | 整个 block（CTA）负责的输出 tile | 一个 block（CTA），tile 载入 smem 共享 | $128\times128$ 输出 |
+| **warp tile** | block 内部分给各 warp 的子 tile | warp 协作，操作数经 smem、结果在寄存器 | $64\times64$ 每 warp |
+| **instruction tile** | 单条 tensor core 指令算的 tile | `mma.sync` 一条 | $16\times8\times16$（bf16） |
 
 每级有"tile size"参数，组合即得一个 GEMM 实例。
 
@@ -127,7 +126,7 @@ cuBLAS 是闭源库，内部很多 GEMM kernel 源自 CUTLASS 模板实例。框
 | | CUTLASS | Triton |
 |---|---|---|
 | 语言 | C++ 模板 | Python |
-| 抽象层级 | instruction/warp/threadblock/tile 全暴露 | block-level |
+| 抽象层级 | instruction/warp/threadblock 三级全暴露 | block-level |
 | 控制粒度 | 极细（epilogue/buffer/warp swizzle） | 粗（编译器决定） |
 | 性能 | 接近峰值（手调极致） | 80-95% 峰值 |
 | 门槛 | 高（模板元编程） | 低（Python） |
@@ -169,16 +168,16 @@ $k$ 个独立 GEMM 各 launch 一次开销 $kL$；grouped 合一 $L$。$k$ 大�
 
 ## 5. 代码示例（可选）
 
-### 5.1 纯 Python 模拟四级 tiling
+### 5.1 纯 Python 模拟三级 tiling
 
 ```python
 def cutlass_gemm_levels(M, N, K,
-                        tile=(128,128,32), warp=(64,64,32), inst=(16,8,16)):
-    """模拟 CUTLASS 四级: tile -> warp -> instruction."""
-    B_M, B_N, B_K = tile
+                        block=(128,128,32), warp=(64,64,32), inst=(16,8,16)):
+    """模拟 CUTLASS 三级: threadblock -> warp -> instruction."""
+    B_M, B_N, B_K = block
     W_M, W_N, W_K = warp
     I_M, I_N, I_K = inst
-    # 每 block 的 tile
+    # 每 block (CTA) 负责一个 threadblock tile
     blocks = (M//B_M) * (N//B_N)
     # 每 block 内的 warp 数
     warps_per_block = (B_M//W_M) * (B_N//W_N)
@@ -264,11 +263,11 @@ FlashAttention-2 有 CUTLASS 实现路径（attention 本质是带 softmax 的 g
 
 ### 8.4 内存层级与 CUTLASS
 
-CUTLASS 的四级层次与 [[GPU内存层级]] 对应：instruction 在 register，warp 在 register+smem，threadblock 在 smem，tile 跨 global（HBM）。double buffer 用 smem 的两份。
+CUTLASS 的三级层次与 [[GPU内存层级]] 对应：instruction tile 在 register，warp tile 的操作数经 smem、结果在寄存器，threadblock tile 载入 smem（数据来自 global/HBM）。double buffer 用 smem 的两份。
 
 ### 8.5 内容来源
 
-CUTLASS 四级层次与 CuTe 整理自 NVIDIA CUTLASS 文档与 examples，GEMM 性能模型见 [[Roofline模型]] 与 cuBLAS 技术说明，grouped GEMM 见 Megatron-LM 的 MoE 实现。
+CUTLASS 三级层次与 CuTe 整理自 NVIDIA CUTLASS 文档与 examples，GEMM 性能模型见 [[Roofline模型]] 与 cuBLAS 技术说明，grouped GEMM 见 Megatron-LM 的 MoE 实现。
 
 ---
 相关: [[整体目录#45. CUTLASS|CUTLASS]] | [[GPU执行模型]] | [[GPU内存层级]] | [[Roofline模型]] | [[occupancy分析]] | [[Triton kernel开发]] | [[fused kernel融合算子]] | [[grouped GEMM]] | [[Megatron Core目录与执行链路]] | [[FP8量化方案]] | [[AWQ]] | [[GPTQ]] | [[PyBind11与CMake]]

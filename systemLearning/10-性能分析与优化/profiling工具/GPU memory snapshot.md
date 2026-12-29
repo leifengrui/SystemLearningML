@@ -130,7 +130,7 @@ snapshot 把各项分解，定位哪项超。
 - $M_{\text{weight}} = P \cdot b$（参数数 × 字节，7B fp16 = 14GB）。
 - $M_{\text{gradient}} \approx M_{\text{weight}}$（fp16）或 $2M_{\text{weight}}$（fp32 梯度）。
 - $M_{\text{optimizer}} = 2P \cdot b_{\text{state}}$（Adam 的 m+v，fp32 = 56GB for 7B）。
-- $M_{\text{activation}} \approx L \cdot B \cdot S \cdot d \cdot \text{layers}$（层深 × batch × seq × dim，[[activation memory]]）。
+- $M_{\text{activation}} \approx (11 \sim 18) \cdot L \cdot B \cdot S \cdot d \cdot \text{bytes}$（层数 × batch × seq × 隐藏维 × 每元素字节；系数 11~18 取决于是否用 FlashAttention 及计哪些中间，另加 attention 矩阵 $3 B n_h S^2$ 项，[[activation memory]]）。
 
 详见 [[activation memory]]/[[gradient memory]]/[[optimizer state memory]]（Ch11）。
 

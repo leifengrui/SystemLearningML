@@ -26,7 +26,7 @@
 
 ### 2.2 4-bit 动态范围小，定点 INT4 不够
 
-4-bit 只有 16 个表示值。定点 INT4（均匀 16 台阶，symmetric $[-7,7]$）动态范围 $\approx 14\times$（max/min nonzero），对 LLM 权重/激活的大动态范围（数十量级）表示力不足：要么大值饱和、要么小值截 0。**浮点 4-bit（带指数）** 让小值小台阶、大值大台阶，动态范围大得多（E2M1 max 6，配合 per-block 共享指数 scale 可达数十量级）。
+4-bit 只有 16 个表示值。定点 INT4（均匀 16 台阶，symmetric $[-7,7]$）动态范围（max/min nonzero）$\approx 7\times$（若按取值区间宽度 $7-(-7)=14$ 计则是 $14\times$——两种口径注明，本笔记统一用 max/min nonzero $=7$），对 LLM 权重/激活的大动态范围（数十量级）表示力不足：要么大值饱和、要么小值截 0。**浮点 4-bit（带指数）** 让小值小台阶、大值大台阶，动态范围大得多（E2M1 max 6，配合 per-block 共享指数 scale 可达数十量级）。
 
 ### 2.3 per-block 共享 scale（mBlock）补动态范围
 
@@ -81,7 +81,7 @@ mBlock 量化的通用模式：把张量分 block，**block 内元素共享一�
 | | INT4（定点） | FP4（浮点，NF4/MXFP4/NVFP4） |
 |---|---|---|
 | 表示 | 均匀 16 台阶（symmetric ±7） | 非均匀，带指数（E2M1：±{0,.5,1,1.5,2,3,4,6}）或正态分位点（NF4） |
-| 动态范围 | 小（~14×） | 大（指数自适应 + per-block 共享 scale 达数十量级） |
+| 动态范围 | 小（~7×，max/min nonzero；区间宽度口径 14） | 大（指数自适应 + per-block 共享 scale 达数十量级） |
 | 小值精度 | 差（均匀台阶，小值台阶大） | 好（浮点小值小台阶） |
 | 硬件 GEMM | 无 int4 Tensor Core（dequant 回 fp16） | Blackwell FP4 Tensor Core 原生（MXFP4/NVFP4） |
 | 信息论最优 | 否（均匀非最优） | NF4 对正态分布最优 |
@@ -114,7 +114,7 @@ scale 选取：$S=\text{absmax}(B)/6$（让 block 最大值映射到 E2M1 的 ma
 
 ### 4.4 量化误差与动态范围
 
-- INT4 per-group：误差 $\leq\Delta/2=\max|W|/(2\cdot7)$，动态范围 $\max/\min_{\text{nonzero}}\approx 7/1=7$（symmetric），小值相对误差大。
+- INT4 per-group：误差 $\leq\Delta/2=\max|W|/(2\cdot7)$，动态范围 $\max/\min_{\text{nonzero}}\approx 7/1=7$（symmetric；若按取值区间宽度 $[-7,7]$ 计则为 14，本笔记统一用 max/min nonzero 口径），小值相对误差大。
 - FP4 E2M1 + per-block scale：小值台阶 0.5（相对大值 6 的 1/12），动态范围（含 scale）$\sim 6\times 2^{127}/（0.5\times 2^{-127})$ 巨大。小值精度好。
 - NF4：非均匀分位点，正态分布尾部（大值）稀疏码值、中部密集，匹配权重分布，期望量化误差低于均匀 INT4。
 

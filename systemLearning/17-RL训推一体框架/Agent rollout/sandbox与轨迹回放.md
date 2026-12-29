@@ -3,7 +3,7 @@
 > **所属章节**: [[整体目录#87. Agent rollout|Agent rollout]]
 > **所属模块**: [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
 > **别名**: sandbox / 沙箱 / 环境状态隔离 / trajectory replay / 轨迹回放 / env state isolation / 多轮环境隔离 / action-observation replay / observation replay / 重算 logp 时的 observation 还原
-> **难度**: 高（需懂 [[多轮Agent rollout与tool calling]]、[[rollout train reference logprob一致性]]、[[R3 rollout routing replay]]、[[verifier与function reward]]、[[synchronous与asynchronous rollout]]、[[rollout worker]]、[[sandbox与轨迹回放]]）
+> **难度**: 高（需懂 [[多轮Agent rollout与tool calling]]、[[rollout train reference logprob一致性]]、[[R3 rollout routing replay]]、[[verifier与function reward]]、[[synchronous与asynchronous rollout]]、[[rollout worker]]）
 
 > **所属小节**: §87
 
@@ -458,6 +458,9 @@ MoE 模型做多轮 Agent RL 时，trainer 重算 logp 需**同时**：
 - **丢弃该 trajectory**：若崩得太早（前几步就崩），observation/reward 不全，丢弃不送训练（类似 Dynamic Sampling 过滤）；
 - **sandbox 重启续**：复杂——sandbox 状态丢了，要重建状态才能续，常不如重采。详见 [[RL worker故障恢复]]。
 
+> [!note] 补充：sandbox 故障与异步消费偏差同向叠加
+> sandbox 占用时长与故障率都随任务复杂度上升（多工具、长执行），所以"崩了丢弃/重采"造成的样本损失与异步消费端的年龄淘汰**打在同一批任务上**——多工具轨迹既完成得晚（易被组超时淘汰）又更容易中途崩（沙箱 OOM/超时），两层过滤器叠加放大系统性少采，验收方法见 [[异步RL数据偏差与质量验收]]。verl 主线对沙箱只做限流（`sandbox_fusion` 的并发信号量与内存上限），没有跨故障的状态恢复，这层契约的框架证据见 [[异步RL的背压与恢复]] §5。
+
 ### 8.6 确定性回放的边界：env 不可复现时的折中
 
 若 env 严格不可复现（如真实网络搜索，每次结果不同），只能记 observation 文本回放。但若 observation 极大（搜索返回整页 HTML），存储/传输贵。折中：
@@ -474,4 +477,4 @@ MoE 模型做多轮 Agent RL 时，trainer 重算 logp 需**同时**：
 sandbox 与回放设计综合自多轮 Agent RL 工程实践（verl/OpenRLHF code rollout、SWE-agent 沙箱）与 [[verifier与function reward]] §3.4（沙箱执行安全隔离）。observation 回放与 logp 一致性的关系基于 [[rollout train reference logprob一致性]] 的 recompute 体系在多轮的特化。与 [[R3 rollout routing replay]] 的区分基于 R3（arXiv:2510.11370）回放 MoE 路由、本条回放 env observation 的对象差异。沙箱池化、cgroups/seccomp/namespace 层级综合自容器安全标准。verl 多轮数据结构的具体字段以最新官方代码为准，已标注待核实项。截至 2026-07。
 
 ---
-相关: [[整体目录#87. Agent rollout|Agent rollout]] | [[多轮Agent rollout与tool calling]] | [[RL worker故障恢复]] | [[verifier与function reward]] | [[rollout train reference logprob一致性]] | [[R3 rollout routing replay]] | [[synchronous与asynchronous rollout]] | [[sequence packing与动态采样]] | [[rollout worker]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
+相关: [[整体目录#87. Agent rollout|Agent rollout]] | [[多轮Agent rollout与tool calling]] | [[RL worker故障恢复]] | [[verifier与function reward]] | [[rollout train reference logprob一致性]] | [[R3 rollout routing replay]] | [[synchronous与asynchronous rollout]] | [[sequence packing与动态采样]] | [[rollout worker]] | [[异步RL数据偏差与质量验收]] | [[异步RL的背压与恢复]] | [[整体目录#十七、RL 训推一体框架|17-RL训推一体框架]]
